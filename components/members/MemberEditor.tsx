@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
+import { LocalizedLink } from "@/components/navigation/LocalizedLink";
 import { ArrowLeft, Trash2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,8 @@ import {
   type MemberCustomField,
 } from "@/components/members/CustomFieldInputs";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { revalidateMembersAndFront } from "@/lib/swr";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { apiFetcher, revalidateMembersAndFront } from "@/lib/swr";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
 interface MemberEditorProps {
@@ -31,6 +33,7 @@ type Member = {
   role: string | null;
   tags: string[];
   notes: string | null;
+  customFieldValues?: Record<string, string>;
 };
 
 const DEFAULT_COLOR = "#8B5CF6";
@@ -41,6 +44,8 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
   const isNew = !memberId;
 
   const [loaded, setLoaded] = useState(isNew);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -63,34 +68,22 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
     async function load() {
       try {
         if (memberId) {
-          const memberRes = await fetch(`/api/members/${memberId}`, {
-            credentials: "same-origin",
-          });
-          const memberJson = await memberRes.json();
-          if (memberJson.success && !cancelled) {
-            const m = memberJson.data as Member & {
-              customFieldValues?: Record<string, string>;
-            };
-            setName(m.name);
-            setPronouns(m.pronouns ?? "");
-            setDescription(m.description ?? "");
-            setRole(m.role ?? "");
-            setColor(m.color ?? DEFAULT_COLOR);
-            setTags(m.tags ?? []);
-            setAvatarUrl(m.avatarUrl ?? null);
-            setCustomValues(m.customFieldValues ?? {});
-          }
+          const member = await apiFetcher<Member>(`/api/members/${memberId}`);
+          if (cancelled) return;
+          setName(member.name);
+          setPronouns(member.pronouns ?? "");
+          setDescription(member.description ?? "");
+          setRole(member.role ?? "");
+          setColor(member.color ?? DEFAULT_COLOR);
+          setTags(member.tags ?? []);
+          setAvatarUrl(member.avatarUrl ?? null);
+          setCustomValues(member.customFieldValues ?? {});
         }
 
-        const fieldsRes = await fetch("/api/custom-fields", {
-          credentials: "same-origin",
-        });
-        const fieldsJson = await fieldsRes.json();
-        if (fieldsJson.success && !cancelled) {
-          setCustomFields(fieldsJson.data?.fields ?? []);
-        }
+        const schema = await apiFetcher<{ fields: MemberCustomField[] }>("/api/custom-fields").catch(() => null);
+        if (schema && !cancelled) setCustomFields(schema.fields ?? []);
       } catch {
-        // ignore
+        if (!cancelled) setLoadFailed(true);
       } finally {
         if (!cancelled) setLoaded(true);
       }
@@ -99,7 +92,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
     return () => {
       cancelled = true;
     };
-  }, [memberId]);
+  }, [memberId, loadAttempt]);
 
   function addTag() {
     const trimmed = tagInput.trim();
@@ -114,6 +107,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (saving || deleting || loadFailed) return;
     setError("");
     if (!name.trim()) {
       setError(t("members.nameRequired"));
@@ -140,37 +134,43 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
           body: JSON.stringify(body),
         }
       );
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        setError(json.error ?? t("common.saveError"));
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success !== true) {
+        setError(typeof json?.error === "string" ? json.error : t("common.saveError"));
         return;
       }
       revalidateMembersAndFront();
       router.push(isNew ? "/members" : `/members/${memberId}`);
       router.refresh();
+    } catch {
+      setError(t("common.saveError"));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!memberId) return;
+    if (!memberId || deleting || saving || loadFailed) return;
+    setError("");
     setDeleting(true);
     try {
       const res = await fetch(`/api/members/${memberId}`, {
         method: "DELETE",
         credentials: "same-origin",
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        setError(json.error ?? t("common.error"));
-        setDeleting(false);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success !== true) {
+        setConfirmDelete(false);
+        setError(typeof json?.error === "string" ? json.error : t("common.error"));
         return;
       }
       revalidateMembersAndFront();
       router.push("/members");
       router.refresh();
     } catch {
+      setConfirmDelete(false);
+      setError(t("common.error"));
+    } finally {
       setDeleting(false);
     }
   }
@@ -180,6 +180,21 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
       <div className="px-4 pt-14 pb-6">
         <div className="h-8 w-40 rounded bg-muted animate-pulse mb-4" />
         <div className="h-72 rounded-ios-lg bg-muted animate-pulse" />
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="px-4 pt-14">
+        <Button asChild variant="ghost">
+          <LocalizedLink href="/members"><ArrowLeft size={18} />{t("common.back")}</LocalizedLink>
+        </Button>
+        <ErrorState onRetry={() => {
+          setLoaded(false);
+          setLoadFailed(false);
+          setLoadAttempt((attempt) => attempt + 1);
+        }} />
       </div>
     );
   }
@@ -202,7 +217,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
           <button
             type="button"
             onClick={handleSave}
-            disabled={saving || !name.trim()}
+            disabled={saving || deleting || !name.trim()}
             className="text-body font-semibold text-ios-blue ios-press disabled:opacity-40"
           >
             {saving ? t("common.saving") : t("common.save")}
@@ -211,6 +226,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
       </div>
 
       <form onSubmit={handleSave} className="flex flex-col gap-3 sm:gap-4 px-3 sm:px-4 pt-3 sm:pt-4">
+        {error && <p role="alert" className="text-subheadline text-ios-red text-center">{error}</p>}
         <GlassCard padding="none" className="flex flex-col gap-4 p-4 sm:p-6 sm:gap-5">
           <AvatarUpload
             currentUrl={avatarUrl}
@@ -331,16 +347,13 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
           </GlassCard>
         )}
 
-        {error && (
-          <p className="text-subheadline text-ios-red text-center">{error}</p>
-        )}
-
         {!isNew && (
           <Button
             type="button"
             variant="outline"
             className="w-full text-ios-red border-ios-red/30 hover:bg-ios-red/5"
             onClick={() => setConfirmDelete(true)}
+            disabled={saving || deleting}
           >
             <Trash2 size={16} />
             {t("members.delete")}
@@ -350,7 +363,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
         <Button
           type="submit"
           className="w-full"
-          disabled={saving || !name.trim()}
+          disabled={saving || deleting || !name.trim()}
         >
           <Save size={16} />
           {saving ? t("common.saving") : isNew ? t("members.createMember") : t("members.saveChanges")}
@@ -359,7 +372,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
 
       <ConfirmDialog
         open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
+        onClose={() => { if (!deleting) setConfirmDelete(false); }}
         onConfirm={handleDelete}
         title={t("members.confirmDeleteTitle")}
         description={t("members.confirmDeleteDesc", { name })}

@@ -9,8 +9,8 @@ import { subscribeToNotifications } from '@/lib/notifications/realtime-broker';
 // Two-layer delivery, designed for serverless:
 //   1. The in-process broker fires `notify` events when the SAME instance
 //      creates a notification. Instant in the common single-user case.
-//   2. A 15-second DB poll catches notifications created on a DIFFERENT
-//      Vercel instance from the one holding this SSE connection. 15s keeps
+//   2. A 30-second DB poll catches notifications created on a DIFFERENT
+//      Vercel instance from the one holding this SSE connection. 30s keeps
 //      Vercel Fluid CPU usage low; push notifications remain instant.
 //
 // Connection is held open and yields heartbeats every 25s so proxies don't
@@ -40,13 +40,14 @@ export async function GET() {
   // Track what we've sent. We dedupe by notification id (cheap & precise).
   let lastSentAt = new Date();
   const seenIds = new Set<string>();
+  let cleanup = () => {};
 
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
+    start(controller) {
       let closed = false;
       const safeEnqueue = (chunk: string) => {
         if (closed) return;
-        try { controller.enqueue(encoder.encode(chunk)); } catch { closed = true; }
+        try { controller.enqueue(encoder.encode(chunk)); } catch { cleanup(); }
       };
 
       const sendNotification = (
@@ -109,23 +110,27 @@ export async function GET() {
 
       const pollInterval = setInterval(() => { void pollDb(); }, POLL_INTERVAL_MS);
       const heartbeat = setInterval(() => safeEnqueue(`: heartbeat\n\n`), HEARTBEAT_INTERVAL_MS);
+      // Auto-close before Vercel's function limit to let EventSource reconnect.
+      const expires = setTimeout(() => cleanup(), 55_000);
 
-      // Tell the browser to reconnect quickly (~1s) after a clean close, then
-      // send an initial hello so the client knows the connection is live.
-      safeEnqueue(`retry: 1000\n\n`);
-      safeEnqueue(`event: ready\ndata: {}\n\n`);
-
-      const cleanup = () => {
+      cleanup = () => {
+        if (closed) return;
         closed = true;
+        clearTimeout(expires);
         clearInterval(pollInterval);
         clearInterval(heartbeat);
         unsubscribe();
         try { controller.close(); } catch { /* already closed */ }
       };
 
-      // Auto-close after ~55s so Vercel's 60s function limit doesn't kill us
-      // mid-write. EventSource will reconnect automatically.
-      setTimeout(cleanup, 55_000);
+      // Tell the browser to reconnect quickly (~1s) after a clean close, then
+      // send an initial hello so the client knows the connection is live.
+      safeEnqueue(`retry: 1000\n\n`);
+      safeEnqueue(`event: ready\ndata: {}\n\n`);
+
+    },
+    cancel() {
+      cleanup();
     },
   });
 

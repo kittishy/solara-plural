@@ -953,3 +953,25 @@ signature captured when the editor opens.
   duplicate submissions are blocked before React can rerender the button.
 - Android route entrance animation and large backdrop blur are disabled while
   touch feedback and sheet transitions remain.
+
+---
+
+## [2026-12-04] D049 — Keep Daily Actions Recoverable and Notifications Device-Scoped
+
+- Keep unsaved edits visible when requests fail. Front history sends local date
+  and time inputs as UTC instants and keeps existing timestamps when their fields
+  are unchanged. Member edits preserve legacy notes when the request omits them.
+- Use the shared dialog primitive for sheets so focus stays with the active layer
+  and returns to the opener when it closes. Announce action feedback once, using
+  polite priority for success and keeping form errors in the active editor.
+- Keep notification permissions in Settings and verify delivery on the current
+  device. Concurrent registrations reuse the same active device record. The
+  notification center remains the durable history and refreshes when
+  the stream reconnects. Account and device lifecycle changes require separate
+  verification on installed clients.
+- Route the retired Chat shortcut from older Android builds to localized Home.
+- The browser uses POST for account forms before the JavaScript handlers load,
+  keeping account fields out of the URL. The login form distinguishes invalid
+  credentials from a request that could not complete.
+- Confirmed the production schema marker and RLS policies for the tables used by
+  these flows. This maintenance uses the current schema.

@@ -26,6 +26,7 @@ import {
   type FrontDraftBase,
 } from "@/lib/front-draft-base";
 import { commitFrontMutationToCache } from "@/lib/front-mutation-cache";
+import type { TranslationKey } from "@/lib/i18n";
 
 type Member = {
   id: string;
@@ -111,6 +112,8 @@ export default function FrontPage() {
   const [draftTiers, setDraftTiers] = useState<Record<string, FrontTier>>({});
   const [draftNote, setDraftNote] = useState("");
   const [draftBase, setDraftBase] = useState<FrontDraftBase | null>(null);
+  const [draftError, setDraftError] = useState<TranslationKey | null>(null);
+  const [draftConflict, setDraftConflict] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
   // Which member's role picker is open (null = closed).
   const [rolePickerFor, setRolePickerFor] = useState<string | null>(null);
@@ -160,25 +163,33 @@ export default function FrontPage() {
     return tiers;
   }
 
+  function fillFrontDraft(snapshot: FrontEntry | null) {
+    const memberIds = snapshot?.memberIds ?? [];
+    setDraftBase(captureFrontDraftBase(snapshot));
+    setDraftMemberIds(memberIds);
+    setDraftTiers(resolveTiers(memberIds, snapshot?.memberTiers ?? {}));
+    setDraftNote(snapshot?.note ?? "");
+    setMemberQuery("");
+    setDraftError(null);
+    setDraftConflict(false);
+  }
+
   function openFrontEditor() {
     if (currentFront === undefined) return;
     selection();
-    setDraftBase(captureFrontDraftBase(currentFront));
-    setDraftMemberIds(frontingIds);
-    setDraftTiers(resolveTiers(frontingIds, currentTiers));
-    setDraftNote(currentFront?.note ?? "");
-    setMemberQuery("");
+    fillFrontDraft(currentFront);
     setSheetOpen(true);
   }
 
   function closeFrontEditor() {
-    if (updating) return;
+    if (updating || submittingRef.current) return;
     setSheetOpen(false);
     setDraftBase(null);
   }
 
   function toggleDraftMember(memberId: string) {
     selection();
+    if (draftError === "front.noMemberSelected") setDraftError(null);
     setDraftMemberIds((ids) => {
       if (ids.includes(memberId)) {
         setDraftTiers((tiers) => {
@@ -202,14 +213,15 @@ export default function FrontPage() {
   }
 
   async function saveFrontDraft() {
-    if (updating || submittingRef.current || !draftBase) return;
+    if (updating || submittingRef.current || !draftBase || draftConflict) return;
     if (draftMemberIds.length === 0) {
-      showToast(t("front.noMemberSelected"));
+      setDraftError("front.noMemberSelected");
       return;
     }
 
     submittingRef.current = true;
     setUpdating(true);
+    setDraftError(null);
     try {
       const response = await fetch("/api/front", {
         method: "POST",
@@ -224,13 +236,11 @@ export default function FrontPage() {
         ),
       });
       if (response.status === 409) {
-        await Promise.all([
-          mutate(swrKeys.front),
-          mutate(swrKeys.frontHistory),
-        ]);
-        setSheetOpen(false);
-        setDraftBase(null);
-        showToast(t("front.editConflict"));
+        setDraftConflict(true);
+        setDraftError("front.draftConflict");
+        errorHaptic();
+        void mutateFront();
+        void mutate(swrKeys.frontHistory);
         return;
       }
       await commitFrontMutationToCache<FrontEntry>(
@@ -246,15 +256,32 @@ export default function FrontPage() {
         "success"
       );
     } catch {
-      // A 409 means another device changed the front while this draft was
-      // open. Always refresh server truth instead of repainting the stale
-      // snapshot that the editor started with.
-      await Promise.all([
+      // A dropped response may still have been committed on the server.
+      void Promise.all([
         mutateFront(),
         mutate(swrKeys.frontHistory),
       ]);
       errorHaptic();
-      showToast(t("front.saveError"));
+      setDraftError("front.saveError");
+    } finally {
+      submittingRef.current = false;
+      setUpdating(false);
+    }
+  }
+
+  async function loadLatestFrontDraft() {
+    if (updating || submittingRef.current) return;
+    submittingRef.current = true;
+    setUpdating(true);
+    setDraftError(null);
+    try {
+      const snapshot = await apiFetcher<FrontEntry | null>(swrKeys.front);
+      await mutateFront(snapshot, { revalidate: false });
+      fillFrontDraft(snapshot);
+      void mutate(swrKeys.frontHistory);
+    } catch {
+      setDraftError("common.loadError");
+      errorHaptic();
     } finally {
       submittingRef.current = false;
       setUpdating(false);
@@ -395,18 +422,31 @@ export default function FrontPage() {
   }
 
   async function endFront() {
-    if (updating) return;
+    if (updating || submittingRef.current || (sheetOpen && draftConflict)) return;
     warning();
+    submittingRef.current = true;
     setUpdating(true);
+    if (sheetOpen) setDraftError(null);
     try {
+      const expectedSignature = sheetOpen
+        ? draftBase?.expectedFrontSignature
+        : currentFrontSignature;
       const res = await fetch("/api/front", {
         method: "DELETE",
         credentials: "same-origin",
-        headers: currentFrontSignature
-          ? { "x-front-expected-signature": currentFrontSignature }
+        headers: expectedSignature
+          ? { "x-front-expected-signature": expectedSignature }
           : undefined,
       });
       if (res.status === 409) {
+        if (sheetOpen) {
+          setDraftConflict(true);
+          setDraftError("front.draftConflict");
+          errorHaptic();
+          void mutateFront();
+          void mutate(swrKeys.frontHistory);
+          return;
+        }
         await Promise.all([
           mutate(swrKeys.front),
           mutate(swrKeys.frontHistory),
@@ -424,8 +464,10 @@ export default function FrontPage() {
       showToast(t("front.ended"), "success");
     } catch {
       errorHaptic();
-      showToast(t("front.endError"));
+      if (sheetOpen) setDraftError("front.endError");
+      else showToast(t("front.endError"));
     } finally {
+      submittingRef.current = false;
       setUpdating(false);
     }
   }
@@ -782,22 +824,32 @@ export default function FrontPage() {
             />
           </div>
 
+          {draftError && (
+            <p role="alert" className="text-sm text-ios-red">{t(draftError)}</p>
+          )}
+
+          {draftConflict && (
+            <Button variant="outline" onClick={loadLatestFrontDraft} disabled={updating}>
+              {t("front.loadLatest")}
+            </Button>
+          )}
+
           <Button
             className="min-h-12 w-full"
             onClick={saveFrontDraft}
-            disabled={updating || draftMemberIds.length === 0}
+            disabled={updating || draftConflict || memberList.length === 0}
           >
             {updating
               ? t("common.saving")
-              : t(currentFront ? "front.saveChanges" : "front.startFront")}
+              : t(draftBase?.expectedFrontId ? "front.saveChanges" : "front.startFront")}
           </Button>
 
-          {isFronting && (
+          {isFronting && draftBase?.expectedFrontSignature && (
             <Button
               variant="outline"
               className="min-h-12 w-full border-ios-red/30 text-ios-red hover:bg-ios-red/5"
               onClick={endFront}
-              disabled={updating}
+              disabled={updating || draftConflict}
             >
               {updating ? t("front.ending2") : t("front.endFront2")}
             </Button>

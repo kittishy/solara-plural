@@ -66,7 +66,7 @@ export async function PUT(request: Request, { params }: Params) {
       color:       readOptionalString(body.color),
       role:        readOptionalString(body.role),
       tags:        tags.length > 0 ? JSON.stringify(tags) : null,
-      notes:       readOptionalString(body.notes),
+      notes:       body.notes === undefined ? undefined : readOptionalString(body.notes),
       updatedAt:   new Date(),
     })
     .where(and(eq(members.id, id), eq(members.systemId, auth.systemId)))

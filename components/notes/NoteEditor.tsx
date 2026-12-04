@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
+import { LocalizedLink } from "@/components/navigation/LocalizedLink";
 import { ArrowLeft, Trash2, Save, Lock, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { GlassCard } from "@/components/glass/GlassCard";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { revalidateNotes } from "@/lib/swr";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { apiFetcher, revalidateNotes } from "@/lib/swr";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
 
@@ -16,11 +18,21 @@ interface NoteEditorProps {
   noteId?: string;
 }
 
+type EditableNote = {
+  title: string | null;
+  content: string;
+  category: string | null;
+  memberId?: string | null;
+  isPrivate?: number | boolean;
+};
+
 export function NoteEditor({ noteId }: NoteEditorProps) {
   const router = useLocalizedRouter();
   const { t } = useLanguage();
   const isNew = !noteId;
   const [loaded, setLoaded] = useState(isNew);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -37,17 +49,15 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
     let cancelled = false;
     async function load() {
       try {
-        const res = await fetch(`/api/notes/${noteId}`, {
-          credentials: "same-origin",
-        });
-        const json = await res.json();
-        if (json.success && !cancelled) {
-          setTitle(json.data.title ?? "");
-          setContent(json.data.content ?? "");
-          setCategory(json.data.category ?? "");
-          setMemberId(typeof json.data.memberId === "string" ? json.data.memberId : null);
-          setIsPrivate(json.data.isPrivate === 1 || json.data.isPrivate === true);
-        }
+        const note = await apiFetcher<EditableNote>(`/api/notes/${noteId}`);
+        if (cancelled) return;
+        setTitle(note.title ?? "");
+        setContent(note.content);
+        setCategory(note.category ?? "");
+        setMemberId(note.memberId ?? null);
+        setIsPrivate(note.isPrivate === 1 || note.isPrivate === true);
+      } catch {
+        if (!cancelled) setLoadFailed(true);
       } finally {
         if (!cancelled) setLoaded(true);
       }
@@ -56,10 +66,11 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
     return () => {
       cancelled = true;
     };
-  }, [noteId]);
+  }, [noteId, loadAttempt]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (saving || deleting || loadFailed) return;
     if (!content.trim()) {
       setError(t("notes.emptyContent"));
       return;
@@ -83,35 +94,38 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
           body: JSON.stringify(body),
         }
       );
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        setError(json.error ?? t("common.saveError"));
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success !== true) {
+        setError(typeof json?.error === "string" ? json.error : t("common.saveError"));
         return;
       }
       revalidateNotes();
       router.push("/notes");
       router.refresh();
+    } catch {
+      setError(t("common.saveError"));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!noteId) return;
+    if (!noteId || deleting || saving || loadFailed) return;
+    setError("");
     setDeleting(true);
     try {
       const res = await fetch(`/api/notes/${noteId}`, {
         method: "DELETE",
         credentials: "same-origin",
       });
-      if (res.ok) {
-        revalidateNotes();
-        router.push("/notes");
-        router.refresh();
-      } else {
-        setDeleting(false);
-      }
+      if (!res.ok) throw new Error("Note deletion failed");
+      revalidateNotes();
+      router.push("/notes");
+      router.refresh();
     } catch {
+      setConfirmDelete(false);
+      setError(t("common.error"));
+    } finally {
       setDeleting(false);
     }
   }
@@ -125,9 +139,24 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
     );
   }
 
+  if (loadFailed) {
+    return (
+      <div className="px-4 pt-14">
+        <Button asChild variant="ghost">
+          <LocalizedLink href="/notes"><ArrowLeft size={18} />{t("common.back")}</LocalizedLink>
+        </Button>
+        <ErrorState onRetry={() => {
+          setLoaded(false);
+          setLoadFailed(false);
+          setLoadAttempt((attempt) => attempt + 1);
+        }} />
+      </div>
+    );
+  }
+
   return (
     <div className="animate-fade-in pb-8">
-      <div className="sticky top-0 z-40 glass border-b border-border/40">
+      <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-4 h-11">
           <button
             type="button"
@@ -143,7 +172,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
           <button
             type="button"
             onClick={handleSave}
-            disabled={saving || !content.trim()}
+            disabled={saving || deleting || !content.trim()}
             className="text-body font-semibold text-ios-blue ios-press disabled:opacity-40"
           >
             {saving ? t("common.saving") : t("common.save")}
@@ -152,6 +181,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
       </div>
 
       <form onSubmit={handleSave} className="flex flex-col gap-4 px-4 pt-4">
+        {error && <p role="alert" className="text-subheadline text-ios-red text-center">{error}</p>}
         <GlassCard padding="lg" className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="title">{t("notes.titleLabel")}</Label>
@@ -212,16 +242,13 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
           </div>
         </GlassCard>
 
-        {error && (
-          <p className="text-subheadline text-ios-red text-center">{error}</p>
-        )}
-
         {!isNew && (
           <Button
             type="button"
             variant="outline"
             className="w-full text-ios-red border-ios-red/30 hover:bg-ios-red/5"
             onClick={() => setConfirmDelete(true)}
+            disabled={saving || deleting}
           >
             <Trash2 size={16} />
             {t("notes.delete")}
@@ -231,7 +258,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
         <Button
           type="submit"
           className="w-full"
-          disabled={saving || !content.trim()}
+          disabled={saving || deleting || !content.trim()}
         >
           <Save size={16} />
           {saving ? t("common.saving") : isNew ? t("notes.save") : t("common.save")}
@@ -240,7 +267,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
 
       <ConfirmDialog
         open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
+        onClose={() => { if (!deleting) setConfirmDelete(false); }}
         onConfirm={handleDelete}
         title={t("notes.confirmDeleteTitle")}
         loading={deleting}

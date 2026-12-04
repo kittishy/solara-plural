@@ -61,9 +61,9 @@ export async function getPushEnabledState(): Promise<
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
 
   try {
-    const registration = await navigator.serviceWorker.ready;
-    const sub = await registration.pushManager.getSubscription();
-    if (sub) return 'enabled';
+    if (Notification.permission === 'denied') return 'denied';
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    if (registration?.active && await registration.pushManager.getSubscription()) return 'enabled';
   } catch { /* fall through to permission-based answer */ }
 
   const perm = Notification.permission;
@@ -72,8 +72,8 @@ export async function getPushEnabledState(): Promise<
   return 'default';
 }
 
-export async function requestAndSavePushToken(): Promise<
-  { success: true; endpoint: string } | { success: false; reason: string }
+export async function requestAndSavePushToken({ prompt = true } = {}): Promise<
+  { success: true; id: string } | { success: false; reason: string }
 > {
   if (typeof window === 'undefined') return { success: false, reason: 'not_in_browser' };
   if (!('Notification' in window)) return { success: false, reason: 'notifications_unsupported' };
@@ -91,12 +91,31 @@ export async function requestAndSavePushToken(): Promise<
     return { success: false, reason: 'permission_not_granted' };
   }
 
-  await navigator.serviceWorker.register('/service-worker.js', { scope: '/' });
-  // Use the READY (active) registration. getSubscription() on a freshly
-  // returned registration whose worker is still "installing" can resolve to
-  // null even when a subscription exists — which made us re-subscribe and mint
-  // a brand-new endpoint on every visit.
-  const registration = await navigator.serviceWorker.ready;
+  try {
+    const registration = await registerSolaraServiceWorker();
+    if (!registration) return { success: false, reason: 'subscription_save_failed' };
+    const active = registration.active ? registration : await waitForActiveWorker();
+    if (!active) return { success: false, reason: 'subscription_save_failed' };
+    return await saveSubscription(active, publicKey, prompt);
+  } catch {
+    return { success: false, reason: 'subscription_save_failed' };
+  }
+}
+
+async function waitForActiveWorker() {
+  // ready never rejects, including after a worker fails to install.
+  let timeout: number | undefined;
+  try {
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => { timeout = window.setTimeout(() => resolve(null), 10_000); }),
+    ]);
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+async function saveSubscription(registration: ServiceWorkerRegistration, publicKey: string, prompt: boolean) {
   const expectedKey = urlBase64ToUint8Array(publicKey);
 
   let existing = await registration.pushManager.getSubscription();
@@ -128,17 +147,19 @@ export async function requestAndSavePushToken(): Promise<
   // (calling both caused the "asks twice" double prompt).
   let subscription = existing;
   if (!subscription) {
+    if (!prompt && Notification.permission !== 'granted') {
+      return { success: false, reason: 'permission_not_granted' } as const;
+    }
     try {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: expectedKey,
       });
     } catch {
-      return { success: false, reason: 'permission_not_granted' };
+      return { success: false, reason: 'permission_not_granted' } as const;
     }
   }
 
-  if (!subscription) return { success: false, reason: 'subscription_save_failed' };
   const subscriptionJson = subscription.toJSON();
 
   const res = await fetch('/api/notifications/tokens', {
@@ -148,6 +169,9 @@ export async function requestAndSavePushToken(): Promise<
     body: JSON.stringify({ subscription: subscriptionJson, context: detectRuntimeContext() }),
   });
 
-  if (!res.ok) return { success: false, reason: 'subscription_save_failed' };
-  return { success: true, endpoint: subscription.endpoint };
+  const result = await res.json().catch(() => null) as { data?: { id?: unknown } } | null;
+  if (!res.ok || typeof result?.data?.id !== 'string') {
+    return { success: false, reason: 'subscription_save_failed' } as const;
+  }
+  return { success: true, id: result.data.id } as const;
 }
