@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { usePathname } from "next/navigation";
 import {
@@ -20,13 +20,19 @@ import { useHaptics } from "@/lib/haptics";
 import { stripLanguageFromPathname } from "@/lib/i18n";
 import { apiFetcher, swrKeys } from "@/lib/swr";
 
-const moreHrefList = ["/friends", "/notes", "/notifications", "/settings"];
+function getCurrentRoute(pathname: string, href: string) {
+  if (pathname === href) return "page";
+  if (href !== "/" && pathname.startsWith(`${href}/`)) return "location";
+  return undefined;
+}
 
 export function TabBar() {
   const pathname = stripLanguageFromPathname(usePathname() ?? "/");
   const [sheetOpen, setSheetOpen] = useState(false);
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const { selection } = useHaptics();
+  const moreBadgeId = useId();
+  const notificationBadgeId = useId();
 
   const tabs = [
     { href: "/", icon: Home, label: t("nav.home") },
@@ -46,8 +52,11 @@ export function TabBar() {
     apiFetcher
   );
   const unreadCount = notifData?.unreadCount ?? 0;
+  const unreadDescription = unreadCount > 0
+    ? t("nav.unreadNotifications", { n: new Intl.NumberFormat(language).format(unreadCount) })
+    : null;
 
-  const isMaisActive = moreHrefList.some((href) => pathname.startsWith(href));
+  const isMoreActive = moreItems.some(({ href }) => getCurrentRoute(pathname, href));
   const isMemberEditor =
     pathname === "/members/new" || /^\/members\/[^/]+\/edit$/.test(pathname);
 
@@ -67,31 +76,32 @@ export function TabBar() {
           style={{ border: "1px solid var(--tabbar-border)" }}
         >
           {tabs.map(({ href, icon: Icon, label }) => {
-            const isActive = href === "/" ? pathname === "/" : pathname.startsWith(href);
+            const current = getCurrentRoute(pathname, href);
             return (
               <Link
                 key={href}
                 href={href}
                 prefetch
-                aria-current={isActive ? "page" : undefined}
-                onPointerDown={() => { if (!isActive) selection(); }}
+                aria-current={current}
+                onPointerDown={() => { if (!current) selection(); }}
                 className={cn(
                   "flex flex-col items-center gap-0.5 px-3.5 py-1.5 rounded-full ios-transition solara-pressable min-w-[58px]",
-                  isActive
+                  current
                     ? "text-ios-blue bg-ios-blue/12"
                     : "text-muted-foreground hover:text-foreground"
                 )}
                 style={{ ["--press-scale" as string]: "0.92" }}
               >
                 <Icon
+                  aria-hidden="true"
                   size={23}
-                  strokeWidth={isActive ? 2.4 : 1.8}
-                  className={cn("ios-transition", isActive && "scale-110")}
+                  strokeWidth={current ? 2.4 : 1.8}
+                  className={cn("ios-transition", current && "scale-110")}
                 />
                 <span
                   className={cn(
                     "text-xs font-medium ios-transition",
-                    isActive && "font-bold"
+                    current && "font-bold"
                   )}
                 >
                   {label}
@@ -104,21 +114,22 @@ export function TabBar() {
             type="button"
             onClick={() => setSheetOpen(true)}
             onPointerDown={() => selection()}
-            aria-label={t("nav.moreOptions")}
-            aria-pressed={isMaisActive}
+            aria-haspopup="dialog"
+            aria-expanded={sheetOpen}
+            aria-describedby={unreadDescription ? moreBadgeId : undefined}
             className={cn(
               "flex flex-col items-center gap-0.5 px-3.5 py-1.5 rounded-full ios-transition solara-pressable min-w-[58px]",
-              isMaisActive
+              isMoreActive
                 ? "text-ios-blue bg-ios-blue/12"
                 : "text-muted-foreground hover:text-foreground"
             )}
             style={{ ["--press-scale" as string]: "0.92" }}
           >
-            <div className="relative">
+            <div className="relative" aria-hidden="true">
               <Grid3X3
                 size={23}
-                strokeWidth={isMaisActive ? 2.4 : 1.8}
-                className={cn("ios-transition", isMaisActive && "scale-110")}
+                strokeWidth={isMoreActive ? 2.4 : 1.8}
+                className={cn("ios-transition", isMoreActive && "scale-110")}
               />
               {unreadCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] bg-ios-red rounded-full flex items-center justify-center text-[9px] font-bold text-white px-0.5">
@@ -129,11 +140,12 @@ export function TabBar() {
             <span
               className={cn(
                 "text-xs font-medium ios-transition",
-                isMaisActive && "font-bold"
+                isMoreActive && "font-bold"
               )}
             >
               {t("nav.more")}
             </span>
+            {unreadDescription && <span hidden id={moreBadgeId}>{unreadDescription}</span>}
           </button>
         </nav>
       </div>
@@ -151,10 +163,12 @@ export function TabBar() {
                 key={href}
                 href={href}
                 prefetch
+                aria-current={getCurrentRoute(pathname, href)}
+                aria-describedby={showBadge ? notificationBadgeId : undefined}
                 onClick={() => setSheetOpen(false)}
                 className="rounded-ios-xl border border-border/50 bg-[var(--ios-bg-secondary)]/75 p-4 flex flex-col items-center gap-2.5 ios-press active:scale-95 ios-transition"
               >
-                <div className="relative">
+                <div className="relative" aria-hidden="true">
                   <div className="w-12 h-12 rounded-ios flex items-center justify-center bg-ios-blue/10 text-ios-blue">
                     <Icon size={24} strokeWidth={2} />
                   </div>
@@ -167,6 +181,7 @@ export function TabBar() {
                 <span className="text-caption-1 font-semibold text-foreground text-center">
                   {label}
                 </span>
+                {showBadge && <span hidden id={notificationBadgeId}>{unreadDescription}</span>}
               </Link>
             );
           })}

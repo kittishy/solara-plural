@@ -2,11 +2,8 @@
 
 import { useEffect } from "react";
 import { mutate } from "swr";
-import { swrKeys, isNativeAppRuntime } from "@/lib/swr";
-import {
-  ensureNativeNotificationPermission,
-  showNativeAppNotification,
-} from "@/lib/notifications/native-app";
+import { swrKeys } from "@/lib/swr";
+import { isCapacitorNative } from "@/lib/notifications/native-push";
 import { shouldOpenSseStream } from "@/lib/notifications/sse-gate";
 
 // Realtime notification runtime.
@@ -58,19 +55,17 @@ export function NotificationRuntime() {
         // works regardless of the user's default browser. A TWA/web-push path
         // breaks for Samsung-default users because the TWA runs Samsung
         // Internet, which doesn't deliver web-push notifications reliably.
-        const { isCapacitorNative, registerNativePush } = await import("@/lib/notifications/native-push");
         if (isCapacitorNative()) {
-          await registerNativePush();
+          const { registerNativePush } = await import("@/lib/notifications/native-push");
+          await registerNativePush({ prompt: false });
           return;
         }
 
-        // Browser / installed PWA: web push (VAPID).
-        await ensureNativeNotificationPermission();
-        if (!("Notification" in window)) return;
-        if (Notification.permission !== "granted") return;
-        if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-        const { requestAndSavePushToken } = await import("@/lib/notifications/browser");
-        await requestAndSavePushToken();
+        const { getPushEnabledState, requestAndSavePushToken } = await import("@/lib/notifications/browser");
+        const state = await getPushEnabledState();
+        if (state === "enabled" || state === "granted-no-sub") {
+          await requestAndSavePushToken({ prompt: false });
+        }
       } catch { /* ignore — we'll retry on next load */ }
     })();
 
@@ -78,11 +73,6 @@ export function NotificationRuntime() {
       window.dispatchEvent(
         new CustomEvent<SolaraNotificationPayload>(SOLARA_NOTIFICATION_EVENT, { detail: payload }),
       );
-      void showNativeAppNotification({
-        id: payload.id,
-        title: payload.title,
-        body: payload.body,
-      });
     };
 
     // --- SSE for live in-app delivery ---
@@ -100,7 +90,7 @@ export function NotificationRuntime() {
     const sseAllowed = () =>
       shouldOpenSseStream({
         permission: "Notification" in window ? Notification.permission : null,
-        isCapacitorNative: isNativeAppRuntime(),
+        isCapacitorNative: isCapacitorNative(),
       });
 
     const connect = () => {
@@ -119,7 +109,9 @@ export function NotificationRuntime() {
           } catch { /* ignore malformed event */ }
         });
 
-        source.addEventListener("ready", () => { /* connected */ });
+        // A reconnect starts a new server-side cursor. Revalidate the durable
+        // inbox to pick up events stored between streams or after the last poll.
+        source.addEventListener("ready", refreshNotifications);
 
         source.onerror = () => {
           if (source && source.readyState === EventSource.CLOSED) {
@@ -157,7 +149,10 @@ export function NotificationRuntime() {
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("focus", refreshNotifications);
+    const onNativeNotification = () => {
+      if (isCapacitorNative()) refreshNotifications();
+    };
+    window.addEventListener(SOLARA_NOTIFICATION_EVENT, onNativeNotification);
 
     // --- React to permission changes without waiting for a tab switch ---
     // Chromium fires this when the user grants/revokes notifications while
@@ -197,7 +192,7 @@ export function NotificationRuntime() {
       if (retryTimer) window.clearTimeout(retryTimer);
       closeSource();
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("focus", refreshNotifications);
+      window.removeEventListener(SOLARA_NOTIFICATION_EVENT, onNativeNotification);
       if (permissionStatus) permissionStatus.removeEventListener("change", onPermissionChange);
       if (removeSwListener) removeSwListener();
     };

@@ -30,11 +30,15 @@ export default function LoginPage() {
         password: data.get("password"),
         redirect: false,
       });
-      if (result?.error) {
+      if (result?.error === "CredentialsSignin") {
         setError(t("auth.login.invalid"));
+      } else if (!result?.ok || result.error) {
+        setError(t("auth.login.unavailable"));
       } else {
         window.location.href = "/";
       }
+    } catch {
+      setError(t("auth.login.unavailable"));
     } finally {
       setLoading(false);
     }
@@ -62,7 +66,7 @@ export default function LoginPage() {
 
       {/* Form */}
       <GlassCard className="w-full" padding="lg">
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form method="post" onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="email">{t("auth.login.email")}</Label>
             <Input
@@ -109,7 +113,7 @@ export default function LoginPage() {
           </div>
 
           {error && (
-            <p className="text-subheadline text-ios-red text-center">{error}</p>
+            <p role="alert" className="text-subheadline text-ios-red text-center">{error}</p>
           )}
 
           <Button type="submit" className="w-full mt-2" disabled={loading}>

@@ -2,7 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
 import { db } from '@/lib/db';
 import { notificationDeliveries, notificationPushTokens, notifications } from '@/lib/db/schema';
-import { requireAuth } from '@/lib/api/helpers';
+import { err, parseJsonRecord, requireAuth } from '@/lib/api/helpers';
 import { consumeDurableRateLimit } from '@/lib/rate-limit';
 import { NextResponse } from 'next/server';
 import { decryptPushSubscription } from '@/lib/notifications/tokens';
@@ -12,11 +12,8 @@ import { sendPushMessages, shouldRevokePushSubscription } from '@/lib/notificati
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-// Self-test push. Sends a notification ONLY to the caller's own active
-// subscriptions and AWAITS the push-service round-trip so the response carries
-// a real per-device result (HTTP status from FCM/Mozilla). This is the button
-// a user taps on their own phone to confirm notifications work — and the only
-// supported way to send a test (never targets other users).
+// Test the active subscription of the device where the action was taken.
+// Await the round-trip so the response reflects the provider's result.
 //
 // Copy is intentionally neutral and brand-voiced.
 function readStoredFcmToken(json: string): string | null {
@@ -31,9 +28,16 @@ function readStoredFcmToken(json: string): string | null {
   }
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
+
+  const parsed = await parseJsonRecord(request);
+  if (parsed.error) return parsed.error;
+  const { deviceId } = parsed.data;
+  if (typeof deviceId !== 'string' || !deviceId.trim() || deviceId.length > 128) {
+    return err('Missing notification device.');
+  }
 
   // Awaits real push-service round-trips, so keep it budgeted per system.
   const rate = await consumeDurableRateLimit(`notif-test:${auth.systemId}`, {
@@ -50,6 +54,7 @@ export async function POST() {
   const tokens = await db.query.notificationPushTokens.findMany({
     where: and(
       eq(notificationPushTokens.systemId, auth.systemId),
+      eq(notificationPushTokens.id, deviceId),
       isNull(notificationPushTokens.revokedAt),
     ),
   });

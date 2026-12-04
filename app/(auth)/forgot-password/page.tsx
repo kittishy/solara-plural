@@ -70,7 +70,7 @@ export default function ForgotPasswordPage() {
         </GlassCard>
       ) : (
         <GlassCard className="w-full" padding="lg">
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <form method="post" onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="email">{t("auth.login.email")}</Label>
               <Input

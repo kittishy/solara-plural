@@ -67,7 +67,7 @@ export default function RegisterPage() {
       </div>
 
       <GlassCard className="w-full" padding="lg">
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form method="post" onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"

@@ -17,14 +17,16 @@ export default function middleware(req: NextRequest) {
   const isApiPath = pathname.startsWith('/api') || pathnameWithoutLanguage.startsWith('/api');
   const cookieLanguage = req.cookies.get(LANGUAGE_COOKIE_KEY)?.value;
 
-  if (!pathLanguage && !isApiPath) {
+  // Older Android launchers still have a shortcut for the retired Chat screen.
+  const isLegacyChat = pathnameWithoutLanguage === '/chat';
+  if (isLegacyChat || (!pathLanguage && !isApiPath)) {
     const preferredLanguage =
-      (isLanguage(cookieLanguage) ? cookieLanguage : null) ??
+      pathLanguage ?? (isLanguage(cookieLanguage) ? cookieLanguage : null) ??
       detectLanguageFromAcceptLanguage(req.headers.get('accept-language'));
 
     const redirectLanguage = preferredLanguage || DEFAULT_LANGUAGE;
-    const redirectUrl = new URL(localizePathname(pathname, redirectLanguage), nextUrl);
-    redirectUrl.search = nextUrl.search;
+    const redirectUrl = new URL(localizePathname(isLegacyChat ? '/' : pathname, redirectLanguage), nextUrl);
+    if (!isLegacyChat) redirectUrl.search = nextUrl.search;
 
     const redirectResponse = NextResponse.redirect(redirectUrl);
     redirectResponse.cookies.set(LANGUAGE_COOKIE_KEY, redirectLanguage, {

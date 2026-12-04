@@ -36,43 +36,31 @@ export async function POST(request: Request) {
     token,
   }));
 
-  const existing = await db.query.notificationPushTokens.findFirst({
-    where: and(
-      eq(notificationPushTokens.systemId, auth.systemId),
-      eq(notificationPushTokens.tokenHash, tokenHash),
-    ),
-  });
-
-  if (existing) {
-    const [updated] = await db.update(notificationPushTokens)
-      .set({
-        encryptedToken,
-        platform,
-        userAgent,
-        lastSeenAt: now,
-        revokedAt: null,
-        updatedAt: now,
-      })
-      .where(eq(notificationPushTokens.id, existing.id))
-      .returning();
-
-    return ok({ id: updated.id, platform: updated.platform, lastSeenAt: updated.lastSeenAt });
-  }
-
-  const [created] = await db.insert(notificationPushTokens).values({
-    id: createId(),
-    systemId: auth.systemId,
-    tokenHash,
+  const proposedId = createId();
+  const registration = {
     encryptedToken,
     platform,
     userAgent,
     lastSeenAt: now,
     revokedAt: null,
-    createdAt: now,
     updatedAt: now,
+  };
+  const [saved] = await db.insert(notificationPushTokens).values({
+    ...registration,
+    id: proposedId,
+    systemId: auth.systemId,
+    tokenHash,
+    createdAt: now,
+  }).onConflictDoUpdate({
+    target: [notificationPushTokens.systemId, notificationPushTokens.tokenHash],
+    set: registration,
   }).returning();
 
-  return ok({ id: created.id, platform: created.platform, lastSeenAt: created.lastSeenAt }, 201);
+  return ok({
+    id: saved.id,
+    platform: saved.platform,
+    lastSeenAt: saved.lastSeenAt,
+  }, saved.id === proposedId ? 201 : 200);
 }
 
 export async function DELETE(request: Request) {

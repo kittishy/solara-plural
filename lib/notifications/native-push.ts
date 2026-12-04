@@ -5,6 +5,7 @@
 // directly with FCM and the server targets the device token with Firebase Admin.
 
 type PermResult = { receive?: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied' };
+type ListenerHandle = { remove: () => void | Promise<void> };
 
 type PushNotificationSchema = {
   id?: string;
@@ -23,7 +24,7 @@ type PushPlugin = {
   addListener: (
     event: string,
     cb: (data: unknown) => void,
-  ) => Promise<{ remove: () => void }> | { remove: () => void };
+  ) => Promise<ListenerHandle> | ListenerHandle;
 };
 
 type CapacitorGlobal = {
@@ -33,7 +34,7 @@ type CapacitorGlobal = {
 };
 
 export type NativePushRegistrationResult =
-  | { success: true; tokenTail: string }
+  | { success: true; id: string }
   | {
       success: false;
       reason:
@@ -60,7 +61,7 @@ export function isCapacitorNative(): boolean {
   return Boolean(cap.Plugins?.PushNotifications);
 }
 
-async function saveNativeToken(token: string): Promise<boolean> {
+async function saveNativeToken(token: string): Promise<string | null> {
   const res = await fetch('/api/notifications/native-tokens', {
     method: 'POST',
     credentials: 'same-origin',
@@ -68,9 +69,9 @@ async function saveNativeToken(token: string): Promise<boolean> {
     body: JSON.stringify({ token, platform: 'android-fcm' }),
   }).catch(() => null);
 
-  if (!res?.ok) return false;
-  const json = await res.json().catch(() => null) as { success?: unknown } | null;
-  return json?.success === true;
+  if (!res?.ok) return null;
+  const json = await res.json().catch(() => null) as { success?: unknown; data?: { id?: unknown } } | null;
+  return json?.success === true && typeof json.data?.id === 'string' ? json.data.id : null;
 }
 
 function dispatchForegroundNotification(notification: PushNotificationSchema) {
@@ -90,13 +91,14 @@ function dispatchForegroundNotification(notification: PushNotificationSchema) {
 }
 
 let registrationPromise: Promise<NativePushRegistrationResult> | null = null;
+let registeredDeviceId: string | null = null;
 let listenersInstalled = false;
 
 function installForegroundListeners(plugin: PushPlugin) {
   if (listenersInstalled) return;
   listenersInstalled = true;
 
-  void plugin.addListener('pushNotificationActionPerformed', (data) => {
+  void Promise.resolve(plugin.addListener('pushNotificationActionPerformed', (data) => {
     const action = data as { notification?: { data?: Record<string, string> } };
     const url = action.notification?.data?.url || '/notifications';
     try {
@@ -104,83 +106,97 @@ function installForegroundListeners(plugin: PushPlugin) {
     } catch {
       // Ignore navigation failures; the user is still in the app.
     }
-  });
+  })).catch(() => {});
 
-  void plugin.addListener('pushNotificationReceived', (data) => {
+  void Promise.resolve(plugin.addListener('pushNotificationReceived', (data) => {
     dispatchForegroundNotification(data as PushNotificationSchema);
-  });
+  })).catch(() => {});
 }
 
-export async function registerNativePush(): Promise<NativePushRegistrationResult> {
+export async function registerNativePush({ prompt = true } = {}): Promise<NativePushRegistrationResult> {
   const plugin = getPlugin();
   if (!plugin) return { success: false, reason: 'native_push_unavailable' };
   installForegroundListeners(plugin);
   if (registrationPromise) return registrationPromise;
 
-  registrationPromise = (async () => {
+  const attempt = (async (): Promise<NativePushRegistrationResult> => {
     let perm = await plugin.checkPermissions().catch(() => ({ receive: 'prompt' } as PermResult));
-    if (perm.receive !== 'granted') {
+    if (prompt && perm.receive !== 'granted' && perm.receive !== 'denied') {
       perm = await plugin.requestPermissions();
     }
     if (perm.receive !== 'granted') {
-      registrationPromise = null;
-      return { success: false, reason: 'permission_denied' } as const;
+      registeredDeviceId = null;
+      return { success: false, reason: 'permission_denied' };
     }
 
-    return new Promise<NativePushRegistrationResult>((resolve) => {
-      let settled = false;
-      const finish = (result: NativePushRegistrationResult) => {
-        if (settled) return;
-        settled = true;
-        if (!result.success) registrationPromise = null;
-        resolve(result);
-      };
-
-      const timeout = window.setTimeout(() => {
-        finish({ success: false, reason: 'registration_timeout' });
-      }, 15_000);
-
-      void plugin.addListener('registration', (data) => {
-        void (async () => {
-          const token = (data as { value?: string }).value?.trim();
-          if (!token) {
-            window.clearTimeout(timeout);
-            finish({ success: false, reason: 'registration_failed' });
-            return;
-          }
-
-          const saved = await saveNativeToken(token);
-          window.clearTimeout(timeout);
-          finish(saved
-            ? { success: true, tokenTail: token.slice(-12) }
-            : { success: false, reason: 'token_save_failed' });
-        })();
-      });
-
-      void plugin.addListener('registrationError', () => {
-        window.clearTimeout(timeout);
-        finish({ success: false, reason: 'registration_failed' });
-      });
-
-      void plugin.register().catch(() => {
-        window.clearTimeout(timeout);
-        finish({ success: false, reason: 'registration_failed' });
-      });
-    });
+    const result = await requestNativeToken(plugin);
+    registeredDeviceId = result.success ? result.id : null;
+    return result;
   })().catch(() => {
-    registrationPromise = null;
+    registeredDeviceId = null;
     return { success: false, reason: 'registration_failed' } as const;
   });
-
-  return registrationPromise;
+  registrationPromise = attempt;
+  try {
+    return await attempt;
+  } finally {
+    registrationPromise = null;
+  }
 }
 
-export async function getNativePushState(): Promise<'enabled' | 'denied' | 'prompt' | 'unavailable'> {
+function requestNativeToken(plugin: PushPlugin): Promise<NativePushRegistrationResult> {
+  return new Promise((resolve) => {
+    const handles: ListenerHandle[] = [];
+    let settled = false;
+    let saving = false;
+    const remove = (handle: ListenerHandle) => {
+      void Promise.resolve().then(() => handle.remove()).catch(() => {});
+    };
+    const finish = (result: NativePushRegistrationResult) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      handles.forEach(remove);
+      resolve(result);
+    };
+    const fail = () => finish({ success: false, reason: 'registration_failed' });
+    const timeout = window.setTimeout(() => {
+      finish({ success: false, reason: 'registration_timeout' });
+    }, 15_000);
+
+    async function listen(event: string, callback: (data: unknown) => void) {
+      const handle = await plugin.addListener(event, callback);
+      if (settled) remove(handle);
+      else handles.push(handle);
+    }
+
+    void (async () => {
+      await listen('registration', (data) => {
+        if (settled || saving) return;
+        const value = (data as { value?: unknown } | null)?.value;
+        const token = typeof value === 'string' ? value.trim() : '';
+        if (!token) {
+          fail();
+          return;
+        }
+        saving = true;
+        void saveNativeToken(token).then((id) => finish(id
+          ? { success: true, id }
+          : { success: false, reason: 'token_save_failed' }), fail);
+      });
+      if (settled) return;
+      await listen('registrationError', fail);
+      if (!settled && !saving) await plugin.register();
+    })().catch(fail);
+  });
+}
+
+export async function getNativePushState(): Promise<'enabled' | 'granted-no-token' | 'denied' | 'prompt' | 'unavailable'> {
   const plugin = getPlugin();
   if (!plugin) return 'unavailable';
   try {
     const perm = await plugin.checkPermissions();
-    if (perm.receive === 'granted') return 'enabled';
+    if (perm.receive === 'granted') return registeredDeviceId ? 'enabled' : 'granted-no-token';
     if (perm.receive === 'denied') return 'denied';
     return 'prompt';
   } catch {
