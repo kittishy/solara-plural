@@ -1,7 +1,8 @@
+import { BackLink } from "@/components/navigation/BackLink";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { notFound } from "next/navigation";
 import { cookies } from "next/headers";
-import { ArrowLeft, Pencil, Clock } from "lucide-react";
+import { Pencil, Clock } from "lucide-react";
 import { db } from "@/lib/db";
 import {
   members,
@@ -133,13 +134,7 @@ export default async function MemberDetailPage({
       {/* Nav */}
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-4 h-11">
-          <Link
-            href="/members"
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("members.title")}</span>
-          </Link>
+          <BackLink href="/members" />
           <Link
             href={`/members/${member.id}/edit`}
             className="flex items-center gap-1 text-ios-blue ios-press"

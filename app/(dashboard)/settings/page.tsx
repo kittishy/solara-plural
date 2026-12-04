@@ -4,6 +4,7 @@ import { useSession, signOut } from "next-auth/react";
 import { clearPersistentSwrCache } from "@/lib/swr-cache-provider";
 import { useState } from "react";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
+import { useListPosition } from "@/components/navigation/useListPosition";
 import {
   User,
   Bell,
@@ -90,8 +91,10 @@ export default function SettingsPage() {
     URL.revokeObjectURL(url);
   }
 
+  const { rememberPosition } = useListPosition("settings", true);
+
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2">
         <LargeTitle className="px-0">{t("settings.title")}</LargeTitle>
       </div>

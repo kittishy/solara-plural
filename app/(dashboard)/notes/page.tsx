@@ -3,7 +3,7 @@
 import useSWR from "swr";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { Plus, FileText, Lock, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { LargeTitle } from "@/components/layout/NavBar";
 import { GlassCard } from "@/components/glass/GlassCard";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { apiFetcher, swrKeys } from "@/lib/swr";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useHaptics } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
+import { useListPosition } from "@/components/navigation/useListPosition";
 
 type Note = {
   id: string;
@@ -36,9 +37,9 @@ function formatDate(value: string | number | Date, lang: string) {
 export default function NotesPage() {
   const { t, language } = useLanguage();
   const { selection } = useHaptics();
-  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
   const { data, isLoading, error, mutate, isValidating } = useSWR<Note[]>(swrKeys.notes, apiFetcher);
+  const { filters: { category: categoryFilter, search }, setFilters, rememberPosition } = useListPosition("notes", Boolean(data));
+  const setCategoryFilter = (category: string | null) => setFilters((current) => ({ ...current, category }));
   const notes = useMemo(() => data ?? [], [data]);
 
   const categories = Array.from(new Set(notes.map((n) => n.category).filter(Boolean) as string[]));
@@ -55,7 +56,7 @@ export default function NotesPage() {
   }, [notes, categoryFilter, search]);
 
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("notes.title")}</LargeTitle>
         <Button asChild size="icon" className="mb-1">
@@ -75,7 +76,7 @@ export default function NotesPage() {
           <Input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => setFilters({ search: e.target.value, category: categoryFilter })}
             placeholder={t("notes.searchPlaceholder")}
             className="pl-9"
           />
@@ -87,6 +88,7 @@ export default function NotesPage() {
         <div className="px-4 mb-3 flex gap-1.5 overflow-x-auto scrollbar-none">
           <button
             onClick={() => { selection(); setCategoryFilter(null); }}
+            aria-pressed={categoryFilter === null}
             className={cn(
               "px-3 py-1.5 rounded-full text-caption-1 font-semibold whitespace-nowrap ios-press",
               categoryFilter === null
@@ -100,6 +102,7 @@ export default function NotesPage() {
             <button
               key={cat}
               onClick={() => { selection(); setCategoryFilter(cat); }}
+              aria-pressed={categoryFilter === cat}
               className={cn(
                 "px-3 py-1.5 rounded-full text-caption-1 font-semibold whitespace-nowrap ios-press",
                 categoryFilter === cat

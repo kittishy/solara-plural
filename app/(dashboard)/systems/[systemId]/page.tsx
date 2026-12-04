@@ -1,9 +1,9 @@
 "use client";
 
+import { BackLink } from "@/components/navigation/BackLink";
 import { use } from "react";
 import useSWR from "swr";
-import { ArrowLeft, Layers } from "lucide-react";
-import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
+import { Layers } from "lucide-react";
 import { GlassCard } from "@/components/glass/GlassCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -34,7 +34,6 @@ export default function ExternalSystemPage({
   params: Promise<{ systemId: string }>;
 }) {
   const { systemId } = use(params);
-  const router = useLocalizedRouter();
   const { t } = useLanguage();
   const { data, isLoading, error, mutate, isValidating } = useSWR<FriendSystemData>(
     `/api/friends/${systemId}`,
@@ -70,13 +69,7 @@ export default function ExternalSystemPage({
     <div className="animate-fade-in pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center px-4 h-11">
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("common.back")}</span>
-          </button>
+          <BackLink href="/friends" />
         </div>
       </div>
 

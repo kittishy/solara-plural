@@ -1,9 +1,8 @@
 "use client";
 
+import { BackLink } from "@/components/navigation/BackLink";
 import { useCallback, useEffect, useState } from "react";
-import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
 import {
-  ArrowLeft,
   Key,
   RefreshCw,
   Check,
@@ -46,7 +45,6 @@ type SyncResult = {
 };
 
 export default function IntegrationsPage() {
-  const router = useLocalizedRouter();
   const { t } = useLanguage();
 
   const [direction, setDirection] = useState<"import" | "export">("import");
@@ -201,13 +199,7 @@ export default function IntegrationsPage() {
       {/* Sticky nav bar */}
       <header className="sticky top-0 z-40 flex items-center h-11 px-4 pt-[var(--safe-top)] box-content glass border-b border-border/40">
         <div className="flex-1 flex items-center">
-          <button
-            onClick={() => router.push("/settings")}
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1 pr-2 py-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("settings.title")}</span>
-          </button>
+          <BackLink href="/settings" />
         </div>
       </header>
 

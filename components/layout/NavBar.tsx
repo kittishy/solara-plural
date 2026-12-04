@@ -1,9 +1,7 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
-import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
+import { BackLink } from "@/components/navigation/BackLink";
 import { cn } from "@/lib/utils";
-import { useLanguage } from "@/components/providers/LanguageProvider";
 
 interface NavBarProps {
   title?: string;
@@ -22,9 +20,6 @@ export function NavBar({
   transparent = false,
   className,
 }: NavBarProps) {
-  const router = useLocalizedRouter();
-  const { t } = useLanguage();
-
   return (
     <header
       className={cn(
@@ -35,13 +30,7 @@ export function NavBar({
     >
       <div className="flex-1 flex items-center">
         {backHref && (
-          <button
-            onClick={() => (backHref === "back" ? router.back() : router.push(backHref))}
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1 pr-2 py-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{backLabel ?? t("common.back")}</span>
-          </button>
+          <BackLink href={backHref === "back" ? "/" : backHref} label={backLabel} />
         )}
       </div>
 

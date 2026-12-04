@@ -975,3 +975,16 @@ signature captured when the editor opens.
   credentials from a request that could not complete.
 - Confirmed the production schema marker and RLS policies for the tables used by
   these flows. This maintenance uses the current schema.
+
+---
+
+## [2026-12-04] D050 — Return to the Existing List Visit
+
+- Dashboard arrows traverse the same browser history as Android Back when an
+  earlier app screen is available. A direct link uses the localized parent page.
+- Member and note lists restore filters and vertical position after their data
+  loads. Friends, Front and Settings restore their vertical position. Search
+  text stays in tab memory scoped to the signed-in account, and the browser
+  history stores only an opaque position key.
+- Saving an editor reuses the previous list or profile entry when it already
+  exists, so Back does not lead through a duplicate visit.

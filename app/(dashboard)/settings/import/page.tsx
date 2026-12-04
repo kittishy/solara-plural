@@ -1,8 +1,8 @@
 "use client";
 
+import { BackLink } from "@/components/navigation/BackLink";
 import { useRef, useState } from "react";
-import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { ArrowLeft, Upload, Check, AlertCircle } from "lucide-react";
+import { Upload, Check, AlertCircle } from "lucide-react";
 import { GlassCard } from "@/components/glass/GlassCard";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -57,13 +57,7 @@ export default function ImportSettingsPage() {
     <div className="animate-fade-in pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center px-4 h-11">
-          <Link
-            href="/settings"
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("settings.title")}</span>
-          </Link>
+          <BackLink href="/settings" />
           <h1 className="text-headline font-semibold absolute left-1/2 -translate-x-1/2">
             {t("settings.importTitle")}
           </h1>

@@ -1,9 +1,9 @@
 "use client";
 
+import { BackLink } from "@/components/navigation/BackLink";
 import { useState } from "react";
 import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
-import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { ArrowLeft, AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { clearPersistentSwrCache } from "@/lib/swr-cache-provider";
 import { localizePathname } from "@/lib/i18n";
@@ -61,13 +61,7 @@ export default function DeleteAccountPage() {
     <div className="animate-fade-in pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center px-4 h-11">
-          <Link
-            href="/settings"
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("settings.title")}</span>
-          </Link>
+          <BackLink href="/settings" />
           <h1 className="text-headline font-semibold absolute left-1/2 -translate-x-1/2">
             {t("settings.deleteAccount")}
           </h1>

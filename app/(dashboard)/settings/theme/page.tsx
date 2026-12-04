@@ -1,8 +1,7 @@
 "use client";
+import { BackLink } from "@/components/navigation/BackLink";
 import { useEffect, useState, useCallback } from "react";
-import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import {
-  ArrowLeft,
   Sun,
   Moon,
   Smartphone,
@@ -154,13 +153,7 @@ export default function ThemeSettingsPage() {
     <div className="animate-fade-in pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center px-4 h-11">
-          <Link
-            href="/settings"
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("settings.title")}</span>
-          </Link>
+          <BackLink href="/settings" />
           <h1 className="text-headline font-semibold absolute left-1/2 -translate-x-1/2">
             {t("theme.appearance")}
           </h1>
