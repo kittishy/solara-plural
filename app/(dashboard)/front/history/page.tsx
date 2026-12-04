@@ -1,9 +1,9 @@
 "use client";
 
+import { BackLink } from "@/components/navigation/BackLink";
 import useSWR from "swr";
 import { useRef, useState } from "react";
-import { ArrowLeft, Clock, Plus, Pencil } from "lucide-react";
-import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
+import { Clock, Plus, Pencil } from "lucide-react";
 import { GlassCard } from "@/components/glass/GlassCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -206,13 +206,7 @@ export default function FrontHistoryPage() {
     <div className="animate-fade-in pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-4 h-11">
-          <Link
-            href="/front"
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("front.title")}</span>
-          </Link>
+          <BackLink href="/front" />
           <h1 className="text-headline font-semibold text-foreground absolute left-1/2 -translate-x-1/2">
             {t("front.history")}
           </h1>

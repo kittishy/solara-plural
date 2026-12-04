@@ -1,9 +1,9 @@
 "use client";
 
+import { BackLink } from "@/components/navigation/BackLink";
 import { useEffect, useState } from "react";
 import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
-import { LocalizedLink } from "@/components/navigation/LocalizedLink";
-import { ArrowLeft, Trash2, Save, Lock, Unlock } from "lucide-react";
+import { Trash2, Save, Lock, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -100,8 +100,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
         return;
       }
       revalidateNotes();
-      router.push("/notes");
-      router.refresh();
+      router.returnTo("/notes");
     } catch {
       setError(t("common.saveError"));
     } finally {
@@ -120,8 +119,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
       });
       if (!res.ok) throw new Error("Note deletion failed");
       revalidateNotes();
-      router.push("/notes");
-      router.refresh();
+      router.returnTo("/notes");
     } catch {
       setConfirmDelete(false);
       setError(t("common.error"));
@@ -143,7 +141,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
     return (
       <div className="px-4 pt-14">
         <Button asChild variant="ghost">
-          <LocalizedLink href="/notes"><ArrowLeft size={18} />{t("common.back")}</LocalizedLink>
+          <BackLink href="/notes" />
         </Button>
         <ErrorState onRetry={() => {
           setLoaded(false);
@@ -158,14 +156,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
     <div className="animate-fade-in pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-4 h-11">
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("common.back")}</span>
-          </button>
+          <BackLink href="/notes" />
           <h1 className="text-headline font-semibold text-foreground absolute left-1/2 -translate-x-1/2">
             {isNew ? t("notes.new") : t("common.edit")}
           </h1>

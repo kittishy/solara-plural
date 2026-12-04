@@ -27,6 +27,7 @@ import {
 } from "@/lib/front-draft-base";
 import { commitFrontMutationToCache } from "@/lib/front-mutation-cache";
 import type { TranslationKey } from "@/lib/i18n";
+import { useListPosition } from "@/components/navigation/useListPosition";
 
 type Member = {
   id: string;
@@ -473,9 +474,10 @@ export default function FrontPage() {
   }
 
   const isFronting = frontingIds.length > 0;
+  const { rememberPosition } = useListPosition("front", currentFront !== undefined && historyData !== undefined);
 
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("front.title")}</LargeTitle>
         <Button

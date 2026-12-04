@@ -1,9 +1,9 @@
 "use client";
 
+import { BackLink } from "@/components/navigation/BackLink";
 import { useEffect, useState } from "react";
 import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
-import { LocalizedLink } from "@/components/navigation/LocalizedLink";
-import { ArrowLeft, Trash2, Save } from "lucide-react";
+import { Trash2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -140,8 +140,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
         return;
       }
       revalidateMembersAndFront();
-      router.push(isNew ? "/members" : `/members/${memberId}`);
-      router.refresh();
+      router.returnTo(isNew ? "/members" : `/members/${memberId}`, { refresh: !isNew });
     } catch {
       setError(t("common.saveError"));
     } finally {
@@ -165,8 +164,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
         return;
       }
       revalidateMembersAndFront();
-      router.push("/members");
-      router.refresh();
+      router.returnTo("/members");
     } catch {
       setConfirmDelete(false);
       setError(t("common.error"));
@@ -188,7 +186,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
     return (
       <div className="px-4 pt-14">
         <Button asChild variant="ghost">
-          <LocalizedLink href="/members"><ArrowLeft size={18} />{t("common.back")}</LocalizedLink>
+          <BackLink href="/members" />
         </Button>
         <ErrorState onRetry={() => {
           setLoaded(false);
@@ -203,14 +201,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
     <div className="animate-fade-in pb-[max(var(--safe-bottom),24px)]">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-3 sm:px-4 h-10 sm:h-11">
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="flex items-center gap-1 text-ios-blue ios-press -ml-1"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-            <span className="text-body">{t("common.back")}</span>
-          </button>
+          <BackLink href={memberId ? `/members/${memberId}` : "/members"} />
           <h1 className="text-headline font-semibold text-foreground absolute left-1/2 -translate-x-1/2">
             {isNew ? t("members.new") : t("common.edit")}
           </h1>

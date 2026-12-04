@@ -29,6 +29,8 @@ import { cn } from "@/lib/utils";
 import { useHaptics } from "@/lib/haptics";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useToast } from "@/components/providers/ToastProvider";
+import { LocalizedLink } from "@/components/navigation/LocalizedLink";
+import { useListPosition } from "@/components/navigation/useListPosition";
 
 type SystemSummary = {
   id: string;
@@ -106,6 +108,7 @@ export default function FriendsPage() {
     swrKeys.friends,
     apiFetcher
   );
+  const { rememberPosition } = useListPosition("friends", Boolean(data));
 
   const [tab, setTab] = useState<"friends" | "received" | "sent" | "blocked">(
     "friends"
@@ -223,7 +226,7 @@ export default function FriendsPage() {
   ] as const;
 
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("friends.title")}</LargeTitle>
         <Button size="icon" className="mb-1" onClick={() => setShowInvite(true)} aria-label={t("friends.inviteTitle")}>
@@ -282,7 +285,7 @@ export default function FriendsPage() {
             ) : (
               friends.map((f) => (
                 <div key={f.friendshipId} className="flex items-center border-b border-border/50 last:border-0">
-                  <a
+                  <LocalizedLink
                     href={`/systems/${f.id}`}
                     className="flex-1 flex items-center gap-3 px-4 py-3 active:bg-muted/50 ios-transition min-w-0 solara-pressable"
                     style={{ ["--press-scale" as string]: "0.99" }}
@@ -327,7 +330,7 @@ export default function FriendsPage() {
                         </p>
                       ) : null}
                     </div>
-                  </a>
+                  </LocalizedLink>
                   <button
                     onClick={() => setSharingFriend({ id: f.id, name: f.name })}
                     className="flex-shrink-0 w-8 h-8 rounded-full bg-secondary flex items-center justify-center ios-press text-muted-foreground"

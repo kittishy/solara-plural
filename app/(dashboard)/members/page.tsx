@@ -23,6 +23,7 @@ import {
 } from "@/lib/front";
 import { commitFrontMutationToCache } from "@/lib/front-mutation-cache";
 import { cn } from "@/lib/utils";
+import { useListPosition } from "@/components/navigation/useListPosition";
 
 type Member = {
   id: string;
@@ -56,6 +57,7 @@ export default function MembersPage() {
   // into the profile header. Falls back to instant nav on unsupported browsers.
   const openMember = useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       const hero = e.currentTarget.querySelector<HTMLElement>("[data-hero-avatar]");
       push(`/members/${id}`, { hero });
@@ -73,7 +75,7 @@ export default function MembersPage() {
     apiFetcher
   );
 
-  const [search, setSearch] = useState("");
+  const { filters: { search }, setFilters, rememberPosition } = useListPosition("members", Boolean(data));
   const [updating, setUpdating] = useState(false);
   const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
 
@@ -215,7 +217,7 @@ export default function MembersPage() {
   }, [allMembers, search]);
 
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("members.title")}</LargeTitle>
         <Button asChild size="icon" className="mb-1">
@@ -234,7 +236,7 @@ export default function MembersPage() {
         <Input
           placeholder={t("members.searchPlaceholder")}
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => setFilters({ search: e.target.value, category: null })}
           className="pl-9"
         />
       </div>

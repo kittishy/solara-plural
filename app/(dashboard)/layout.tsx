@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { TabBar } from "@/components/layout/TabBar";
+import { LegacyHistory } from "@/components/navigation/LegacyHistory";
 import { NotificationRuntime } from "@/components/notifications/NotificationRuntime";
 import { NotificationToast } from "@/components/notifications/NotificationToast";
 import { requireSystemId } from "@/lib/auth/session";
@@ -24,6 +25,7 @@ export default async function DashboardLayout({
     <div className="min-h-[100dvh] bg-[var(--ios-bg)]">
       <main className="pb-[calc(env(safe-area-inset-bottom,0px)+128px)]">{children}</main>
       <TabBar />
+      <LegacyHistory />
       <NotificationRuntime />
       <NotificationToast />
     </div>
