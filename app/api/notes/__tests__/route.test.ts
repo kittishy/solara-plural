@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   insert: vi.fn(),
   insertValues: vi.fn(),
   insertReturning: vi.fn(),
+  transaction: vi.fn(),
+  update: vi.fn(),
+  set: vi.fn(),
+  where: vi.fn(),
   requireAuth: vi.fn(),
   revalidatePath: vi.fn(),
 }));
@@ -21,6 +25,7 @@ vi.mock('@/lib/db', () => ({
       },
     },
     insert: mocks.insert,
+    transaction: mocks.transaction,
   },
 }));
 
@@ -62,6 +67,11 @@ describe('/api/notes', () => {
     mocks.insert.mockReturnValue({ values: mocks.insertValues });
     mocks.insertValues.mockReturnValue({ returning: mocks.insertReturning });
     mocks.insertReturning.mockResolvedValue([{ id: 'note_1' }]);
+    mocks.update.mockReturnValue({ set: mocks.set });
+    mocks.set.mockReturnValue({ where: mocks.where });
+    mocks.transaction.mockImplementation(async (callback) => callback({
+      insert: mocks.insert, update: mocks.update,
+    }));
   });
 
   it('returns privacy and member linkage fields needed by the notes UI', async () => {
@@ -81,6 +91,26 @@ describe('/api/notes', () => {
     const args = mocks.findNotes.mock.calls[0][0];
     expect(args.limit).toBe(500);
     expect(args.offset).toBe(0);
+  });
+
+  it.each([
+    [{}, 1],
+    [{ isPrivate: false }, 0],
+  ])('defaults to private and honors explicit sharing', async (options, expected) => {
+    await POST(new Request('https://solara.local/api/notes', {
+      method: 'POST',
+      body: JSON.stringify({ content: 'Note', ...options }),
+    }));
+    expect(mocks.insertValues).toHaveBeenCalledWith(expect.objectContaining({ isPrivate: expected }));
+  });
+
+  it('commits creation and pinning together when the user chooses to pin a new note', async () => {
+    const res = await POST(new Request('https://solara.local/api/notes', {
+      method: 'POST', body: JSON.stringify({ content: 'Checklist', isPinned: true }),
+    }));
+    expect(res.status).toBe(201);
+    expect(mocks.transaction).toHaveBeenCalledOnce();
+    expect(mocks.set).toHaveBeenCalledWith({ pinnedNoteId: 'note_1' });
   });
 
   it('rejects a linked member id that does not belong to the authenticated system', async () => {

@@ -5,7 +5,6 @@ import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { Plus, FileText, Lock, Search } from "lucide-react";
 import { useMemo } from "react";
 import { LargeTitle } from "@/components/layout/NavBar";
-import { GlassCard } from "@/components/glass/GlassCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,6 +14,8 @@ import { apiFetcher, swrKeys } from "@/lib/swr";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useHaptics } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
+import { normalizeSearchText } from "@/lib/search-text";
+import { useHidePreviews } from "@/lib/use-hide-previews";
 import { useListPosition } from "@/components/navigation/useListPosition";
 
 type Note = {
@@ -36,6 +37,7 @@ function formatDate(value: string | number | Date, lang: string) {
 
 export default function NotesPage() {
   const { t, language } = useLanguage();
+  const hidePreviews = useHidePreviews();
   const { selection } = useHaptics();
   const { data, isLoading, error, mutate, isValidating } = useSWR<Note[]>(swrKeys.notes, apiFetcher);
   const { filters: { category: categoryFilter, search }, setFilters, rememberPosition } = useListPosition("notes", Boolean(data));
@@ -47,19 +49,19 @@ export default function NotesPage() {
     const byCategory = categoryFilter
       ? notes.filter((n) => n.category === categoryFilter)
       : notes;
-    const query = search.trim().toLowerCase();
+    const query = normalizeSearchText(search);
     if (!query) return byCategory;
     return byCategory.filter((n) =>
-      (n.title ?? "").toLowerCase().includes(query) ||
-      n.content.toLowerCase().includes(query)
+      normalizeSearchText(n.title).includes(query) ||
+      normalizeSearchText(n.content).includes(query)
     );
   }, [notes, categoryFilter, search]);
 
   return (
-    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <div className="mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("notes.title")}</LargeTitle>
-        <Button asChild size="icon" className="mb-1">
+        <Button asChild size="icon" className="mb-1 h-12 w-12">
           <Link href="/notes/new" aria-label={t("notes.new")}>
             <Plus size={20} />
           </Link>
@@ -75,6 +77,7 @@ export default function NotesPage() {
           />
           <Input
             type="search"
+            aria-label={t("notes.searchPlaceholder")}
             value={search}
             onChange={(e) => setFilters({ search: e.target.value, category: categoryFilter })}
             placeholder={t("notes.searchPlaceholder")}
@@ -117,7 +120,7 @@ export default function NotesPage() {
       )}
 
       <div className="px-4">
-        <GlassCard padding="none" className="overflow-hidden">
+        <div className="overflow-hidden rounded-ios-lg border border-border bg-card">
           {error && !data ? (
             <ErrorState onRetry={() => mutate()} retrying={isValidating} />
           ) : isLoading ? (
@@ -140,14 +143,18 @@ export default function NotesPage() {
                   : t("notes.noNotes")}
               description={search.trim() ? undefined : t("notes.createFirst")}
               tint="var(--ios-teal)"
-              action={
+              action={search.trim() ? (
+                <Button variant="outline" onClick={() => setFilters({ search: "", category: categoryFilter })}>
+                  {t("notes.clearSearch")}
+                </Button>
+              ) : (
                 <Button asChild variant="outline" size="sm">
                   <Link href="/notes/new">
                     <Plus size={16} />
                     {t("notes.new")}
                   </Link>
                 </Button>
-              }
+              )}
             />
           ) : (
             filtered.map((note) => (
@@ -159,14 +166,14 @@ export default function NotesPage() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-body font-semibold text-foreground truncate flex items-center gap-1.5">
-                    {note.isPrivate ? <Lock size={12} /> : null}
-                    {note.title || t("notes.untitled")}
+                    {note.isPrivate ? <Lock size={14} className="shrink-0" aria-label={t("notes.private")} /> : null}
+                    <span className="min-w-0 truncate">{note.title || t("notes.untitled")}</span>
                   </p>
                   <span className="text-caption-1 text-muted-foreground flex-shrink-0">
                     {formatDate(note.updatedAt, language)}
                   </span>
                 </div>
-                {note.content && (
+                {!hidePreviews && note.content && (
                   <p className="text-subheadline text-muted-foreground line-clamp-2">
                     {note.content}
                   </p>
@@ -179,7 +186,7 @@ export default function NotesPage() {
               </Link>
             ))
           )}
-        </GlassCard>
+        </div>
       </div>
     </div>
   );

@@ -1,10 +1,11 @@
-import { text, integer, timestamp, pgTable, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
+import { text, integer, timestamp, pgTable, index, uniqueIndex, primaryKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 // Systems
 export const systems = pgTable('systems', {
   id:           text('id').primaryKey(),
   name:         text('name').notNull(),
   description:  text('description'),
+  pinnedNoteId: text('pinned_note_id').references((): AnyPgColumn => systemNotes.id, { onDelete: 'set null' }),
   avatarMode:   text('avatar_mode').notNull().default('emoji'),
   avatarEmoji:  text('avatar_emoji').notNull().default('☀️'),
   avatarUrl:    text('avatar_url'),
@@ -361,7 +362,7 @@ export const systemNotes = pgTable('system_notes', {
   title:     text('title'),
   content:   text('content').notNull(),
   category:  text('category'),
-  isPrivate: integer('is_private').notNull().default(0),
+  isPrivate: integer('is_private').notNull().default(1),
   createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
 }, (t) => ({

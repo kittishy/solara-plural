@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
-import { systemNotes } from '@/lib/db/schema';
-import { eq, and, desc } from 'drizzle-orm';
+import { systemNotes, systems } from '@/lib/db/schema';
+import { eq } from 'drizzle-orm';
 import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { createId } from '@paralleldrive/cuid2';
 import { revalidatePath } from 'next/cache';
@@ -64,17 +64,25 @@ export async function POST(request: Request) {
   if (!member.ok) return err(member.error, 400);
 
   const now = new Date();
-  const note = await db.insert(systemNotes).values({
+  const values = {
     id:        createId(),
     systemId:  auth.systemId,
     memberId:  member.memberId,
     title:     typeof body.title === 'string' ? body.title.trim() || null : null,
     content,
     category:  typeof body.category === 'string' ? body.category : null,
-    isPrivate: body.isPrivate === true ? 1 : 0,
+    isPrivate: body.isPrivate === false ? 0 : 1,
     createdAt: now,
     updatedAt: now,
-  }).returning();
+  };
+  const note = body.isPinned === true
+    ? await db.transaction(async (tx) => {
+        const rows = await tx.insert(systemNotes).values(values).returning();
+        await tx.update(systems).set({ pinnedNoteId: rows[0].id })
+          .where(eq(systems.id, auth.systemId));
+        return rows;
+      })
+    : await db.insert(systemNotes).values(values).returning();
 
   revalidatePath('/');
   revalidatePath('/notes');

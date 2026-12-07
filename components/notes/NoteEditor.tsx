@@ -13,6 +13,8 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { apiFetcher, revalidateNotes } from "@/lib/swr";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
+import { mutate } from "swr";
+import { pinCopy } from "./pin-copy";
 
 interface NoteEditorProps {
   noteId?: string;
@@ -24,11 +26,12 @@ type EditableNote = {
   category: string | null;
   memberId?: string | null;
   isPrivate?: number | boolean;
+  isPinned?: boolean;
 };
 
 export function NoteEditor({ noteId }: NoteEditorProps) {
   const router = useLocalizedRouter();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const isNew = !noteId;
   const [loaded, setLoaded] = useState(isNew);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -42,7 +45,9 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
   const [content, setContent] = useState("");
   const [category, setCategory] = useState("");
   const [memberId, setMemberId] = useState<string | null>(null);
-  const [isPrivate, setIsPrivate] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(true);
+  const [wasPinned, setWasPinned] = useState(false);
+  const [isPinned, setIsPinned] = useState(false);
 
   useEffect(() => {
     if (!noteId) return;
@@ -56,6 +61,8 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
         setCategory(note.category ?? "");
         setMemberId(note.memberId ?? null);
         setIsPrivate(note.isPrivate === 1 || note.isPrivate === true);
+        setWasPinned(note.isPinned === true);
+        setIsPinned(note.isPinned === true);
       } catch {
         if (!cancelled) setLoadFailed(true);
       } finally {
@@ -84,6 +91,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
         category: category.trim() || null,
         memberId,
         isPrivate,
+        ...(wasPinned !== isPinned ? { isPinned } : {}),
       };
       const res = await fetch(
         isNew ? "/api/notes" : `/api/notes/${noteId}`,
@@ -100,6 +108,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
         return;
       }
       revalidateNotes();
+      void mutate("/api/notes/pinned");
       router.returnTo("/notes");
     } catch {
       setError(t("common.saveError"));
@@ -119,6 +128,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
       });
       if (!res.ok) throw new Error("Note deletion failed");
       revalidateNotes();
+      void mutate("/api/notes/pinned");
       router.returnTo("/notes");
     } catch {
       setConfirmDelete(false);
@@ -199,6 +209,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
           <button
             type="button"
             onClick={() => setIsPrivate(!isPrivate)}
+            aria-pressed={isPrivate}
             className={cn(
               "flex items-center gap-3 p-3 rounded-ios-sm ios-press ios-transition",
               isPrivate ? "bg-ios-blue/10" : "bg-secondary"
@@ -218,6 +229,15 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
               </p>
             </div>
           </button>
+
+          <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-ios-sm bg-secondary p-3">
+            <input type="checkbox" checked={isPinned} onChange={(event) => setIsPinned(event.target.checked)}
+              className="h-5 w-5 shrink-0 accent-ios-blue" />
+            <span>
+              <span className="block text-body font-semibold">{pinCopy[language].label}</span>
+              <span className="block text-caption-1 text-muted-foreground">{pinCopy[language].hint}</span>
+            </span>
+          </label>
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="content">{t("notes.content")} *</Label>

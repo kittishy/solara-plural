@@ -34,6 +34,9 @@ try {
     );
     process.exitCode = 1;
   } else {
+    // The previous release checks the same marker. Verify this additive
+    // migration independently so deploying it also remains rollback-compatible.
+    await sql`select pinned_note_id from public.systems limit 0`;
     console.log(`[schema-gate] production schema ${actual} confirmed`);
   }
 } catch (error) {
