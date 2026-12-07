@@ -1,5 +1,5 @@
 import { db } from '@/lib/db';
-import { systemNotes } from '@/lib/db/schema';
+import { systemNotes, systems } from '@/lib/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { revalidatePath } from 'next/cache';
@@ -18,7 +18,12 @@ export async function GET(_req: Request, { params }: Params) {
   });
 
   if (!note) return err('Note not found', 404);
-  return ok(note);
+  const system = await db.query.systems.findFirst({
+    columns: { pinnedNoteId: true }, where: eq(systems.id, auth.systemId),
+  });
+  return ok({ ...note, isPinned: system?.pinnedNoteId === id }, 200, {
+    headers: { 'Cache-Control': 'private, no-store' },
+  });
 }
 
 export async function PUT(request: Request, { params }: Params) {
@@ -47,17 +52,26 @@ export async function PUT(request: Request, { params }: Params) {
     memberId = member.memberId;
   }
 
-  const updated = await db.update(systemNotes)
-    .set({
+  const values = {
       title: typeof body.title === 'string' ? body.title.trim() || null : null,
       content,
       category: typeof body.category === 'string' ? body.category : null,
       memberId,
       isPrivate: typeof body.isPrivate === 'boolean' ? (body.isPrivate ? 1 : 0) : undefined,
       updatedAt: new Date(),
-    })
-    .where(and(eq(systemNotes.id, id), eq(systemNotes.systemId, auth.systemId)))
-    .returning();
+  };
+  const owned = and(eq(systemNotes.id, id), eq(systemNotes.systemId, auth.systemId));
+  const updated = typeof body.isPinned === 'boolean'
+    ? await db.transaction(async (tx) => {
+        const rows = await tx.update(systemNotes).set(values).where(owned).returning();
+        if (rows.length) {
+          // An old editor unpinning A must never remove a newer pin for B.
+          await tx.update(systems).set({ pinnedNoteId: body.isPinned ? id : null })
+            .where(and(eq(systems.id, auth.systemId), body.isPinned ? undefined : eq(systems.pinnedNoteId, id)));
+        }
+        return rows;
+      })
+    : await db.update(systemNotes).set(values).where(owned).returning();
 
   if (!updated.length) return err('Note not found', 404);
   revalidatePath('/');

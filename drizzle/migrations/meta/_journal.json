@@ -29,6 +29,13 @@
       "when": 1781640535650,
       "tag": "0003_sudden_mulholland_black",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796663046995,
+      "tag": "0004_home_note_pin",
+      "breakpoints": true
     }
   ]
 }

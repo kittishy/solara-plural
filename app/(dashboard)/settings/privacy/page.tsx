@@ -4,9 +4,15 @@ import { BackLink } from "@/components/navigation/BackLink";
 import { Shield, Eye, UserCheck } from "lucide-react";
 import { GlassCard, GroupedSection, GroupedRow } from "@/components/glass/GlassCard";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useState } from "react";
+import { previewCopy } from "@/lib/preview-copy";
+import { setHidePreviews, useHidePreviews } from "@/lib/use-hide-previews";
 
 export default function PrivacySettingsPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const hidden = useHidePreviews();
+  const [saveFailed, setSaveFailed] = useState(false);
+  const copy = previewCopy[language];
 
   return (
     <div className="animate-fade-in pb-8">
@@ -33,6 +39,26 @@ export default function PrivacySettingsPage() {
             </div>
           </div>
         </GlassCard>
+
+        <GroupedSection>
+          <div className="px-4 py-3">
+            <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4 text-body font-semibold text-foreground">
+              {copy.title}
+              <input
+                type="checkbox"
+                role="switch"
+                aria-describedby="preview-preference-hint"
+                checked={hidden}
+                onChange={(event) => setSaveFailed(!setHidePreviews(event.target.checked))}
+                className="h-5 w-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-4"
+              />
+            </label>
+            <p id="preview-preference-hint" className="text-subheadline text-muted-foreground">
+              {copy.description}
+            </p>
+            {saveFailed && <p role="alert" className="mt-2 text-subheadline text-ios-red">{copy.error}</p>}
+          </div>
+        </GroupedSection>
 
         <div>
           <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">

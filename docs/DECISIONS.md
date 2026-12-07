@@ -988,3 +988,9 @@ signature captured when the editor opens.
   history stores only an opaque position key.
 - Saving an editor reuses the previous list or profile entry when it already
   exists, so Back does not lead through a duplicate visit.
+
+## [2026-12-07] D051 — Device previews and one system note on Home
+
+- Home keeps front editing in the section header and ending the front in a separate row. Members, Notes and the front picker accept accent-insensitive Latin text.
+- Hiding previews is a device preference. Home can reveal the current front note temporarily. The Notes list still shows titles. Switching away conceals a revealed front note.
+- New notes start private. Each system can pin one note to Home, where only its title appears. The pin points to the original note and clears on deletion. Changing the pin does not change the note's audience.

@@ -1,4 +1,5 @@
 "use client";
+import { normalizeSearchText } from "@/lib/search-text";
 
 import useSWR, { mutate } from "swr";
 import { useMemo, useRef, useState } from "react";
@@ -141,16 +142,14 @@ export default function FrontPage() {
     [draftMemberIds]
   );
   const filteredMemberList = useMemo(() => {
-    const query = memberQuery.trim().toLocaleLowerCase(language);
+    const query = normalizeSearchText(memberQuery);
     if (!query) return memberList;
     return memberList.filter((member) =>
-      [member.name, member.pronouns]
-        .filter(Boolean)
-        .some((value) =>
-          value!.toLocaleLowerCase(language).includes(query)
-        )
+      [member.name, member.pronouns].some((value) =>
+        normalizeSearchText(value).includes(query)
+      )
     );
-  }, [language, memberList, memberQuery]);
+  }, [memberList, memberQuery]);
 
   /**
    * Keep only the roles for members still in the front. Roles are opt-in, so

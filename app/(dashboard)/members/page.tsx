@@ -5,7 +5,6 @@ import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { LoaderCircle, Plus, Search, Minus, Users } from "lucide-react";
 import { useState, useMemo, useCallback } from "react";
 import { LargeTitle } from "@/components/layout/NavBar";
-import { GlassCard } from "@/components/glass/GlassCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,6 +22,7 @@ import {
 } from "@/lib/front";
 import { commitFrontMutationToCache } from "@/lib/front-mutation-cache";
 import { cn } from "@/lib/utils";
+import { normalizeSearchText } from "@/lib/search-text";
 import { useListPosition } from "@/components/navigation/useListPosition";
 
 type Member = {
@@ -205,22 +205,20 @@ export default function MembersPage() {
   }
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase();
+    const q = normalizeSearchText(search);
     if (!q) return allMembers;
     return allMembers.filter(
-      (m) =>
-        m.name?.toLowerCase().includes(q) ||
-        m.pronouns?.toLowerCase().includes(q) ||
-        m.role?.toLowerCase().includes(q) ||
-        m.tags.some((tag) => tag.toLowerCase().includes(q))
+      (m) => [m.name, m.pronouns, m.role, ...m.tags].some(
+        (value) => normalizeSearchText(value).includes(q)
+      )
     );
   }, [allMembers, search]);
 
   return (
-    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <div className="mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("members.title")}</LargeTitle>
-        <Button asChild size="icon" className="mb-1">
+        <Button asChild size="icon" className="mb-1 h-12 w-12">
           <Link href="/members/new" aria-label={t("members.addMember")}>
             <Plus size={20} />
           </Link>
@@ -234,6 +232,8 @@ export default function MembersPage() {
           className="absolute left-7 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
         />
         <Input
+          type="search"
+          aria-label={t("members.searchPlaceholder")}
           placeholder={t("members.searchPlaceholder")}
           value={search}
           onChange={(e) => setFilters({ search: e.target.value, category: null })}
@@ -243,7 +243,7 @@ export default function MembersPage() {
 
       {/* List */}
       <div className="px-4">
-        <GlassCard padding="none" className="overflow-hidden">
+        <div className="overflow-hidden rounded-ios-lg border border-border bg-card">
           {error && !data ? (
             <ErrorState onRetry={() => mutateMembers()} retrying={isValidating} />
           ) : isLoading ? (
@@ -334,10 +334,10 @@ export default function MembersPage() {
                     onClick={(event) => toggleFrontMember(event, member)}
                     disabled={updating}
                     aria-label={t(
-                      isFronting ? "front.removeFromFront" : "front.addToFront"
+                      isFronting ? "front.removeNamedMember" : "front.addNamedMember", { name: member.name }
                     )}
                     className={cn(
-                      "flex-shrink-0 mr-3 w-11 h-11 rounded-full flex items-center justify-center ios-transition",
+                      "flex-shrink-0 mr-3 w-12 h-12 rounded-full flex items-center justify-center ios-transition",
                       isFronting
                         ? "bg-ios-green/20 text-ios-green"
                         : "bg-secondary text-muted-foreground",
@@ -356,7 +356,7 @@ export default function MembersPage() {
               );
             })
           )}
-        </GlassCard>
+        </div>
       </div>
 
     </div>

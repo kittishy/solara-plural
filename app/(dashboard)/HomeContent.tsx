@@ -1,13 +1,13 @@
 "use client";
 
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { Layers, FileText, UserPlus, X } from "lucide-react";
+import { ArrowRight, FileText, Layers, Pencil, UserPlus, X } from "lucide-react";
 import useSWR, { mutate } from "swr";
 import { useState, useEffect, useMemo } from "react";
-import { GlassCard } from "@/components/glass/GlassCard";
+import { FrontNotePreview } from "@/components/front/FrontNotePreview";
+import { PinnedHomeNote } from "@/components/notes/PinnedHomeNote";
 import { LargeTitle } from "@/components/layout/NavBar";
 import DynamicAvatarImage from "@/components/ui/DynamicAvatarImage";
-import { Badge } from "@/components/ui/badge";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useHaptics } from "@/lib/haptics";
@@ -59,14 +59,15 @@ type Props = {
 function MemberAvatar({ member, size = 40 }: { member: { name: string; color: string | null; avatarUrl: string | null }; size?: number }) {
   return (
     <div
-      className="rounded-full overflow-hidden flex items-center justify-center flex-shrink-0"
-      style={{ width: size, height: size, background: member.color ? `${member.color}22` : "#8E8E9322" }}
+      aria-hidden="true"
+      className="rounded-full overflow-hidden flex items-center justify-center flex-shrink-0 bg-muted text-foreground"
+      style={{ width: size, height: size, background: member.color ? `${member.color}22` : undefined }}
     >
       {member.avatarUrl ? (
-        <DynamicAvatarImage src={member.avatarUrl} alt={member.name} className="w-full h-full object-cover" />
+        <DynamicAvatarImage src={member.avatarUrl} alt="" className="w-full h-full object-cover" />
       ) : (
-        <span className="font-semibold" style={{ color: member.color ?? "#8E8E93", fontSize: size * 0.4 }}>
-          {member.name[0].toUpperCase()}
+        <span className="font-semibold" style={{ fontSize: size * 0.4 }}>
+          {member.name.charAt(0).toUpperCase()}
         </span>
       )}
     </div>
@@ -77,22 +78,19 @@ function QuickActionItem({
   icon: Icon,
   label,
   href,
-  className = "",
 }: {
   icon: React.ElementType;
   label: string;
   href: string;
-  className?: string;
 }) {
   return (
     <Link
       href={href}
-      className={`flex min-h-[76px] items-center gap-3 px-4 py-3 ios-press ios-transition ${className}`}
+      className="flex min-h-12 items-center gap-3 border-b border-border/60 px-1 py-2.5 font-semibold hover:text-ios-blue focus-visible:text-ios-blue"
     >
-      <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-ios bg-ios-blue/10 text-ios-blue">
-        <Icon size={20} />
-      </div>
-      <p className="text-subheadline font-semibold text-foreground">{label}</p>
+      <Icon size={19} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-ios-blue" />
+      <span className="min-w-0 flex-1 text-subheadline">{label}</span>
+      <ArrowRight size={15} aria-hidden="true" className="shrink-0 text-muted-foreground" />
     </Link>
   );
 }
@@ -293,206 +291,139 @@ export function HomeContent({
   }
 
   return (
-    <div className="animate-fade-in">
-      <div className="px-4 pt-14 pb-2">
-        <p className="text-subheadline font-semibold text-muted-foreground mb-1">
+    <div className="mx-auto w-full max-w-5xl px-4 pb-4 pt-12 sm:px-6 sm:pt-14 lg:px-10">
+      <header className="mb-5 sm:mb-7">
+        <p className="break-words text-subheadline text-muted-foreground">
           {t("home.greeting", { name: systemName ?? t("home.defaultName") })}
         </p>
-        <LargeTitle className="px-0">{t("nav.home")}</LargeTitle>
-      </div>
+        <LargeTitle className="px-0 pb-0 pt-1">{t("nav.home")}</LargeTitle>
+      </header>
 
-      {/* Currently fronting — hero card */}
-      <div className="px-4 mb-5">
-        <GlassCard padding="none" className="overflow-hidden relative border border-ios-blue/20">
-          {/* Soft violet→pink wash so the hero reads "alive", not a settings row */}
-          <div
-            className="absolute inset-0 pointer-events-none"
-            aria-hidden
-            style={{
-              background:
-                "linear-gradient(135deg, rgb(var(--ios-blue-rgb, 124 58 237) / 0.10), transparent 45%, rgba(236, 72, 153, 0.07))",
-            }}
-          />
-          <div className="relative">
-            <div className="flex items-center justify-between px-4 pt-3.5 pb-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`inline-flex h-2 w-2 flex-shrink-0 rounded-full ${
-                    frontingMembers.length > 0 ? "bg-ios-blue" : "bg-muted-foreground/40"
-                  }`}
-                  aria-hidden
-                />
-                <p className="text-subheadline font-semibold text-muted-foreground truncate">
+      <div className="grid items-start gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
+          <section aria-labelledby="home-front-title" className="rounded-ios-lg border border-border bg-card text-card-foreground">
+            <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
+              <div className="min-w-0">
+                <h2 id="home-front-title" className="text-headline font-bold">
                   {t("home.nowFronting")}
-                </p>
+                </h2>
+                {currentFront?.startedAt && frontingMembers.length > 0 && (
+                  <p className="mt-0.5 text-caption-1 tabular-nums text-muted-foreground">
+                    <time dateTime={currentFront.startedAt}>{formatStartTime(currentFront.startedAt)}</time>
+                    {" · "}{formatFrontDuration(currentFront.startedAt)}
+                  </p>
+                )}
               </div>
-              {currentFront?.startedAt && frontingMembers.length > 0 && (
-                <p className="flex-shrink-0 text-caption-1 text-muted-foreground">
-                  {formatStartTime(currentFront.startedAt)}
-                  {" · "}
-                  {formatFrontDuration(currentFront.startedAt)}
-                </p>
+              {frontingMembers.length > 0 && (
+                <Link
+                  href="/front"
+                  className="inline-flex min-h-12 min-w-12 items-center gap-2 rounded-ios-sm px-2 text-subheadline font-semibold text-ios-blue hover:bg-ios-blue/10"
+                >
+                  <Pencil size={16} aria-hidden="true" />
+                  {t("front.editFront")}
+                </Link>
               )}
-            </div>
+            </header>
             {frontingMembers.length === 0 ? (
-              <Link
-                href="/front"
-                className="block px-4 pb-5 pt-1 text-center text-muted-foreground text-subheadline active:bg-muted/30 ios-transition"
-              >
+              <Link href="/front" className="flex min-h-12 items-center justify-between gap-3 border-t border-border/60 px-4 py-3 text-subheadline hover:text-ios-blue sm:px-5">
                 {t("home.noOneFronting")}
+                <ArrowRight size={17} aria-hidden="true" className="shrink-0 text-ios-blue" />
               </Link>
             ) : (
-              frontingMembers.map((m) => (
-                <div
-                  key={m.id}
-                  className="flex items-center gap-3 px-4 py-3 border-t border-border/40"
-                >
-                  <Link
-                    href={`/members/${m.id}`}
-                    className="flex items-center gap-3 flex-1 min-w-0"
-                  >
-                    <MemberAvatar member={m} size={44} />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-body font-bold text-foreground truncate">{m.name}</p>
-                      {m.pronouns && (
-                        <p className="text-caption-1 text-muted-foreground truncate">{m.pronouns}</p>
-                      )}
-                    </div>
-                  </Link>
-                  {currentFront?.memberTiers?.[m.id] ? (
-                    <Badge
-                      variant="outline"
-                      style={{
-                        color:
-                          TIER_CONFIG[currentFront.memberTiers[m.id]].color,
-                        borderColor: `${TIER_CONFIG[currentFront.memberTiers[m.id]].color}66`,
-                      }}
-                    >
-                      {t(
-                        TIER_CONFIG[currentFront.memberTiers[m.id]]
-                          .labelKey as Parameters<typeof t>[0]
-                      )}
-                    </Badge>
-                  ) : (
-                    <Badge variant="success">{t("front.title")}</Badge>
-                  )}
-                  <button
-                    onClick={() => toggleMember(m.id)}
-                    disabled={updating}
-                    className="w-11 h-11 rounded-full flex items-center justify-center text-muted-foreground/60 hover:text-ios-red hover:bg-ios-red/10 ios-transition disabled:opacity-50"
-                    title={t("front.removeMemberFront")}
-                    aria-label={t("front.removeMemberFront")}
-                  >
-                    <X size={15} strokeWidth={2.5} />
-                  </button>
-                </div>
-              ))
-            )}
-            {frontingMembers.length > 0 && (
-              <div className="flex items-center gap-3 border-t border-border/40 px-4 py-2">
-                {currentFront?.note ? (
-                  <p className="line-clamp-2 min-w-0 flex-1 text-caption-1 text-muted-foreground">
-                    <span className="font-bold text-foreground">
-                      {t("front.note")}:
-                    </span>{" "}
-                    {currentFront.note}
-                  </p>
-                ) : (
-                  <span className="flex-1" />
+              <>
+                <ul className="divide-y divide-border/60 border-t border-border/60">
+                  {frontingMembers.map((member) => {
+                    const tier = currentFront?.memberTiers?.[member.id];
+                    const removeLabel = t("front.removeNamedMember", { name: member.name });
+                    return (
+                      <li key={member.id} className="flex items-center gap-2 px-4 py-2 sm:px-5">
+                        <Link href={`/members/${member.id}`} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-ios-sm">
+                          <MemberAvatar member={member} size={44} />
+                          <div className="min-w-0">
+                            <p className="break-words text-headline font-bold leading-snug [overflow-wrap:anywhere]">{member.name}</p>
+                            {(member.pronouns || tier) && (
+                              <p className="mt-0.5 break-words text-caption-1 text-muted-foreground">
+                                {member.pronouns}
+                                {member.pronouns && tier && " · "}
+                                {tier && t(TIER_CONFIG[tier].labelKey as Parameters<typeof t>[0])}
+                              </p>
+                            )}
+                          </div>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => toggleMember(member.id)}
+                          disabled={updating}
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                          title={removeLabel}
+                          aria-label={removeLabel}
+                        >
+                          <X size={17} aria-hidden="true" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {currentFront?.note && (
+                  <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                    <FrontNotePreview note={currentFront.note} />
+                  </div>
                 )}
-                <div className="flex flex-shrink-0 items-center gap-1">
+                <footer className="flex justify-end border-t border-border/60 px-3">
                   <button
+                    type="button"
                     onClick={endFront}
                     disabled={updating}
-                    className="flex min-h-11 items-center px-2 text-caption-1 font-semibold text-muted-foreground hover:text-ios-red ios-press disabled:opacity-50"
+                    className="min-h-12 rounded-ios-sm px-2 text-caption-1 font-semibold text-muted-foreground hover:text-destructive disabled:opacity-50"
                   >
-                    {t("front.endAll")}
+                    {t("front.endFront")}
                   </button>
-                  <Link
-                    href="/front"
-                    className="flex min-h-11 items-center px-2 text-subheadline font-bold text-ios-blue ios-press"
-                  >
-                    {t("front.editFront")}
-                  </Link>
-                </div>
-              </div>
+                </footer>
+              </>
             )}
-          </div>
-        </GlassCard>
-      </div>
-
-      {/* Quick actions — one calm group, not four competing dashboard cards. */}
-      <div className="px-4 mb-5">
-        <GlassCard padding="none" className="overflow-hidden">
-          <div className="grid grid-cols-2">
-            <QuickActionItem
-              icon={Layers}
-              label={t("nav.front")}
-              href="/front"
-              className="border-b border-r border-border/50"
-            />
-            <QuickActionItem
-              icon={FileText}
-              label={t("nav.notes")}
-              href="/notes"
-              className="border-b border-border/50"
-            />
-            <QuickActionItem
-              icon={UserPlus}
-              label={t("members.addMember")}
-              href="/members/new"
-              className="col-span-2"
-            />
-          </div>
-        </GlassCard>
-      </div>
-
-      {/* Recent members */}
-      <div className="px-4 mb-6">
-        <div className="flex items-center justify-between mb-2 px-1">
-          <p className="text-subheadline font-semibold text-muted-foreground">
-            {hasFrontHistory ? t("home.recentlyFronted") : t("home.recentMembers")}
-          </p>
-          <Link href="/members" className="text-subheadline text-ios-blue ios-press">
-            {t("common.seeAll")}
-          </Link>
+          </section>
+          <PinnedHomeNote />
         </div>
-        <GlassCard padding="none" className="overflow-hidden">
+
+        <nav aria-label={t("dashboard.quickActions")} className="min-w-0 lg:col-start-2 lg:row-span-2">
+          <h2 className="pb-1 text-headline font-bold">{t("dashboard.quickActions")}</h2>
+          <QuickActionItem icon={Layers} label={t("nav.front")} href="/front" />
+          <QuickActionItem icon={FileText} label={t("nav.notes")} href="/notes" />
+          <QuickActionItem icon={UserPlus} label={t("members.addMember")} href="/members/new" />
+        </nav>
+
+        <section aria-labelledby="home-recent-title" className="min-w-0">
+          <header className="flex flex-wrap items-center justify-between gap-x-3">
+            <h2 id="home-recent-title" className="text-headline font-bold">
+              {hasFrontHistory ? t("home.recentlyFronted") : t("home.recentMembers")}
+            </h2>
+            <Link href="/members" className="inline-flex min-h-12 items-center px-1 text-subheadline font-semibold text-ios-blue">
+              {t("common.seeAll")}
+            </Link>
+          </header>
           {recentMembers.length === 0 ? (
-            <Link
-              href="/members/new"
-              className="block p-5 text-center text-muted-foreground text-subheadline active:bg-muted/30 ios-transition"
-            >
+            <Link href="/members/new" className="flex min-h-12 items-center border-t border-border/60 py-3 text-subheadline text-muted-foreground hover:text-foreground">
               {t("home.noMembers")}
             </Link>
           ) : (
-            recentMembers.map((m) => {
-              const tags = parseStoredTags(m.tags);
-              return (
-                <Link
-                  key={m.id}
-                  href={`/members/${m.id}`}
-                  className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0 active:bg-muted/50 ios-transition"
-                >
-                  <MemberAvatar member={m} size={40} />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-body font-semibold text-foreground truncate">{m.name}</p>
-                    {m.pronouns ? (
-                      <p className="text-caption-1 text-muted-foreground truncate">{m.pronouns}</p>
-                    ) : tags.length > 0 ? (
-                      <p className="text-caption-1 text-muted-foreground truncate">
-                        {tags.slice(0, 2).join(" · ")}
-                      </p>
-                    ) : null}
-                  </div>
-                  {m.color && (
-                    <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ background: m.color }} />
-                  )}
-                </Link>
-              );
-            })
+            <ul className="divide-y divide-border/60 border-t border-border/60">
+              {recentMembers.map((member) => {
+                const detail = member.pronouns || parseStoredTags(member.tags).slice(0, 2).join(" · ");
+                return (
+                  <li key={member.id}>
+                    <Link href={`/members/${member.id}`} className="flex min-h-12 items-center gap-3 px-1 py-2.5 hover:bg-muted/30">
+                      <MemberAvatar member={member} size={36} />
+                      <div className="min-w-0">
+                        <p className="break-words text-body font-semibold [overflow-wrap:anywhere]">{member.name}</p>
+                        {detail && <p className="break-words text-caption-1 text-muted-foreground">{detail}</p>}
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </GlassCard>
+        </section>
       </div>
     </div>
   );
