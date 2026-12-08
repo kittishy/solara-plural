@@ -168,7 +168,7 @@ export default function NotificationsPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                         <p className="text-body font-semibold text-foreground">{item.title}</p>
-                        <span className="text-sm text-muted-foreground">{formatRelative(item.createdAt)}</span>
+                        <span className="text-caption-1 text-muted-foreground">{formatRelative(item.createdAt)}</span>
                       </div>
                       {item.body && (
                         <p className="text-subheadline text-muted-foreground mt-0.5">{item.body}</p>

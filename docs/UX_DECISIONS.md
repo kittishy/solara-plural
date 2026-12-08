@@ -61,9 +61,3 @@ Não criar nova UI. Usar o que já existe e garantir que funciona.
 - Não redesenhar componentes que já funcionam
 - Preservar o design system existente (cores, tipografia, bordas, animações)
 - Testar no mobile antes de considerar pronto
-
-## Verificação web de 8 de dezembro de 2026
-
-O botão de cada membro ativo adiciona ou remove aquela pessoa da frente atual. O teste com duas contas em navegador confirmou as duas ações na própria lista e a ausência desse botão no arquivo. A descrição de maio sobre um menu configurável pertence a outro estado do produto. Preservamos o gesto de um toque e a cofrente existente. A edição de toda a composição continua disponível em Frente.
-
-O Início mantém a saudação, a frente, a nota fixada e os perfis recentes. Os atalhos duplicados e as três contagens de banco que já não eram exibidas foram removidos.

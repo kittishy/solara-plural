@@ -108,7 +108,7 @@ function RoleRow({
         <p className={cn("text-body font-semibold truncate", selected ? "text-ios-blue" : "text-foreground")}>
           {label}
         </p>
-        <p className="text-sm text-muted-foreground truncate">{description}</p>
+        <p className="text-caption-1 text-muted-foreground truncate">{description}</p>
       </div>
       {selected && <Check size={18} className="text-ios-blue flex-shrink-0" strokeWidth={3} />}
     </button>

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import localFont from "next/font/local";
+import { Nunito } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { SessionProvider } from "@/components/providers/SessionProvider";
@@ -15,9 +15,9 @@ import { getCachedSession } from "@/lib/auth/session";
 
 // Brand font (see docs/PROJECT_STYLE_GUIDE.md) — warm, rounded, humanist.
 // Falls back to the system stack while loading (display: swap).
-const nunito = localFont({
-  src: "./fonts/Nunito-Variable.woff2",
-  weight: "200 1000",
+const nunito = Nunito({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
   variable: "--font-nunito",
   display: "swap",
 });

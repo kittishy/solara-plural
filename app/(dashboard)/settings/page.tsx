@@ -113,7 +113,7 @@ export default function SettingsPage() {
                 <p className="text-headline font-bold text-foreground truncate">
                   {session?.user?.name ?? t("settings.system")}
                 </p>
-                <p className="text-sm text-muted-foreground truncate">
+                <p className="text-footnote text-muted-foreground truncate">
                   {session?.user?.email ?? t("settings.profile")}
                 </p>
               </div>
@@ -140,7 +140,7 @@ export default function SettingsPage() {
       {/* Admin panel — only visible to admin accounts */}
       {(session?.user as { isAdmin?: boolean } | undefined)?.isAdmin && (
         <div className="px-4 mb-6">
-          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
+          <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
             {t("settings.adminSection")}
           </p>
           <GroupedSection>
@@ -159,7 +159,7 @@ export default function SettingsPage() {
 
       {/* Appearance */}
       <div className="px-4 mb-6">
-        <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
+        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
           {t("settings.appearance")}
         </p>
         <GroupedSection>
@@ -188,7 +188,7 @@ export default function SettingsPage() {
 
       {/* Customization */}
       <div className="px-4 mb-6">
-        <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
+        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
           {t("settings.customization")}
         </p>
         <GroupedSection>
@@ -215,7 +215,7 @@ export default function SettingsPage() {
 
       {/* Account */}
       <div className="px-4 mb-6">
-        <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
+        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
           {t("settings.account")}
         </p>
         <GroupedSection>
@@ -260,7 +260,7 @@ export default function SettingsPage() {
 
       {/* Data */}
       <div className="px-4 mb-6">
-        <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
+        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
           {t("settings.data")}
         </p>
         <GroupedSection>

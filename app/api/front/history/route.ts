@@ -33,18 +33,7 @@ export async function GET(request: Request) {
     memberTiers: safeParseMemberTiers(e.memberTiers),
   }));
 
-  const referencedIds = Array.from(new Set(parsed.flatMap((entry) => entry.memberIds)));
-  // Resolve identities independently of the picker, which only lists active members.
-  const identities = referencedIds.length ? await db.query.members.findMany({
-    columns: { id: true, name: true, color: true },
-    where: and(eq(members.systemId, auth.systemId), inArray(members.id, referencedIds)),
-  }) : [];
-  const byId = new Map(identities.map((member) => [member.id, member]));
-  const result = parsed.map((entry) => ({
-    ...entry,
-    members: entry.memberIds.flatMap((id) => byId.get(id) ?? []),
-  }));
-  return ok(result, 200, {
+  return ok(parsed, 200, {
     headers: {
       'Cache-Control': 'private, max-age=0, s-maxage=20, stale-while-revalidate=60',
     },

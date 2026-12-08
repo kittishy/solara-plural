@@ -14,9 +14,7 @@ import { eq } from 'drizzle-orm';
 
 // Shape of each member object we accept from an import file.
 // All fields except `name` are optional — we map whatever is present.
-interface ImportedMember extends ImportedMemberInput {
-  isArchived?: unknown;
-}
+interface ImportedMember extends ImportedMemberInput {}
 
 interface ImportOverrideFields {
   name?: boolean;
@@ -338,7 +336,7 @@ export async function POST(request: Request) {
       role:        m.role ?? null,
       tags:        coercedInsertTags ? JSON.stringify(coercedInsertTags) : null,
       notes:       m.notes ?? null,
-      isArchived:  m.isArchived === 1 || m.isArchived === true ? 1 : 0,
+      isArchived:  0,
       createdAt:   now,
       updatedAt:   now,
     });

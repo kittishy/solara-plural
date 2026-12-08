@@ -1,7 +1,7 @@
 "use client";
 
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { ArrowRight, Pencil, X } from "lucide-react";
+import { ArrowRight, FileText, Layers, Pencil, UserPlus, X } from "lucide-react";
 import useSWR, { mutate } from "swr";
 import { useState, useEffect, useMemo } from "react";
 import { FrontNotePreview } from "@/components/front/FrontNotePreview";
@@ -46,6 +46,9 @@ type CurrentFrontSnapshot = {
 
 type Props = {
   systemName: string | undefined;
+  memberCount: number;
+  noteCount: number;
+  friendCount: number;
   frontingMembers: FrontingMember[];
   recentMembers: RecentMember[];
   hasFrontHistory: boolean;
@@ -71,8 +74,32 @@ function MemberAvatar({ member, size = 40 }: { member: { name: string; color: st
   );
 }
 
+function QuickActionItem({
+  icon: Icon,
+  label,
+  href,
+}: {
+  icon: React.ElementType;
+  label: string;
+  href: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="flex min-h-12 items-center gap-3 border-b border-border/60 px-1 py-2.5 font-semibold hover:text-ios-blue focus-visible:text-ios-blue"
+    >
+      <Icon size={19} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-ios-blue" />
+      <span className="min-w-0 flex-1 text-subheadline">{label}</span>
+      <ArrowRight size={15} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+    </Link>
+  );
+}
+
 export function HomeContent({
   systemName,
+  memberCount: _memberCount,
+  noteCount: _noteCount,
+  friendCount: _friendCount,
   frontingMembers: initialFrontingMembers,
   recentMembers,
   hasFrontHistory,
@@ -281,7 +308,7 @@ export function HomeContent({
                   {t("home.nowFronting")}
                 </h2>
                 {currentFront?.startedAt && frontingMembers.length > 0 && (
-                  <p className="mt-0.5 text-sm tabular-nums text-muted-foreground">
+                  <p className="mt-0.5 text-caption-1 tabular-nums text-muted-foreground">
                     <time dateTime={currentFront.startedAt}>{formatStartTime(currentFront.startedAt)}</time>
                     {" · "}{formatFrontDuration(currentFront.startedAt)}
                   </p>
@@ -315,7 +342,7 @@ export function HomeContent({
                           <div className="min-w-0">
                             <p className="break-words text-headline font-bold leading-snug [overflow-wrap:anywhere]">{member.name}</p>
                             {(member.pronouns || tier) && (
-                              <p className="mt-0.5 break-words text-sm text-muted-foreground">
+                              <p className="mt-0.5 break-words text-caption-1 text-muted-foreground">
                                 {member.pronouns}
                                 {member.pronouns && tier && " · "}
                                 {tier && t(TIER_CONFIG[tier].labelKey as Parameters<typeof t>[0])}
@@ -347,7 +374,7 @@ export function HomeContent({
                     type="button"
                     onClick={endFront}
                     disabled={updating}
-                    className="min-h-12 rounded-ios-sm px-2 text-sm font-semibold text-muted-foreground hover:text-destructive disabled:opacity-50"
+                    className="min-h-12 rounded-ios-sm px-2 text-caption-1 font-semibold text-muted-foreground hover:text-destructive disabled:opacity-50"
                   >
                     {t("front.endFront")}
                   </button>
@@ -357,6 +384,13 @@ export function HomeContent({
           </section>
           <PinnedHomeNote />
         </div>
+
+        <nav aria-label={t("dashboard.quickActions")} className="min-w-0 lg:col-start-2 lg:row-span-2">
+          <h2 className="pb-1 text-headline font-bold">{t("dashboard.quickActions")}</h2>
+          <QuickActionItem icon={Layers} label={t("nav.front")} href="/front" />
+          <QuickActionItem icon={FileText} label={t("nav.notes")} href="/notes" />
+          <QuickActionItem icon={UserPlus} label={t("members.addMember")} href="/members/new" />
+        </nav>
 
         <section aria-labelledby="home-recent-title" className="min-w-0">
           <header className="flex flex-wrap items-center justify-between gap-x-3">
@@ -381,7 +415,7 @@ export function HomeContent({
                       <MemberAvatar member={member} size={36} />
                       <div className="min-w-0">
                         <p className="break-words text-body font-semibold [overflow-wrap:anywhere]">{member.name}</p>
-                        {detail && <p className="break-words text-sm text-muted-foreground">{detail}</p>}
+                        {detail && <p className="break-words text-caption-1 text-muted-foreground">{detail}</p>}
                       </div>
                     </Link>
                   </li>

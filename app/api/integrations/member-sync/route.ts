@@ -3,7 +3,7 @@ import { frontEntries, memberExternalLinks, members, systemIntegrations } from '
 import { requireAuth, ok, err, isRecord, parseJsonRecord } from '@/lib/api/helpers';
 import { consumeDurableRateLimit } from '@/lib/rate-limit';
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { parseMemberIds, serializeMemberIds } from '@/lib/front';
 import { decryptIntegrationToken, encryptIntegrationToken } from '@/lib/integrations/token-crypto';
@@ -190,7 +190,6 @@ export async function POST(request: Request) {
 
     if (apply) {
       await db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${auth.systemId}, 0))`);
         await applySyncPlan(tx, auth.systemId, plan.operations as SyncOperation[]);
         frontSync = await syncFrontFromPluralKit(
           tx,

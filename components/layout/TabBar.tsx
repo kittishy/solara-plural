@@ -100,7 +100,7 @@ export function TabBar() {
                 />
                 <span
                   className={cn(
-                    "text-sm font-medium ios-transition",
+                    "text-xs font-medium ios-transition",
                     current && "font-bold"
                   )}
                 >
@@ -139,7 +139,7 @@ export function TabBar() {
             </div>
             <span
               className={cn(
-                "text-sm font-medium ios-transition",
+                "text-xs font-medium ios-transition",
                 isMoreActive && "font-bold"
               )}
             >
@@ -178,7 +178,7 @@ export function TabBar() {
                     </span>
                   )}
                 </div>
-                <span className="text-sm font-semibold text-foreground text-center">
+                <span className="text-caption-1 font-semibold text-foreground text-center">
                   {label}
                 </span>
                 {showBadge && <span hidden id={notificationBadgeId}>{unreadDescription}</span>}

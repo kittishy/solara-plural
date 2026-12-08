@@ -24,8 +24,6 @@ import { commitFrontMutationToCache } from "@/lib/front-mutation-cache";
 import { cn } from "@/lib/utils";
 import { normalizeSearchText } from "@/lib/search-text";
 import { useListPosition } from "@/components/navigation/useListPosition";
-import { useSearchParams } from "next/navigation";
-import { archiveCopy, archiveListKey, fetchArchivedMembers } from "@/lib/members/archive";
 
 type Member = {
   id: string;
@@ -46,9 +44,7 @@ type FrontEntry = {
 };
 
 export default function MembersPage() {
-  const { t, language } = useLanguage();
-  const archived = useSearchParams().get("view") === "archived";
-  const copy = archiveCopy[language];
+  const { t } = useLanguage();
   const { showToast } = useToast();
   const { push } = useViewTransitionRouter();
   const {
@@ -70,9 +66,9 @@ export default function MembersPage() {
   );
 
   const { data, isLoading, error, mutate: mutateMembers, isValidating } = useSWR<{ data: Member[]; total: number }>(
-    archived ? archiveListKey : swrKeys.members,
-    archived ? fetchArchivedMembers<Member> : apiFetcher,
-    { revalidateOnFocus: false, dedupingInterval: 30_000, keepPreviousData: false }
+    swrKeys.members,
+    apiFetcher,
+    { revalidateOnFocus: false, dedupingInterval: 30_000 }
   );
   const { data: currentFront, mutate: mutateFront } = useSWR<FrontEntry | null>(
     swrKeys.front,
@@ -230,14 +226,6 @@ export default function MembersPage() {
       </div>
 
       {/* Search */}
-      <div className="mx-4 mb-2 flex gap-1">
-        {[{ label: copy.active, href: "/members", selected: !archived }, { label: copy.archived, href: "/members?view=archived", selected: archived }].map((item) => (
-          <Link key={item.href} href={item.href} aria-current={item.selected ? "page" : undefined}
-            className={cn("inline-flex min-h-11 items-center rounded-ios-sm px-3 text-sm", item.selected ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground")}>
-            {item.label}
-          </Link>
-        ))}
-      </div>
       <div className="px-4 mb-4 relative">
         <Search
           size={16}
@@ -276,10 +264,10 @@ export default function MembersPage() {
           ) : filtered.length === 0 ? (
             <EmptyState
               icon={Users}
-              title={search ? t("members.noMembersFound") : archived ? copy.empty : t("members.noMembers")}
-              description={search || archived ? undefined : t("members.emptyDescription")}
+              title={search ? t("members.noMembersFound") : t("members.noMembers")}
+              description={search ? undefined : t("members.emptyDescription")}
               action={
-                !search && !archived ? (
+                !search ? (
                   <Button asChild variant="outline" size="sm">
                     <Link href="/members/new">
                       <Plus size={16} />
@@ -328,7 +316,7 @@ export default function MembersPage() {
                         {member.name}
                       </p>
                       {member.pronouns && (
-                        <p className="text-sm text-muted-foreground truncate">
+                        <p className="text-caption-1 text-muted-foreground truncate">
                           {member.pronouns}
                         </p>
                       )}
@@ -342,7 +330,7 @@ export default function MembersPage() {
                   </Link>
 
                   {/* Front action button */}
-                  {!archived && <button
+                  <button
                     onClick={(event) => toggleFrontMember(event, member)}
                     disabled={updating}
                     aria-label={t(
@@ -363,7 +351,7 @@ export default function MembersPage() {
                     ) : (
                       <Plus size={15} strokeWidth={2.5} />
                     )}
-                  </button>}
+                  </button>
                 </div>
               );
             })
