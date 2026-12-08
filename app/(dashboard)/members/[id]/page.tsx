@@ -17,6 +17,7 @@ import { parseStoredCustomFieldOptions } from "@/lib/custom-fields";
 import { readMemberCustomFieldValues } from "@/lib/member-custom-fields";
 import { GlassCard, GroupedSection } from "@/components/glass/GlassCard";
 import DynamicAvatarImage from "@/components/ui/DynamicAvatarImage";
+import { MemberArchiveControl } from "@/components/members/MemberArchiveControl";
 import {
   LANGUAGE_COOKIE_KEY,
   isLanguage,
@@ -188,7 +189,7 @@ export default async function MemberDetailPage({
           {isFronting && (
             <div className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-full bg-ios-green/15">
               <span className="w-2 h-2 rounded-full bg-ios-green" />
-              <span className="text-caption-1 font-semibold text-ios-green">
+              <span className="text-sm font-semibold text-ios-green">
                 {t("members.frontingNow")}
               </span>
             </div>
@@ -206,7 +207,7 @@ export default async function MemberDetailPage({
             {tags.map((tag) => (
               <span
                 key={tag}
-                className="px-2.5 py-0.5 rounded-full text-caption-1 font-semibold"
+                className="px-2.5 py-0.5 rounded-full text-sm font-semibold"
                 style={{
                   background: `${memberColor}22`,
                   color: memberColor,
@@ -314,7 +315,7 @@ export default async function MemberDetailPage({
                   {(() => {
                     const dur = formatDuration(entry.startedAt, entry.endedAt);
                     return dur ? (
-                      <p className="text-caption-1 text-muted-foreground">{dur}</p>
+                      <p className="text-sm text-muted-foreground">{dur}</p>
                     ) : null;
                   })()}
                 </div>
@@ -323,6 +324,7 @@ export default async function MemberDetailPage({
           )}
         </GlassCard>
       </div>
+      <MemberArchiveControl key={`${member.id}-${member.isArchived}`} id={member.id} archived={member.isArchived === 1} fronting={isFronting} />
     </div>
   );
 }

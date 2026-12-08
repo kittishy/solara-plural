@@ -5,6 +5,7 @@ import { Shield, Eye, UserCheck } from "lucide-react";
 import { GlassCard, GroupedSection, GroupedRow } from "@/components/glass/GlassCard";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useState } from "react";
+import { sharingPrivacy } from "@/lib/sharing-privacy";
 import { previewCopy } from "@/lib/preview-copy";
 import { setHidePreviews, useHidePreviews } from "@/lib/use-hide-previews";
 
@@ -13,6 +14,7 @@ export default function PrivacySettingsPage() {
   const hidden = useHidePreviews();
   const [saveFailed, setSaveFailed] = useState(false);
   const copy = previewCopy[language];
+  const sharing = sharingPrivacy[language];
 
   return (
     <div className="animate-fade-in pb-8">
@@ -31,11 +33,13 @@ export default function PrivacySettingsPage() {
             <Shield size={24} className="text-ios-blue flex-shrink-0 mt-1" />
             <div>
               <h2 className="text-headline font-semibold text-foreground mb-1">
-                {t("privacy.dataPrivate")}
+                {sharing.privateTitle}
               </h2>
               <p className="text-subheadline text-muted-foreground">
-                {t("privacy.dataPrivateDesc")}
+                {sharing.privateText}
               </p>
+              <h2 className="mb-1 mt-4 text-headline font-semibold text-foreground">{sharing.sharedTitle}</h2>
+              <p className="text-subheadline text-muted-foreground">{sharing.sharedText}</p>
             </div>
           </div>
         </GlassCard>
@@ -61,7 +65,7 @@ export default function PrivacySettingsPage() {
         </GroupedSection>
 
         <div>
-          <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
+          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
             {t("privacy.controls")}
           </p>
           <GroupedSection>
@@ -69,18 +73,14 @@ export default function PrivacySettingsPage() {
               label={t("privacy.memberVisibility")}
               icon={<Eye size={18} />}
               value={t("privacy.perFriend")}
-              chevron
-              className="cursor-pointer"
             />
             <GroupedRow
               label={t("privacy.whoCanAdd")}
               icon={<UserCheck size={18} />}
               value={t("privacy.byEmail")}
-              chevron
-              className="cursor-pointer"
             />
           </GroupedSection>
-          <p className="text-caption-1 text-muted-foreground mt-2 px-1">
+          <p className="text-sm text-muted-foreground mt-2 px-1">
             {t("privacy.sharingHint")}
           </p>
         </div>

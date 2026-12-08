@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { BottomSheet } from "@/components/glass/BottomSheet";
 import { apiFetcher, swrKeys } from "@/lib/swr";
@@ -104,7 +105,7 @@ export default function FriendsPage() {
   const { t } = useLanguage();
   const { showToast } = useToast();
   const { success, selection } = useHaptics();
-  const { data, isLoading } = useSWR<FriendsPayload>(
+  const { data, isLoading, error, isValidating, mutate: refresh } = useSWR<FriendsPayload>(
     swrKeys.friends,
     apiFetcher
   );
@@ -240,9 +241,10 @@ export default function FriendsPage() {
           {tabs.map((tabItem) => (
             <button
               key={tabItem.id}
+              aria-pressed={tab === tabItem.id}
               onClick={() => { if (tab !== tabItem.id) selection(); setTab(tabItem.id); }}
               className={cn(
-                "flex-1 px-3 py-1.5 rounded-ios-sm text-caption-1 font-semibold ios-press whitespace-nowrap",
+                "min-h-11 min-w-max flex-1 px-3 py-1.5 rounded-ios-sm text-sm font-semibold ios-press whitespace-nowrap",
                 tab === tabItem.id
                   ? "bg-white dark:bg-ios-gray-3/30 text-foreground shadow-sm"
                   : "text-muted-foreground"
@@ -260,7 +262,9 @@ export default function FriendsPage() {
       {/* Content */}
       <div className="px-4">
         <GlassCard padding="none" className="overflow-hidden">
-          {isLoading ? (
+          {error && !data ? (
+            <ErrorState onRetry={() => { void refresh(); }} retrying={isValidating} />
+          ) : isLoading ? (
             <div className="p-4 flex flex-col gap-3">
               {[1, 2, 3].map((i) => (
                 <div key={i} className="flex gap-3">
@@ -312,20 +316,20 @@ export default function FriendsPage() {
                                     style={{ background: m.color ?? "#8E8E93" }}
                                   />
                                 )}
-                                <span className="text-caption-2 text-ios-green font-medium">
+                                <span className="text-sm text-ios-green font-medium">
                                   {m.name.split(" ")[0]}
                                 </span>
                               </div>
                             ))}
                             {f.currentFront.members.length > 3 && (
-                              <span className="text-caption-2 text-muted-foreground">
+                              <span className="text-sm text-muted-foreground">
                                 +{f.currentFront.members.length - 3}
                               </span>
                             )}
                           </div>
                         </div>
                       ) : f.description ? (
-                        <p className="text-caption-1 text-muted-foreground truncate">
+                        <p className="text-sm text-muted-foreground truncate">
                           {f.description}
                         </p>
                       ) : null}
@@ -333,14 +337,14 @@ export default function FriendsPage() {
                   </LocalizedLink>
                   <button
                     onClick={() => setSharingFriend({ id: f.id, name: f.name })}
-                    className="flex-shrink-0 w-8 h-8 rounded-full bg-secondary flex items-center justify-center ios-press text-muted-foreground"
+                    className="flex-shrink-0 w-11 h-11 rounded-full bg-secondary flex items-center justify-center ios-press text-muted-foreground"
                     aria-label={t("sharing.title")}
                   >
                     <Shield size={15} />
                   </button>
                   <button
                     onClick={() => { setRemoveError(""); setRemovingFriend({ id: f.id, name: f.name }); }}
-                    className="flex-shrink-0 ml-2 mr-3 w-8 h-8 rounded-full bg-secondary flex items-center justify-center ios-press text-ios-red"
+                    className="flex-shrink-0 ml-2 mr-3 w-11 h-11 rounded-full bg-secondary flex items-center justify-center ios-press text-ios-red"
                     aria-label={t("friends.removeFriend")}
                   >
                     <UserMinus size={15} />
@@ -363,21 +367,21 @@ export default function FriendsPage() {
                       {r.from.name}
                     </p>
                     {r.message && (
-                      <p className="text-caption-1 text-muted-foreground truncate">
+                      <p className="text-sm text-muted-foreground truncate">
                         “{r.message}”
                       </p>
                     )}
                   </div>
                   <button
                     onClick={() => respondRequest(r.friendshipId, "decline")}
-                    className="w-9 h-9 rounded-full bg-secondary flex items-center justify-center ios-press"
+                    className="w-11 h-11 shrink-0 rounded-full bg-secondary flex items-center justify-center ios-press"
                     aria-label={t("friends.reject")}
                   >
                     <X size={16} />
                   </button>
                   <button
                     onClick={() => respondRequest(r.friendshipId, "accept")}
-                    className="w-9 h-9 rounded-full bg-ios-blue text-white flex items-center justify-center ios-press"
+                    className="w-11 h-11 shrink-0 rounded-full bg-ios-blue text-white flex items-center justify-center ios-press"
                     aria-label={t("friends.accept")}
                   >
                     <Check size={16} strokeWidth={3} />
@@ -399,7 +403,7 @@ export default function FriendsPage() {
                     <p className="text-body font-semibold text-foreground truncate">
                       {r.to.name}
                     </p>
-                    <p className="text-caption-1 text-muted-foreground">
+                    <p className="text-sm text-muted-foreground">
                       {t("friends.waitingReply")}
                     </p>
                   </div>
@@ -567,7 +571,7 @@ function SharingSheet({
 }) {
   const { t } = useLanguage();
   const { showToast } = useToast();
-  const { data, isLoading } = useSWR<SharingPayload>(
+  const { data, isLoading, error, isValidating, mutate: refresh } = useSWR<SharingPayload>(
     `/api/friends/sharing/${friend.id}`,
     apiFetcher
   );
@@ -617,11 +621,13 @@ function SharingSheet({
       title={t("sharing.title")}
     >
       <div className="flex flex-col gap-3">
-        <p className="text-caption-1 text-muted-foreground text-center -mt-1">
+        <p className="text-sm text-muted-foreground text-center -mt-1">
           {t("sharing.subtitle", { name: friend.name })}
         </p>
 
-        {isLoading ? (
+        {error && !data ? (
+            <ErrorState onRetry={() => { void refresh(); }} retrying={isValidating} />
+          ) : isLoading ? (
           <div className="flex flex-col gap-2">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 rounded-ios-lg" />
@@ -658,7 +664,7 @@ function SharingSheet({
                     )}>
                       {opt.label}
                     </p>
-                    <p className="text-caption-1 text-muted-foreground">{opt.desc}</p>
+                    <p className="text-sm text-muted-foreground">{opt.desc}</p>
                   </div>
                   {isActive && (
                     <Check size={18} className={cn(

@@ -99,11 +99,11 @@ export default function FrontPage() {
     swrKeys.front,
     apiFetcher
   );
-  const { data: membersData, isLoading: loadingMembers } = useSWR<{ data: Member[] }>(
+  const { data: membersData, isLoading: loadingMembers, error: membersError, mutate: refreshMembers, isValidating: validatingMembers } = useSWR<{ data: Member[] }>(
     swrKeys.members,
     apiFetcher
   );
-  const { data: historyData } = useSWR<FrontEntry[]>(
+  const { data: historyData, isLoading: loadingHistory, error: historyError, mutate: refreshHistory, isValidating: validatingHistory } = useSWR<FrontEntry[]>(
     swrKeys.frontHistory,
     apiFetcher
   );
@@ -499,7 +499,7 @@ export default function FrontPage() {
       {/* Currently fronting */}
       <div className="px-4 mb-4">
         <div className="flex items-center justify-between mb-2 px-1">
-          <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide">
+          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
             {t("front.now")}
           </p>
           {isFronting && (
@@ -515,7 +515,9 @@ export default function FrontPage() {
         <GlassCard padding="none" className="overflow-hidden">
           {frontError && !currentFront ? (
             <ErrorState onRetry={() => mutateFront()} retrying={frontValidating} />
-          ) : loadingFront ? (
+          ) : isFronting && membersError && !membersData ? (
+            <ErrorState onRetry={() => { void refreshMembers(); }} retrying={validatingMembers} />
+          ) : loadingFront || (isFronting && loadingMembers) ? (
             <div className="p-4 flex gap-3">
               <Skeleton className="w-12 h-12 rounded-full" />
               <div className="flex-1 flex flex-col gap-2">
@@ -534,7 +536,7 @@ export default function FrontPage() {
               <p className="text-subheadline text-muted-foreground">
                 {t("front.noOneFronting")}
               </p>
-              <p className="text-caption-1 text-ios-blue font-semibold">
+              <p className="text-sm text-ios-blue font-semibold">
                 {t("front.startFrontCta")}
               </p>
             </button>
@@ -551,9 +553,9 @@ export default function FrontPage() {
                     <div className="flex-1 min-w-0">
                       <p className="text-body font-semibold text-foreground">{m.name}</p>
                       {m.pronouns && (
-                        <p className="text-caption-1 text-muted-foreground">{m.pronouns}</p>
+                        <p className="text-sm text-muted-foreground">{m.pronouns}</p>
                       )}
-                      <p className="text-caption-1 text-muted-foreground flex items-center gap-1 mt-0.5">
+                      <p className="text-sm text-muted-foreground flex items-center gap-1 mt-0.5">
                         <Clock size={11} />
                         {t("members.sinceTime", { time: formatTime(currentFront!.startedAt, language) })}
                       </p>
@@ -563,7 +565,7 @@ export default function FrontPage() {
                         <button
                           onClick={() => setRolePickerFor(id)}
                           disabled={updating}
-                          className="min-h-11 -my-2 pr-2 text-caption-1 font-semibold mt-1 inline-flex items-center gap-1 ios-press disabled:opacity-50"
+                          className="min-h-11 -my-2 pr-2 text-sm font-semibold mt-1 inline-flex items-center gap-1 ios-press disabled:opacity-50"
                           style={{ color: TIER_CONFIG[currentTiers[id]].color }}
                           title={t("front.chooseRole")}
                         >
@@ -577,7 +579,7 @@ export default function FrontPage() {
                         <button
                           onClick={() => setRolePickerFor(id)}
                           disabled={updating}
-                          className="min-h-11 -my-2 pr-2 text-caption-1 font-semibold mt-1 inline-flex items-center gap-1 text-muted-foreground ios-press disabled:opacity-50"
+                          className="min-h-11 -my-2 pr-2 text-sm font-semibold mt-1 inline-flex items-center gap-1 text-muted-foreground ios-press disabled:opacity-50"
                           title={t("front.chooseRole")}
                         >
                           <Plus size={11} strokeWidth={2.5} />
@@ -605,15 +607,19 @@ export default function FrontPage() {
       {/* History */}
       <div className="px-4 mb-6">
         <div className="flex items-center justify-between mb-2 px-1">
-          <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide">
+          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
             {t("front.history")}
           </p>
-          <Link href="/front/history" className="text-subheadline text-ios-blue ios-press">
+          <Link href="/front/history" className="inline-flex min-h-11 min-w-11 items-center text-subheadline text-ios-blue ios-press">
             {t("front.seeAll")}
           </Link>
         </div>
         <GlassCard padding="none" className="overflow-hidden">
-          {history.length === 0 ? (
+          {historyError && !historyData ? (
+            <ErrorState onRetry={() => { void refreshHistory(); }} retrying={validatingHistory} />
+          ) : loadingHistory ? (
+            <p role="status" className="p-4 text-subheadline text-muted-foreground">{t("common.loading")}</p>
+          ) : history.length === 0 ? (
             <div className="py-6 text-center text-muted-foreground text-subheadline">
               {t("front.noHistory")}
             </div>
@@ -633,7 +639,7 @@ export default function FrontPage() {
                         return (
                           <span
                             key={id}
-                            className="inline-flex items-center gap-1 text-caption-1 font-semibold"
+                            className="inline-flex items-center gap-1 text-sm font-semibold"
                             style={{ color: m?.color ?? "#8E8E93" }}
                           >
                             {tier && (
@@ -647,7 +653,7 @@ export default function FrontPage() {
                         );
                       })}
                     </div>
-                    <p className="text-caption-1 text-muted-foreground">
+                    <p className="text-sm text-muted-foreground">
                       {formatDate(entry.startedAt, language)} · {formatTime(entry.startedAt, language)}
                       {entry.endedAt && ` → ${formatTime(entry.endedAt, language)}`}
                     </p>
@@ -670,11 +676,11 @@ export default function FrontPage() {
             <div className="mb-2 flex items-center justify-between">
               <h3
                 id="front-member-selection"
-                className="text-footnote font-bold uppercase tracking-wide text-muted-foreground"
+                className="text-sm font-bold uppercase tracking-wide text-muted-foreground"
               >
                 {t("front.members")}
               </h3>
-              <span className="text-caption-1 font-bold text-ios-blue">
+              <span className="text-sm font-bold text-ios-blue">
                 {draftMemberIds.length === 1
                   ? t("front.selected", { n: draftMemberIds.length })
                   : t("front.selectedPlural", { n: draftMemberIds.length })}
@@ -696,7 +702,9 @@ export default function FrontPage() {
             </div>
 
             <div className="max-h-[42dvh] overflow-y-auto rounded-ios border border-border/70 overscroll-contain">
-              {loadingMembers ? (
+              {membersError && !membersData ? (
+                <ErrorState onRetry={() => { void refreshMembers(); }} retrying={validatingMembers} />
+              ) : loadingMembers ? (
                 <div className="flex flex-col gap-3 p-4">
                   {[1, 2, 3].map((i) => (
                     <div key={i} className="flex items-center gap-3">
@@ -716,7 +724,7 @@ export default function FrontPage() {
                   <Link
                     href="/members/new"
                     onClick={() => setSheetOpen(false)}
-                    className="text-subheadline font-semibold text-ios-blue ios-press"
+                    className="inline-flex min-h-11 items-center text-subheadline font-semibold text-ios-blue ios-press"
                   >
                     {t("front.createMemberFirst")}
                   </Link>
@@ -761,7 +769,7 @@ export default function FrontPage() {
                             {member.name}
                           </span>
                           {member.pronouns && (
-                            <span className="block truncate text-caption-1 text-muted-foreground">
+                            <span className="block truncate text-sm text-muted-foreground">
                               {member.pronouns}
                             </span>
                           )}
@@ -810,7 +818,7 @@ export default function FrontPage() {
           <div>
             <label
               htmlFor="front-note"
-              className="mb-2 block text-footnote font-bold uppercase tracking-wide text-muted-foreground"
+              className="mb-2 block text-sm font-bold uppercase tracking-wide text-muted-foreground"
             >
               {t("front.note")}
             </label>

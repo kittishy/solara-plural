@@ -2,11 +2,9 @@ import { db } from "@/lib/db";
 import {
   members,
   frontEntries,
-  systemNotes,
   systems,
-  systemFriendships,
 } from "@/lib/db/schema";
-import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { requireSystemId } from "@/lib/auth/session";
 import {
   parseMemberIds,
@@ -21,29 +19,14 @@ export default async function DashboardPage() {
   // Run all independent reads concurrently against the Postgres pool.
   const [
     [system],
-    [memberCountRow],
     [activeFront],
-    [noteCountRow],
-    [friendCountRow],
     recentHistory,
   ] = await Promise.all([
-    db.select({ name: systems.name, description: systems.description })
+    db.select({ name: systems.name })
       .from(systems).where(eq(systems.id, systemId)).limit(1),
-    db.select({ value: count() }).from(members).where(
-      and(eq(members.systemId, systemId), eq(members.isArchived, 0))
-    ),
     db.select().from(frontEntries).where(
       and(eq(frontEntries.systemId, systemId), isNull(frontEntries.endedAt))
     ).limit(1),
-    db.select({ value: count() }).from(systemNotes).where(
-      eq(systemNotes.systemId, systemId)
-    ),
-    db.select({ value: count() }).from(systemFriendships).where(
-      or(
-        eq(systemFriendships.systemAId, systemId),
-        eq(systemFriendships.systemBId, systemId)
-      )
-    ),
     db.select({ memberIds: frontEntries.memberIds }).from(frontEntries)
       .where(eq(frontEntries.systemId, systemId))
       .orderBy(desc(frontEntries.startedAt))
@@ -147,9 +130,6 @@ export default async function DashboardPage() {
   return (
     <HomeContent
       systemName={system?.name}
-      memberCount={memberCountRow?.value ?? 0}
-      noteCount={noteCountRow?.value ?? 0}
-      friendCount={friendCountRow?.value ?? 0}
       frontingMembers={frontingMembers}
       recentMembers={recentMembers}
       hasFrontHistory={recentlyFrontedIds.length > 0}
