@@ -27,6 +27,7 @@ type Member = {
 type FrontEntry = {
   id: string;
   memberIds: string[];
+  members?: Member[];
   memberTiers?: Record<string, FrontTier>;
   startedAt: string | number | Date;
   endedAt?: string | number | Date | null;
@@ -74,8 +75,8 @@ export default function FrontHistoryPage() {
     useSWR<{ data: Member[] }>(swrKeys.members, apiFetcher);
   const members = membersData?.data ?? [];
 
-  const memberById = new Map(members.map((m) => [m.id, m]));
   const entries = history ?? [];
+  const memberById = new Map([...entries.flatMap((entry) => entry.members ?? []), ...members].map((member) => [member.id, member]));
 
   const [showEntryForm, setShowEntryForm] = useState(false);
   const [editEntry, setEditEntry] = useState<FrontEntry | null>(null);
@@ -89,6 +90,11 @@ export default function FrontHistoryPage() {
   const [formError, setFormError] = useState("");
   // Which member's role picker is open within the entry form (null = closed).
   const [rolePickerFor, setRolePickerFor] = useState<string | null>(null);
+  const activeIds = new Set(members.map((member) => member.id));
+  const historicalSelections = (editEntry?.members ?? []).filter(
+    (member) => !activeIds.has(member.id) && formMemberIds.includes(member.id)
+  );
+  const selectableMembers = [...historicalSelections, ...members];
 
   function openNewForm() {
     const now = nowLocal();
@@ -223,7 +229,7 @@ export default function FrontHistoryPage() {
 
       {!isLoading && entries.length > 0 && (
         <div className="px-4 pt-4">
-          <FrontStats entries={entries} members={members} />
+          <FrontStats entries={entries} members={Array.from(memberById.values())} />
         </div>
       )}
 
@@ -250,7 +256,7 @@ export default function FrontHistoryPage() {
               description={t("front.historyEmptyDesc")}
               tint="var(--ios-blue)"
               action={
-                <Button variant="outline" size="sm" onClick={openNewForm}>
+                <Button variant="outline" size="sm" className="min-h-11" onClick={openNewForm}>
                   <Plus size={16} />
                   {t("front.addEntry")}
                 </Button>
@@ -277,7 +283,7 @@ export default function FrontHistoryPage() {
                         return (
                           <span
                             key={m.id}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption-1 font-semibold"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-sm font-semibold"
                             style={{
                               background: m.color ? `${m.color}22` : "#8E8E9322",
                               color: m.color ?? "#8E8E93",
@@ -294,7 +300,7 @@ export default function FrontHistoryPage() {
                         );
                       })}
                     </div>
-                    <p className="text-caption-1 text-muted-foreground">
+                    <p className="text-sm text-muted-foreground">
                       {formatDateTime(entry.startedAt)}
                       {entry.endedAt && ` → ${formatDateTime(entry.endedAt)}`}
                       {duration && ` · ${duration}`}
@@ -338,7 +344,7 @@ export default function FrontHistoryPage() {
             )}
             {membersData && (
               <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto p-2 rounded-ios-md bg-secondary">
-                {members.map((m) => {
+                {selectableMembers.map((m) => {
                   const selected = formMemberIds.includes(m.id);
                   const tier = formMemberTiers[m.id];
                   return (
@@ -347,7 +353,7 @@ export default function FrontHistoryPage() {
                         type="button"
                         aria-pressed={selected}
                         onClick={() => toggleMemberInForm(m.id)}
-                        className={`px-3 py-1.5 rounded-full text-caption-1 font-semibold ios-transition ${
+                        className={`min-h-11 min-w-11 px-3 py-1.5 rounded-full text-sm font-semibold ios-transition ${
                           selected
                             ? "bg-ios-blue/20 text-ios-blue"
                             : "bg-muted text-muted-foreground"
@@ -360,7 +366,7 @@ export default function FrontHistoryPage() {
                           <button
                             type="button"
                             onClick={() => setRolePickerFor(m.id)}
-                            className="text-caption-2 font-semibold px-1.5 py-0.5 rounded-full ios-press"
+                            className="min-h-11 min-w-11 text-sm font-semibold px-1.5 py-0.5 rounded-full ios-press"
                             style={{
                               background: `${TIER_CONFIG[tier].color}22`,
                               color: TIER_CONFIG[tier].color,
@@ -373,7 +379,7 @@ export default function FrontHistoryPage() {
                           <button
                             type="button"
                             onClick={() => setRolePickerFor(m.id)}
-                            className="text-caption-2 font-semibold px-2 py-0.5 rounded-full ios-press bg-muted text-muted-foreground"
+                            className="min-h-11 min-w-11 text-sm font-semibold px-2 py-0.5 rounded-full ios-press bg-muted text-muted-foreground"
                             title={t("front.chooseRole")}
                           >
                             {t("front.setRole")}

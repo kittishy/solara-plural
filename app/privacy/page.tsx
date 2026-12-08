@@ -1,3 +1,4 @@
+import { sharingPrivacy } from "@/lib/sharing-privacy";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -6,10 +7,11 @@ export const metadata: Metadata = {
     "Política de privacidade do aplicativo Solara Plural: quais dados coletamos, como usamos e seus direitos.",
 };
 
-const LAST_UPDATED = "28 de maio de 2026";
+const LAST_UPDATED = "8 de dezembro de 2026";
 const CONTACT_EMAIL = "solara.julia.a@gmail.com";
 
 export default function PrivacyPolicyPage() {
+  const sharing = sharingPrivacy["pt-BR"];
   return (
     <main
       style={{
@@ -19,13 +21,13 @@ export default function PrivacyPolicyPage() {
         lineHeight: 1.7,
         fontFamily:
           "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-        color: "#1c1c1e",
+        color: "hsl(var(--foreground))",
       }}
     >
       <h1 style={{ fontSize: "1.9rem", fontWeight: 700, marginBottom: "0.25rem" }}>
         Política de Privacidade
       </h1>
-      <p style={{ color: "#6b7280", marginTop: 0 }}>
+      <p style={{ color: "hsl(var(--muted-foreground))", marginTop: 0 }}>
         Solara Plural · Última atualização: {LAST_UPDATED}
       </p>
 
@@ -72,6 +74,9 @@ export default function PrivacyPolicyPage() {
         serviço e sob obrigações de confidencialidade.
       </p>
 
+      <p><strong>{sharing.privateTitle}. </strong>{sharing.privateText}</p>
+      <p><strong>{sharing.sharedTitle}. </strong>{sharing.sharedText}</p>
+
       <h2 style={headingStyle}>4. Armazenamento e segurança</h2>
       <p>
         Adotamos medidas técnicas razoáveis para proteger suas informações, incluindo conexões
@@ -102,7 +107,7 @@ export default function PrivacyPolicyPage() {
       <p>
         Em caso de dúvidas sobre esta Política de Privacidade ou sobre o tratamento dos seus dados,
         entre em contato pelo e-mail:{" "}
-        <a href={`mailto:${CONTACT_EMAIL}`} style={{ color: "#2563eb" }}>
+        <a href={`mailto:${CONTACT_EMAIL}`} style={{ color: "var(--ios-blue)" }}>
           {CONTACT_EMAIL}
         </a>
         .

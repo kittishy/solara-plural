@@ -994,3 +994,10 @@ signature captured when the editor opens.
 - Home keeps front editing in the section header and ending the front in a separate row. Members, Notes and the front picker accept accent-insensitive Latin text.
 - Hiding previews is a device preference. Home can reveal the current front note temporarily. The Notes list still shows titles. Switching away conceals a revealed front note.
 - New notes start private. Each system can pin one note to Home, where only its title appears. The pin points to the original note and clears on deletion. Changing the pin does not change the note's audience.
+
+## [2026-12-08] D052 — Reversible member archiving and a quieter Home
+
+- Archiving preserves member data, historical identities and existing sharing choices. A member in the current front must leave it first. Restoring a profile makes its prior sharing permissions effective again.
+- The active list remains the default. Archived profiles have their own filter in Members, and new front selections use active members. Existing history resolves identities independently of that picker.
+- Home prioritizes the current front and pinned private note. The shared navigation already leads to the daily routes. Removing the duplicate shortcuts also allowed the unused dashboard counts to be removed.
+- The web update uses the existing PostgreSQL schema and hosting. See [the infrastructure review](WEB_UPDATE_REVIEW.md) for the migration audit, avatar storage and account access decisions.

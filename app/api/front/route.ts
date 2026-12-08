@@ -295,17 +295,6 @@ export async function POST(request: Request) {
     }
     memberTiers = tiers as Record<string, FrontTier>;
   }
-  const availableMembers = await db.query.members.findMany({
-    columns: {
-      id: true,
-    },
-    where: and(eq(members.systemId, auth.systemId), inArray(members.id, uniqueMemberIds)),
-  });
-
-  if (availableMembers.length !== uniqueMemberIds.length) {
-    return err('One or more memberIds are invalid');
-  }
-
   const writeResult = await db.transaction(async (tx) => {
   // Serialize front writes per system so ending the previous entry and
   // inserting the next one either commit together or roll back together.
@@ -314,6 +303,13 @@ export async function POST(request: Request) {
   );
 
   const now = new Date();
+  const availableMembers = await tx.query.members.findMany({
+    columns: { id: true },
+    where: and(eq(members.systemId, auth.systemId), eq(members.isArchived, 0), inArray(members.id, uniqueMemberIds)),
+  });
+  if (availableMembers.length !== uniqueMemberIds.length) {
+    return err('One or more memberIds are invalid or archived');
+  }
   const activeFront = await tx.query.frontEntries.findFirst({
     where: and(
       eq(frontEntries.systemId, auth.systemId),

@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 
   const where = and(
     eq(members.systemId, auth.systemId),
-    eq(members.isArchived, 0)
+    eq(members.isArchived, url.searchParams.get('archived') === '1' ? 1 : 0)
   );
 
   const [result, totalRow] = await Promise.all([
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
         avatarUrl: true,
       },
       where,
-      orderBy: (m, { asc }) => [asc(m.name)],
+      orderBy: (m, { asc }) => [asc(m.name), asc(m.id)],
       limit,
       offset,
     }),

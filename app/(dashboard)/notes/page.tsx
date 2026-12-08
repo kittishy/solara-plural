@@ -93,7 +93,7 @@ export default function NotesPage() {
             onClick={() => { selection(); setCategoryFilter(null); }}
             aria-pressed={categoryFilter === null}
             className={cn(
-              "px-3 py-1.5 rounded-full text-caption-1 font-semibold whitespace-nowrap ios-press",
+              "min-h-11 min-w-11 px-3 py-1.5 rounded-full text-sm font-semibold whitespace-nowrap ios-press",
               categoryFilter === null
                 ? "bg-ios-blue text-white"
                 : "bg-secondary text-muted-foreground"
@@ -107,7 +107,7 @@ export default function NotesPage() {
               onClick={() => { selection(); setCategoryFilter(cat); }}
               aria-pressed={categoryFilter === cat}
               className={cn(
-                "px-3 py-1.5 rounded-full text-caption-1 font-semibold whitespace-nowrap ios-press",
+                "min-h-11 min-w-11 px-3 py-1.5 rounded-full text-sm font-semibold whitespace-nowrap ios-press",
                 categoryFilter === cat
                   ? "bg-ios-blue text-white"
                   : "bg-ios-blue/10 text-ios-blue"
@@ -148,7 +148,7 @@ export default function NotesPage() {
                   {t("notes.clearSearch")}
                 </Button>
               ) : (
-                <Button asChild variant="outline" size="sm">
+                <Button asChild variant="outline" size="sm" className="min-h-11">
                   <Link href="/notes/new">
                     <Plus size={16} />
                     {t("notes.new")}
@@ -169,7 +169,7 @@ export default function NotesPage() {
                     {note.isPrivate ? <Lock size={14} className="shrink-0" aria-label={t("notes.private")} /> : null}
                     <span className="min-w-0 truncate">{note.title || t("notes.untitled")}</span>
                   </p>
-                  <span className="text-caption-1 text-muted-foreground flex-shrink-0">
+                  <span className="text-sm text-muted-foreground flex-shrink-0">
                     {formatDate(note.updatedAt, language)}
                   </span>
                 </div>
@@ -179,7 +179,7 @@ export default function NotesPage() {
                   </p>
                 )}
                 {note.category && (
-                  <span className="self-start px-2 py-0.5 rounded-full text-caption-2 font-semibold bg-ios-blue/15 text-ios-blue">
+                  <span className="self-start px-2 py-0.5 rounded-full text-sm font-semibold bg-ios-blue/15 text-ios-blue">
                     {note.category}
                   </span>
                 )}

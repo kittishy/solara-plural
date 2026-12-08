@@ -174,7 +174,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
             type="button"
             onClick={handleSave}
             disabled={saving || deleting || !content.trim()}
-            className="text-body font-semibold text-ios-blue ios-press disabled:opacity-40"
+            className="min-h-11 min-w-11 text-body font-semibold text-ios-blue ios-press disabled:opacity-40"
           >
             {saving ? t("common.saving") : t("common.save")}
           </button>
@@ -224,7 +224,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
               <p className="text-body font-semibold text-foreground">
                 {isPrivate ? t("notes.private") : t("notes.public")}
               </p>
-              <p className="text-caption-1 text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 {isPrivate ? t("notes.onlyYouSee") : t("notes.othersSee")}
               </p>
             </div>
@@ -235,7 +235,7 @@ export function NoteEditor({ noteId }: NoteEditorProps) {
               className="h-5 w-5 shrink-0 accent-ios-blue" />
             <span>
               <span className="block text-body font-semibold">{pinCopy[language].label}</span>
-              <span className="block text-caption-1 text-muted-foreground">{pinCopy[language].hint}</span>
+              <span className="block text-sm text-muted-foreground">{pinCopy[language].hint}</span>
             </span>
           </label>
 
