@@ -14,9 +14,10 @@ use solara_domain::{
 };
 use solara_store::notes::{Note, NotesStore, StoreError};
 use solara_ui::{
-    EditError, ForgotError, LoginError, NoteDetail, NoteDraft, NoteSummary, RegisterDraft,
-    RegisterError, ResetError, render_editable_note_page, render_editable_notes_page,
-    render_editor_page, render_forgot_password_page, render_login_page, render_register_page,
+    EditError, ForgotError, LoginError, MemberOption, NoteDetail, NoteDraft, NoteListItem,
+    NoteSummary, RegisterDraft, RegisterError, ResetError, render_editable_note_page_with_actions,
+    render_editable_notes_page_with_previews, render_editor_page_with_members,
+    render_forgot_password_page, render_login_page, render_register_page,
     render_reset_password_page, render_reset_success_page,
 };
 use sqlx::PgPool;
@@ -41,6 +42,11 @@ pub fn routes() -> Router<PgPool> {
         .route("/{locale}/notes/new", get(new_note).post(create_note))
         .route("/{locale}/notes/{id}", get(detail))
         .route("/{locale}/notes/{id}/edit", get(editor).post(update_note))
+        .route("/{locale}/notes/{id}/pin", axum::routing::post(set_pin))
+        .route(
+            "/{locale}/notes/{id}/delete",
+            axum::routing::post(delete_note),
+        )
 }
 
 enum PageError {
@@ -88,6 +94,46 @@ fn check_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
         | (Some("127.0.0.1:39180"), Some("http://127.0.0.1:39180")) => Ok(()),
         _ => Err(StatusCode::FORBIDDEN),
     }
+}
+
+const HIDE_PREVIEWS_COOKIE: &str = "solara.hide-previews";
+
+/// Hide-previews preference for the notes list. The TS preference is
+/// device-local `localStorage` (`lib/use-hide-previews.ts`, same key); its
+/// SSR snapshot and its storage-error fallback both conceal content, so a
+/// missing or unrecognized cookie also hides previews here. Only an
+/// explicit `false` (written by the SSR privacy toggle) shows excerpts.
+/// When hidden, excerpts are not sent to the renderer at all: the title
+/// link to the detail page is the tap-to-reveal path.
+fn hide_previews(headers: &HeaderMap) -> bool {
+    for line in headers.get_all(header::COOKIE) {
+        let Ok(text) = line.to_str() else { continue };
+        for item in text.split(';') {
+            if let Some((name, value)) = item.trim().split_once('=')
+                && name.trim() == HIDE_PREVIEWS_COOKIE
+            {
+                return value.trim().trim_matches('"') != "false";
+            }
+        }
+    }
+    true
+}
+
+fn preview_excerpt(content: &str) -> String {
+    content.chars().take(300).collect()
+}
+
+fn encode_path_segment(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// Redirect with the session cookie set exactly like `auth_http::login`
@@ -761,6 +807,7 @@ async fn list(
     query: &str,
 ) -> Result<Html<String>, PageError> {
     let owner = owner(&pool, &headers, &locale).await?;
+    let hide = hide_previews(&headers);
     let needle = search::normalize(query);
     let store = NotesStore::new(pool);
     let mut offset = 0;
@@ -779,11 +826,19 @@ async fn list(
                 .iter()
                 .any(|value| search::normalize(value).contains(&needle))
             {
-                summaries.push(NoteSummary {
-                    id: note.id,
-                    title,
-                    category: note.category,
-                    is_private: note.is_private != 0,
+                summaries.push(NoteListItem {
+                    summary: NoteSummary {
+                        id: note.id,
+                        title,
+                        category: note.category,
+                        is_private: note.is_private != 0,
+                    },
+                    // Hidden previews keep the body out of the HTML entirely.
+                    preview: if hide {
+                        None
+                    } else {
+                        Some(preview_excerpt(&note.content))
+                    },
                 });
             }
         }
@@ -792,7 +847,9 @@ async fn list(
         }
         offset += size as i64;
     }
-    Ok(Html(render_editable_notes_page(&locale, summaries, query)))
+    Ok(Html(render_editable_notes_page_with_previews(
+        &locale, summaries, query, hide,
+    )))
 }
 
 async fn notes(
@@ -825,6 +882,7 @@ async fn detail(
 ) -> Result<Html<String>, PageError> {
     let owner = owner(&pool, &headers, &locale).await?;
     let row = NotesStore::new(pool).get(&owner, &id).await?;
+    let is_pinned = row.is_pinned;
     let note = NoteDetail {
         summary: NoteSummary {
             id: row.id,
@@ -834,7 +892,9 @@ async fn detail(
         },
         content: row.content,
     };
-    Ok(Html(render_editable_note_page(&locale, note)))
+    Ok(Html(render_editable_note_page_with_actions(
+        &locale, note, is_pinned,
+    )))
 }
 
 fn draft(row: Note) -> NoteDraft {
@@ -845,7 +905,60 @@ fn draft(row: Note) -> NoteDraft {
         private: row.is_private != 0,
         pinned: row.is_pinned,
         was_pinned: row.is_pinned,
+        member_id: row.member_id,
     }
+}
+
+#[derive(sqlx::FromRow)]
+struct MemberRow {
+    id: String,
+    name: String,
+}
+
+/// The signed-in system's own active (non-archived) members for the editor
+/// picker, name-ordered like the members list. When `selected` points at a
+/// member who is archived now, that member is appended so saving the editor
+/// does not silently drop an existing link (the store accepts any owned
+/// member; the picker only offers active ones for new links).
+async fn member_options(
+    pool: &PgPool,
+    owner: &str,
+    selected: Option<&str>,
+) -> Result<Vec<MemberOption>, PageError> {
+    let rows: Vec<MemberRow> = sqlx::query_as(
+        "SELECT id, name FROM members
+         WHERE system_id = $1 AND is_archived = 0
+         ORDER BY name ASC, id ASC LIMIT 500",
+    )
+    .bind(owner)
+    .fetch_all(pool)
+    .await
+    .map_err(|_| PageError::Status(StatusCode::SERVICE_UNAVAILABLE))?;
+    let mut options: Vec<MemberOption> = rows
+        .into_iter()
+        .map(|row| MemberOption {
+            id: row.id,
+            name: row.name,
+        })
+        .collect();
+    if let Some(selected) = selected.filter(|v| !v.trim().is_empty())
+        && !options.iter().any(|member| member.id == selected)
+    {
+        let existing: Option<MemberRow> =
+            sqlx::query_as("SELECT id, name FROM members WHERE system_id = $1 AND id = $2")
+                .bind(owner)
+                .bind(selected)
+                .fetch_optional(pool)
+                .await
+                .map_err(|_| PageError::Status(StatusCode::SERVICE_UNAVAILABLE))?;
+        if let Some(row) = existing {
+            options.push(MemberOption {
+                id: row.id,
+                name: row.name,
+            });
+        }
+    }
+    Ok(options)
 }
 
 async fn editor(
@@ -854,11 +967,13 @@ async fn editor(
     Path((locale, id)): Path<(String, String)>,
 ) -> Result<Html<String>, PageError> {
     let owner = owner(&pool, &headers, &locale).await?;
-    let note = NotesStore::new(pool).get(&owner, &id).await?;
-    Ok(Html(render_editor_page(
+    let note = NotesStore::new(pool.clone()).get(&owner, &id).await?;
+    let members = member_options(&pool, &owner, note.member_id.as_deref()).await?;
+    Ok(Html(render_editor_page_with_members(
         &locale,
         Some(&id),
         draft(note),
+        &members,
         None,
     )))
 }
@@ -868,11 +983,13 @@ async fn new_note(
     headers: HeaderMap,
     Path(locale): Path<String>,
 ) -> Result<Html<String>, PageError> {
-    owner(&pool, &headers, &locale).await?;
-    Ok(Html(render_editor_page(
+    let owner = owner(&pool, &headers, &locale).await?;
+    let members = member_options(&pool, &owner, None).await?;
+    Ok(Html(render_editor_page_with_members(
         &locale,
         None,
         NoteDraft::default(),
+        &members,
         None,
     )))
 }
@@ -884,6 +1001,8 @@ struct EditorForm {
     content: String,
     #[serde(default)]
     category: String,
+    #[serde(rename = "memberId", alias = "member_id", default)]
+    member_id: Option<String>,
     private: Option<bool>,
     pinned: Option<bool>,
     was_pinned: Option<bool>,
@@ -892,21 +1011,35 @@ struct EditorForm {
 impl EditorForm {
     fn fields(&self, mode: Mode) -> Result<NoteFields, String> {
         let pinned = self.pinned.unwrap_or(false);
-        let mut values = json!({ "title": self.title, "content": self.content, "category": self.category,
-            "isPrivate": self.private.unwrap_or(false) });
+        let mut values =
+            json!({ "title": self.title, "content": self.content, "category": self.category });
+        // Absent on create means private (the domain default for new notes);
+        // absent on update preserves the stored audience/member.
+        match self.private {
+            Some(private) => values["isPrivate"] = json!(private),
+            None if mode == Mode::Create => values["isPrivate"] = json!(true),
+            None => {}
+        }
+        if let Some(member_id) = &self.member_id {
+            values["memberId"] = json!(member_id);
+        }
         if mode == Mode::Create || self.was_pinned != Some(pinned) {
             values["isPinned"] = json!(pinned);
         }
         normalize(&values, mode)
     }
-    fn into_draft(self) -> NoteDraft {
+    fn into_draft(self, mode: Mode) -> NoteDraft {
         NoteDraft {
             title: self.title,
             content: self.content,
             category: self.category,
-            private: self.private.unwrap_or(false),
+            private: self.private.unwrap_or(mode == Mode::Create),
             pinned: self.pinned.unwrap_or(false),
             was_pinned: self.was_pinned.unwrap_or(false),
+            member_id: self
+                .member_id
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
         }
     }
 }
@@ -920,7 +1053,7 @@ async fn save(
 ) -> Result<Response, PageError> {
     check_origin(&headers)?;
     let owner = owner(&pool, &headers, &locale).await?;
-    let store = NotesStore::new(pool);
+    let store = NotesStore::new(pool.clone());
     let mode = if id.is_some() {
         Mode::Update
     } else {
@@ -942,12 +1075,19 @@ async fn save(
             }
         }
     };
+    let draft = form.into_draft(mode);
+    // Re-rendering a failed submit keeps the draft; a picker reload failure
+    // degrades to an empty picker instead of losing the draft behind a 503.
+    let members = member_options(&pool, &owner, draft.member_id.as_deref())
+        .await
+        .unwrap_or_default();
     Ok((
         status,
-        Html(render_editor_page(
+        Html(render_editor_page_with_members(
             &locale,
             id.as_deref(),
-            form.into_draft(),
+            draft,
+            &members,
             Some(error),
         )),
     )
@@ -970,6 +1110,62 @@ async fn update_note(
 ) -> Result<Response, PageError> {
     save(pool, headers, locale, Some(id), form).await
 }
+
+#[derive(Deserialize)]
+struct PinForm {
+    #[serde(default)]
+    pinned: Option<String>,
+    #[serde(default)]
+    action: Option<String>,
+}
+
+/// Desired pin state from the detail-page form: an explicit `pinned`
+/// true/false wins, then `action=pin|unpin`, otherwise toggle.
+fn pin_desired(form: &PinForm, current: bool) -> bool {
+    match form.pinned.as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => match form.action.as_deref() {
+            Some("pin") => true,
+            Some("unpin") => false,
+            _ => !current,
+        },
+    }
+}
+
+async fn set_pin(
+    State(pool): State<PgPool>,
+    headers: HeaderMap,
+    Path((locale, id)): Path<(String, String)>,
+    Form(form): Form<PinForm>,
+) -> Result<Response, PageError> {
+    check_origin(&headers)?;
+    let owner = owner(&pool, &headers, &locale).await?;
+    let store = NotesStore::new(pool);
+    let row = store.get(&owner, &id).await?;
+    let desired = pin_desired(&form, row.is_pinned);
+    let fields = NoteFields {
+        title: row.title,
+        content: row.content,
+        category: row.category,
+        member_id: None,
+        is_private: None,
+        is_pinned: Some(desired),
+    };
+    store.update(&owner, &id, &fields).await?;
+    Ok(Redirect::to(&format!("/{locale}/notes/{}", encode_path_segment(&id))).into_response())
+}
+
+async fn delete_note(
+    State(pool): State<PgPool>,
+    headers: HeaderMap,
+    Path((locale, id)): Path<(String, String)>,
+) -> Result<Response, PageError> {
+    check_origin(&headers)?;
+    let owner = owner(&pool, &headers, &locale).await?;
+    NotesStore::new(pool).delete(&owner, &id).await?;
+    Ok(Redirect::to(&format!("/{locale}/notes")).into_response())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -981,11 +1177,96 @@ mod tests {
             title: "Updated".into(),
             content: "text".into(),
             category: "".into(),
+            member_id: None,
             private: Some(true),
             pinned: Some(true),
             was_pinned: Some(true),
         };
         assert_eq!(form.fields(Mode::Update).unwrap().is_pinned, None);
+    }
+
+    fn editor_form(private: Option<bool>, member_id: Option<&str>) -> EditorForm {
+        EditorForm {
+            title: "T".into(),
+            content: "text".into(),
+            category: "".into(),
+            member_id: member_id.map(str::to_owned),
+            private,
+            pinned: None,
+            was_pinned: Some(false),
+        }
+    }
+
+    #[test]
+    fn new_notes_default_to_private_and_updates_preserve_audience_and_member() {
+        let created = editor_form(None, None).fields(Mode::Create).unwrap();
+        assert_eq!(created.is_private, Some(true));
+        assert_eq!(created.member_id, Some(None));
+
+        let updated = editor_form(None, None).fields(Mode::Update).unwrap();
+        assert_eq!(updated.is_private, None);
+        assert_eq!(updated.member_id, None);
+
+        let linked = editor_form(Some(false), Some("  m1  "))
+            .fields(Mode::Create)
+            .unwrap();
+        assert_eq!(linked.is_private, Some(false));
+        assert_eq!(linked.member_id, Some(Some("m1".to_owned())));
+
+        let cleared = editor_form(Some(true), Some(""))
+            .fields(Mode::Update)
+            .unwrap();
+        assert_eq!(cleared.member_id, Some(None));
+    }
+
+    #[test]
+    fn hide_previews_cookie_defaults_to_hidden_and_only_explicit_false_shows() {
+        let with_cookie = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::COOKIE,
+                HeaderValue::from_str(&format!("solara.hide-previews={value}")).unwrap(),
+            );
+            headers
+        };
+        assert!(hide_previews(&HeaderMap::new()));
+        assert!(hide_previews(&with_cookie("true")));
+        assert!(!hide_previews(&with_cookie("false")));
+        assert!(hide_previews(&with_cookie("garbage")));
+        let mut mixed = HeaderMap::new();
+        mixed.insert(
+            header::COOKIE,
+            HeaderValue::from_static("other=1; solara.hide-previews=false; theme=dark"),
+        );
+        assert!(!hide_previews(&mixed));
+    }
+
+    #[test]
+    fn preview_excerpt_truncates_on_char_boundaries() {
+        let long = "á".repeat(400);
+        let excerpt = preview_excerpt(&long);
+        assert_eq!(excerpt.chars().count(), 300);
+        assert_eq!(preview_excerpt("short"), "short");
+    }
+
+    #[test]
+    fn pin_desired_prefers_explicit_state_then_action_then_toggle() {
+        let form = |pinned: Option<&str>, action: Option<&str>| PinForm {
+            pinned: pinned.map(str::to_owned),
+            action: action.map(str::to_owned),
+        };
+        assert!(pin_desired(&form(Some("true"), Some("unpin")), false));
+        assert!(!pin_desired(&form(Some("false"), Some("pin")), true));
+        assert!(pin_desired(&form(None, Some("pin")), false));
+        assert!(!pin_desired(&form(None, Some("unpin")), true));
+        assert!(pin_desired(&form(None, None), false));
+        assert!(!pin_desired(&form(None, None), true));
+    }
+
+    #[test]
+    fn note_paths_encode_the_id_segment() {
+        assert_eq!(encode_path_segment("a/b?c"), "a%2Fb%3Fc");
+        assert_eq!(encode_path_segment("abc-1"), "abc-1");
     }
 
     #[test]
@@ -1100,6 +1381,32 @@ mod tests {
         )
         .await;
         assert_eq!(response.unwrap_err(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn pin_and_delete_posts_require_same_origin_before_db() {
+        let pin = set_pin(
+            State(lazy_pool()),
+            HeaderMap::new(),
+            Path(("pt-BR".into(), "n1".into())),
+            Form(PinForm {
+                pinned: Some("true".into()),
+                action: None,
+            }),
+        )
+        .await;
+        assert!(matches!(pin, Err(PageError::Status(StatusCode::FORBIDDEN))));
+
+        let delete = delete_note(
+            State(lazy_pool()),
+            HeaderMap::new(),
+            Path(("pt-BR".into(), "n1".into())),
+        )
+        .await;
+        assert!(matches!(
+            delete,
+            Err(PageError::Status(StatusCode::FORBIDDEN))
+        ));
     }
 
     #[tokio::test]

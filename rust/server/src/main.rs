@@ -19,6 +19,10 @@ mod members_http;
 mod notes_http;
 mod notifications_http;
 mod notifications_stream_http;
+mod pages_friend_http;
+mod pages_front_http;
+mod pages_home_http;
+mod pages_members_http;
 mod pages_social_http;
 mod password_reset;
 mod preview;
@@ -74,6 +78,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .merge(account_deletion::routes())
             .merge(custom_fields_http::routes())
             .merge(front_http::routes())
+            .merge(pages_home_http::routes())
+            .merge(pages_members_http::routes())
+            .merge(pages_friend_http::routes())
+            .merge(pages_front_http::routes())
             .merge(export_http::routes())
             .merge(notifications_http::routes())
             .merge(sharing_http::routes())

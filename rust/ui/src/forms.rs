@@ -67,6 +67,7 @@ pub struct NoteDraft {
     pub private: bool,
     pub pinned: bool,
     pub was_pinned: bool,
+    pub member_id: Option<String>,
 }
 
 impl Default for NoteDraft {
@@ -75,11 +76,20 @@ impl Default for NoteDraft {
             title: String::new(),
             category: String::new(),
             content: String::new(),
+            // New notes start private (NoteEditor's `useState(true)` default).
             private: true,
             pinned: false,
             was_pinned: false,
+            member_id: None,
         }
     }
+}
+
+/// One own, non-archived member offered by the editor's member picker.
+#[derive(Debug, Clone)]
+pub struct MemberOption {
+    pub id: String,
+    pub name: String,
 }
 
 struct FormLabels {
@@ -91,7 +101,11 @@ struct FormLabels {
     title: &'static str,
     content: &'static str,
     category: &'static str,
+    member: &'static str,
+    no_member: &'static str,
     pin: &'static str,
+    pin_hint: &'static str,
+    delete: &'static str,
     save: &'static str,
     invalid_login: &'static str,
     login_unavailable: &'static str,
@@ -145,7 +159,11 @@ impl FormLabels {
                 title: "Título",
                 content: "Conteúdo",
                 category: "Categoria",
+                member: "Membro",
+                no_member: "Nenhum membro",
                 pin: "Fixar no Início",
+                pin_hint: "Uma nota por vez. Só o título aparece no seu Início.",
+                delete: "Excluir nota",
                 save: "Salvar",
                 invalid_login: "Esse e-mail ou senha não conferem. Tente de novo?",
                 login_unavailable: "Não foi possível entrar. Verifique a conexão e tente de novo.",
@@ -196,7 +214,11 @@ impl FormLabels {
                 title: "Título",
                 content: "Contenido",
                 category: "Categoría",
+                member: "Miembro",
+                no_member: "Ningún miembro",
                 pin: "Fijar en Inicio",
+                pin_hint: "Una nota a la vez. Solo el título se muestra en tu Inicio.",
+                delete: "Eliminar nota",
                 save: "Guardar",
                 invalid_login: "Ese correo o contraseña no coinciden. ¿Intentas otra vez?",
                 login_unavailable: "No se pudo iniciar sesión. Comprueba tu conexión e inténtalo de nuevo.",
@@ -247,7 +269,11 @@ impl FormLabels {
                 title: "Title",
                 content: "Content",
                 category: "Category",
+                member: "Member",
+                no_member: "No member",
                 pin: "Pin to Home",
+                pin_hint: "One note at a time. Only its title appears on your Home screen.",
+                delete: "Delete note",
                 save: "Save",
                 invalid_login: "That email or password did not match. Try again?",
                 login_unavailable: "Could not sign in. Check your connection and try again.",
@@ -468,6 +494,19 @@ pub fn render_editor_page(
     draft: NoteDraft,
     error: Option<EditError>,
 ) -> String {
+    render_editor_page_with_members(locale, id, draft, &[], error)
+}
+
+/// Editor with the member picker populated (the server passes the signed-in
+/// system's own non-archived members). The field name `memberId` matches the
+/// JSON API / domain contract.
+pub fn render_editor_page_with_members(
+    locale: &str,
+    id: Option<&str>,
+    draft: NoteDraft,
+    members: &[MemberOption],
+    error: Option<EditError>,
+) -> String {
     let copy = labels(locale);
     let f = FormLabels::for_locale(copy);
     let page_title = if id.is_some() { f.edit } else { f.create };
@@ -475,10 +514,21 @@ pub fn render_editor_page(
         Some(id) => format!("{}/edit", note_path(copy.lang, id)),
         None => format!("/{}/notes/new", copy.lang),
     };
+    let delete_path = id.map(|id| format!("{}/delete", note_path(copy.lang, id)));
     let message = error.map(|v| match v {
         EditError::Unavailable => f.unavailable,
         EditError::Invalid => f.invalid,
     });
+    let selected_member = draft.member_id.clone();
+    let member_options = members
+        .iter()
+        .map(|member| {
+            let member_id = member.id.clone();
+            let selected = selected_member.as_deref() == Some(member.id.as_str());
+            let name = member.name.clone();
+            view! { <option value=member_id selected=selected>{name}</option> }
+        })
+        .collect_view();
     document(
         copy,
         page_title,
@@ -489,21 +539,42 @@ pub fn render_editor_page(
             <form class="editor" method="post" action=path>
                 <input type="hidden" name="was_pinned" value=draft.was_pinned.to_string()/>
                 <label for="note-title">{f.title}</label>
-                <input id="note-title" name="title" maxlength="200" value=draft.title/>
+                <input id="note-title" name="title" maxlength="200" value=draft.title.clone()/>
                 <label for="note-category">{f.category}</label>
-                <input id="note-category" name="category" maxlength="50" value=draft.category/>
+                <input id="note-category" name="category" maxlength="50" value=draft.category.clone()/>
+                <label for="note-member">{f.member}</label>
+                <select id="note-member" name="memberId">
+                    <option value="" selected=selected_member.is_none()>{f.no_member}</option>
+                    {member_options}
+                </select>
                 <label for="note-content">{f.content}</label>
-                <textarea id="note-content" name="content" rows="8" maxlength="20000" required>{draft.content}</textarea>
+                <textarea id="note-content" name="content" rows="8" maxlength="20000" required>{draft.content.clone()}</textarea>
                 <label class="toggle"><input type="checkbox" name="private" value="true" checked=draft.private/>{copy.private}</label>
                 <label class="toggle"><input type="checkbox" name="pinned" value="true" checked=draft.pinned/>{f.pin}</label>
+                <p class="metadata">{f.pin_hint}</p>
                 <button type="submit">{f.save}</button>
             </form>
+            {delete_path.map(|action| view! {
+                <form method="post" action=action>
+                    <button type="submit">{f.delete}</button>
+                </form>
+            })}
         },
     )
 }
 
 pub fn render_editable_note_page(locale: &str, note: NoteDetail) -> String {
-    super::detail(locale, note, true)
+    super::detail(locale, note, true, None)
+}
+
+/// Editable detail with edit/pin-unpin/delete actions; `is_pinned` is the
+/// note's current pin state on the signed-in system.
+pub fn render_editable_note_page_with_actions(
+    locale: &str,
+    note: NoteDetail,
+    is_pinned: bool,
+) -> String {
+    super::detail(locale, note, true, Some(is_pinned))
 }
 
 pub(super) fn edit_label(copy: Labels) -> &'static str {
@@ -650,5 +721,53 @@ mod tests {
         );
         let es = render_login_page("es", String::new(), Some(LoginError::Credentials));
         assert!(es.contains("Ese correo o contraseña no coinciden."), "{es}");
+    }
+
+    #[test]
+    fn editor_defaults_new_notes_to_private_with_pin_hint_and_category() {
+        let html = render_editor_page_with_members("pt-BR", None, NoteDraft::default(), &[], None);
+        assert!(html.contains("Nova nota"), "{html}");
+        assert!(
+            html.contains("name=\"private\" value=\"true\" checked"),
+            "{html}"
+        );
+        assert!(
+            html.contains("Uma nota por vez. Só o título aparece no seu Início."),
+            "{html}"
+        );
+        assert!(html.contains("name=\"category\""), "{html}");
+        assert!(html.contains("name=\"memberId\""), "{html}");
+        assert!(html.contains("Nenhum membro"), "{html}");
+    }
+
+    #[test]
+    fn editor_member_picker_selects_the_linked_member_and_escapes_names() {
+        let members = vec![
+            MemberOption {
+                id: "m1".into(),
+                name: "<script>Júlia</script>".into(),
+            },
+            MemberOption {
+                id: "m2".into(),
+                name: "Theo".into(),
+            },
+        ];
+        let draft = NoteDraft {
+            title: "T".into(),
+            member_id: Some("m2".into()),
+            ..NoteDraft::default()
+        };
+        let html = render_editor_page_with_members("en", Some("n1"), draft, &members, None);
+        assert!(html.contains("name=\"memberId\""), "{html}");
+        assert!(
+            html.contains("&lt;script&gt;Júlia&lt;/script&gt;"),
+            "{html}"
+        );
+        assert!(!html.contains("<script>Júlia"), "{html}");
+        assert!(html.contains("value=\"m2\" selected"), "{html}");
+        assert!(html.contains("value=\"m1\""), "{html}");
+        assert!(!html.contains("value=\"m1\" selected"), "{html}");
+        assert!(html.contains("action=\"/en/notes/n1/delete\""), "{html}");
+        assert!(html.contains("Delete note"), "{html}");
     }
 }
