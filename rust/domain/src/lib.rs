@@ -5,7 +5,7 @@ use serde_json::Value;
 
 // Match String.prototype.trim and String.length in the web routes.
 // Rust's default whitespace also includes U+0085 and excludes U+FEFF.
-fn trim_js(value: &str) -> &str {
+pub fn trim_js(value: &str) -> &str {
     value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}')
 }
 

@@ -182,7 +182,7 @@ fn parse_avatar_url(value: Option<&Value>) -> Option<String> {
 /// Mirrors `isValidAvatarUrl`. Lengths are JS lengths (UTF-16 units). The
 /// data-URL branch intentionally matches TS exactly: a recognised prefix plus
 /// the length cap — the base64 payload itself is not decoded or validated.
-fn is_valid_avatar_url(value: &str) -> bool {
+pub(crate) fn is_valid_avatar_url(value: &str) -> bool {
     if js_len(value) <= CAPS_AVATAR_HTTPS_URL && value.starts_with("https://") {
         return is_valid_https_url(value);
     }

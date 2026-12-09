@@ -11,6 +11,7 @@ serde = { version = "1", features = ["derive"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring", "derive", "chrono"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
+serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
