@@ -180,3 +180,75 @@ pub async fn save_custom_values(
     }
     Ok(saved)
 }
+
+pub async fn get(pool: &PgPool, owner: &str, id: &str) -> Result<Option<FullMember>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {FULL_COLUMNS},
+                to_char(created_at AT TIME ZONE 'UTC', {ISO_UTC}) AS created_at,
+                to_char(updated_at AT TIME ZONE 'UTC', {ISO_UTC}) AS updated_at
+         FROM members WHERE id = $1 AND system_id = $2"
+    ))
+    .bind(id)
+    .bind(owner)
+    .fetch_optional(pool)
+    .await
+}
+
+/// `notes_present` mirrors the TS `body.notes === undefined` check: when the
+/// key is absent the stored notes are preserved instead of overwritten.
+pub async fn update(
+    pool: &PgPool,
+    owner: &str,
+    id: &str,
+    new: &NewMember,
+    notes_present: bool,
+) -> Result<Option<FullMember>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "UPDATE members
+         SET name = $3, pronouns = $4, avatar_url = $5, description = $6,
+             color = $7, role = $8, tags = $9,
+             notes = CASE WHEN $10 THEN $11 ELSE notes END,
+             updated_at = now() AT TIME ZONE 'UTC'
+         WHERE id = $1 AND system_id = $2
+         RETURNING {FULL_COLUMNS},
+                   to_char(created_at AT TIME ZONE 'UTC', {ISO_UTC}) AS created_at,
+                   to_char(updated_at AT TIME ZONE 'UTC', {ISO_UTC}) AS updated_at"
+    ))
+    .bind(id)
+    .bind(owner)
+    .bind(&new.name)
+    .bind(&new.pronouns)
+    .bind(&new.avatar_url)
+    .bind(&new.description)
+    .bind(&new.color)
+    .bind(&new.role)
+    .bind(&new.tags_json)
+    .bind(notes_present)
+    .bind(&new.notes)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn delete(pool: &PgPool, owner: &str, id: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM members WHERE id = $1 AND system_id = $2")
+        .bind(id)
+        .bind(owner)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn read_custom_values(
+    pool: &PgPool,
+    owner: &str,
+    member_id: &str,
+) -> Result<Vec<(String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT field_id, value FROM member_field_values
+         WHERE system_id = $1 AND member_id = $2 AND value IS NOT NULL AND value <> ''",
+    )
+    .bind(owner)
+    .bind(member_id)
+    .fetch_all(pool)
+    .await
+}

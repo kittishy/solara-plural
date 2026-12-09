@@ -3,6 +3,7 @@ mod account_profile;
 mod account_type;
 mod api;
 mod auth_http;
+mod custom_fields_http;
 mod members_http;
 mod notes_http;
 mod password_reset;
@@ -51,6 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .merge(password_reset::routes())
                 .merge(account_deletion::routes())
+                .merge(custom_fields_http::routes())
                 .merge(preview::routes())
                 .with_state(pool),
         );
