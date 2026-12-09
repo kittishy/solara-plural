@@ -1,0 +1,13 @@
+[package]
+name = "solara-auth"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bcrypt = "0.17"
+hex = "0.4"
+rand = "0.8"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio-rustls"] }
+tokio = { version = "1", features = ["rt"] }

@@ -1,4 +1,5 @@
 {
+  "git": { "deploymentEnabled": { "solara/rust-web": false } },
   "framework": "nextjs",
   "regions": ["gru1"],
   "crons": [

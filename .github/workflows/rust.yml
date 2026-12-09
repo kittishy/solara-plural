@@ -1,0 +1,46 @@
+name: Rust
+
+on:
+  push:
+    branches: [master, solara/rust-web]
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+
+jobs:
+  quality:
+    name: fmt, clippy & test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: solara_rust_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      SOLARA_AUTH_TEST_DB: postgres://postgres:postgres@localhost:5432/solara_rust_test
+      SOLARA_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/solara_rust_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94.1"
+          components: rustfmt, clippy
+      - name: Format
+        run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - name: Clippy
+        run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
+      - name: Test (Postgres, opt-in no código via #[ignore])
+        run: cargo test --manifest-path rust/Cargo.toml -p solara-auth -p solara-store -- --ignored

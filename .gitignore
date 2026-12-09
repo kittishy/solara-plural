@@ -87,3 +87,6 @@ scripts/set-vercel-env.ps1
 scripts/check-tables.mjs
 
 
+/rust/target/
+/rust/*/target/
+/rust/*/Cargo.lock
