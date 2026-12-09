@@ -2,12 +2,15 @@
 //! one system, mirroring `app/api/notifications/stream/route.ts`.
 //!
 //! Delivery is two-layer, exactly like TS:
-//!   1. An in-process broadcast broker (below) fires instantly on the
-//!      instance that published the notification — same semantics as
+//!   1. An in-process broadcast broker fires instantly on the instance
+//!      that published the notification — same semantics as
 //!      `lib/notifications/realtime-broker.ts`: only subscribers of the
 //!      recipient system receive an event, and one bad/slow consumer
-//!      never blocks the others. Publishing is not persisted; the broker
-//!      is process-local memory, as in TS.
+//!      never blocks the others. The registry lives in
+//!      `solara_store::notification_stream` (store creates the rows and
+//!      cannot depend on this crate); this handler subscribes from
+//!      there. Publishing is not persisted; the broker is
+//!      process-local memory, as in TS.
 //!   2. A 30-second DB poll (`list_since`) catches notifications created
 //!      elsewhere, deduped by id against broker deliveries.
 //!
@@ -41,14 +44,13 @@ use axum::{
 };
 use serde::Deserialize;
 use solara_store::notification_stream::{
-    SeenIds, StreamNotification, list_since, utc_now_iso, validate_token,
+    SeenIds, StreamNotification, list_since, subscribe_to_notifications, utc_now_iso,
+    validate_token,
 };
 use sqlx::PgPool;
 use std::{
-    collections::HashMap,
     convert::Infallible,
     pin::Pin,
-    sync::{Mutex, OnceLock},
     task::{Context, Poll},
     time::Duration,
 };
@@ -68,10 +70,6 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
 const AUTO_CLOSE: Duration = Duration::from_secs(55);
 /// TS DB poll `.limit(20)`.
 const POLL_LIMIT: i64 = 20;
-/// Per-system broadcast capacity. TS delivers to listeners synchronously
-/// with no queue; a lagging Rust subscriber drops overflow and the DB
-/// poll is the safety net, exactly as for cross-instance TS events.
-const BROADCAST_CAPACITY: usize = 64;
 /// Producer-to-body channel capacity; awaiting send applies backpressure
 /// instead of buffering an unbounded backlog for a slow client.
 const EVENT_CHANNEL_CAPACITY: usize = 32;
@@ -92,52 +90,21 @@ pub fn should_open_sse_stream(permission: Option<&str>, is_capacitor_native: boo
 }
 
 // --- In-process broker (mirrors lib/notifications/realtime-broker.ts) ---
-
-type Brokers = Mutex<HashMap<String, broadcast::Sender<StreamNotification>>>;
-
-static BROKERS: OnceLock<Brokers> = OnceLock::new();
-
-fn brokers() -> &'static Brokers {
-    BROKERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn subscribe(system_id: &str) -> broadcast::Receiver<StreamNotification> {
-    let mut map = brokers()
-        .lock()
-        .expect("notification broker mutex poisoned");
-    map.entry(system_id.to_owned())
-        .or_insert_with(|| broadcast::channel(BROADCAST_CAPACITY).0)
-        .subscribe()
-}
+//
+// The per-system registry itself lives in
+// `solara_store::notification_stream`, because the store creates the
+// notification rows (front changes, friend requests, admin
+// announcements) and cannot depend on this crate. `produce` below
+// subscribes from there; the publish entry point is re-exported here
+// only so existing server-side callers keep resolving.
 
 /// Publishes one emit-time snapshot to every current subscriber of
-/// `system_id` — and no one else. Mirrors TS `publishNotification`,
-/// called there from `create-notification.ts` after the row insert.
-///
-/// `#[allow(dead_code)]`: no Rust caller publishes yet (notification
-/// creation still lives in TS/store SQL); this is the wiring point for
-/// the slice that moves creation into the server. Until then the stream
-/// still delivers everything via the DB poll.
+/// `system_id` — and no one else. Delegates to the store-owned broker;
+/// store creation sites call that one directly after their insert
+/// commits.
 #[allow(dead_code)]
 pub fn publish_notification(system_id: &str, notification: StreamNotification) {
-    let sender = {
-        let mut map = brokers()
-            .lock()
-            .expect("notification broker mutex poisoned");
-        match map.get(system_id) {
-            // TS deletes a system's entry once its set empties; prune
-            // lazily here when nobody is listening.
-            Some(sender) if sender.receiver_count() == 0 => {
-                map.remove(system_id);
-                None
-            }
-            Some(sender) => Some(sender.clone()),
-            None => None,
-        }
-    };
-    if let Some(sender) = sender {
-        let _ = sender.send(notification);
-    }
+    solara_store::notification_stream::publish_notification(system_id, notification);
 }
 
 // --- Handler ---
@@ -255,7 +222,7 @@ async fn produce(pool: PgPool, system_id: String, mut cursor: String, tx: mpsc::
     }
 
     let mut seen = SeenIds::new();
-    let mut broker_rx = subscribe(&system_id);
+    let mut broker_rx = subscribe_to_notifications(&system_id);
 
     let mut poll_timer = tokio::time::interval(POLL_INTERVAL);
     poll_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

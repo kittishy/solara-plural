@@ -19,6 +19,7 @@
 //! passed in by the caller (built with [`admin_allowlist`] from the
 //! `ADMIN_EMAILS` environment value), so tests never mutate process env.
 
+use crate::notification_stream::{StreamNotification, publish_notification};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
@@ -241,14 +242,16 @@ pub async fn list_announcements(
 /// `createNotification` inserts in TS (`type = 'admin_announcement'`,
 /// actor null, `data` = `{"announcementId":…,"level":…}`, unread).
 ///
-/// DELIVERY STUB: the realtime publish and the network push delivery in
-/// `createNotification` (Web Push / FCM sends, `notification_deliveries`
-/// rows, token revocation) are NOT performed here; they belong to the
-/// push slice. One recipient's failed insert is swallowed per recipient,
-/// mirroring the TS per-recipient catch. Unlike TS `waitUntil`, the rows
-/// are inserted synchronously before returning, so `recipient_count` and
-/// the stored rows are deterministic. The `announcement.create` audit row
-/// is recorded best-effort exactly like TS `recordAudit`.
+/// The realtime event is published right after each recipient's insert
+/// succeeds (TS `createNotification` order). DELIVERY STUB: the network
+/// push delivery (Web Push / FCM sends, `notification_deliveries` rows,
+/// token revocation) is NOT performed here; it belongs to the push slice.
+/// One recipient's failed insert is swallowed per recipient (and not
+/// published), mirroring the TS per-recipient catch. Unlike TS
+/// `waitUntil`, the rows are inserted synchronously before returning, so
+/// `recipient_count` and the stored rows are deterministic. The
+/// `announcement.create` audit row is recorded best-effort exactly like
+/// TS `recordAudit`.
 pub async fn create_announcement(
     pool: &PgPool,
     actor_system_id: &str,
@@ -290,20 +293,36 @@ pub async fn create_announcement(
             json_string(&new.level)
         );
         for recipient in &recipients {
-            let result = sqlx::query(
+            let notification_id = Uuid::new_v4().simple().to_string();
+            let result: Result<String, sqlx::Error> = sqlx::query_scalar(&format!(
                 "INSERT INTO notifications
                      (id, recipient_system_id, actor_system_id, type, title, body, data, read_at, created_at)
-                 VALUES ($1, $2, NULL, 'admin_announcement', $3, $4, $5, NULL, now() AT TIME ZONE 'UTC')",
-            )
-            .bind(Uuid::new_v4().simple().to_string())
+                 VALUES ($1, $2, NULL, 'admin_announcement', $3, $4, $5, NULL, now() AT TIME ZONE 'UTC')
+                 RETURNING to_char(created_at AT TIME ZONE 'UTC', {ISO_UTC})"
+            ))
+            .bind(&notification_id)
             .bind(recipient)
             .bind(&new.title)
             .bind(&new.body)
             .bind(&data)
-            .execute(pool)
+            .fetch_one(pool)
             .await;
-            if let Err(error) = result {
-                eprintln!("[admin-announcement] delivery failed for {recipient}: {error}");
+            match result {
+                Ok(created_at) => {
+                    publish_notification(
+                        recipient,
+                        StreamNotification {
+                            id: notification_id,
+                            notification_type: "admin_announcement".to_owned(),
+                            title: new.title.clone(),
+                            body: new.body.clone(),
+                            created_at,
+                        },
+                    );
+                }
+                Err(error) => {
+                    eprintln!("[admin-announcement] delivery failed for {recipient}: {error}");
+                }
             }
         }
     }

@@ -1,9 +1,28 @@
 mod forms;
 pub use forms::{
-    EditError, LoginError, NoteDraft, render_editable_note_page, render_editor_page,
-    render_login_page,
+    EditError, ForgotError, LoginError, NoteDraft, RegisterDraft, RegisterError, ResetError,
+    render_editable_note_page, render_editor_page, render_forgot_password_page, render_login_page,
+    render_register_page, render_reset_password_page, render_reset_success_page,
 };
+pub mod pages_admin;
 use leptos::prelude::*;
+pub use pages_admin::{
+    AdminDashboardView, AdminUserDetailView, AdminUserRowView, AdminUsersView, AnnouncementView,
+    AuditEntryView, MaintenanceView, ModerationView, PendingRequestView, RecentBlockView,
+    SuspendedAccountView, render_admin_audit_page, render_admin_dashboard_page,
+    render_admin_maintenance_page, render_admin_moderation_page, render_admin_user_detail_page,
+    render_admin_users_page,
+};
+pub mod pages_social;
+pub use pages_social::{
+    BlockRowView, CustomFieldRowView, CustomFieldsView, DeleteAccountView, FriendRequestView,
+    FriendRowView, FriendsView, ImportErrorKind, ImportView, IntegrationsView, NotificationRowView,
+    NotificationsView, PrivacyView, ProfileView, SettingsIndexView, SharingView,
+    render_custom_fields_page, render_delete_account_page, render_friends_page, render_import_page,
+    render_integrations_page, render_notification_settings_page, render_notifications_page,
+    render_privacy_page, render_profile_page, render_settings_page, render_sharing_page,
+    render_theme_page,
+};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
 const PATH_COMPONENT: &AsciiSet = &CONTROLS

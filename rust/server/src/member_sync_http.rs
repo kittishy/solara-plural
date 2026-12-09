@@ -32,7 +32,12 @@ use std::time::{Duration, Instant};
 pub const MAX_PREVIEW_OPERATIONS: usize = 60;
 
 const PLURALKIT_BASE_URL: &str = "https://api.pluralkit.me/v2";
-const PLURALKIT_REQUEST_TIMEOUT_MS: u64 = 8_000;
+pub(crate) const PLURALKIT_REQUEST_TIMEOUT_MS: u64 = 8_000;
+/// Message mapped from a reqwest timeout by [`ReqwestPluralKitClient`];
+/// `pk_front_sync` matches on it to recover the TS `provider_timeout`
+/// outcome (the seam carries no dedicated timeout variant).
+pub(crate) const PLURALKIT_TIMEOUT_MESSAGE: &str =
+    "PluralKit took too long to respond. Please try again in a moment.";
 const SOLARA_USER_AGENT: &str = "SolaraPlural/0.1 (https://solara-plural.vercel.app; member-sync)";
 // Export budget from the TS route: sequential writes (PluralKit rate-limits
 // at ~2 req/s) under a wall-clock ceiling and a per-run operation cap.
@@ -122,8 +127,7 @@ impl ReqwestPluralKitClient {
             if error.is_timeout() {
                 PluralKitError::Remote(RemoteSyncError {
                     status: 504,
-                    message: "PluralKit took too long to respond. Please try again in a moment."
-                        .to_owned(),
+                    message: PLURALKIT_TIMEOUT_MESSAGE.to_owned(),
                 })
             } else {
                 PluralKitError::Transport
@@ -134,8 +138,7 @@ impl ReqwestPluralKitClient {
             if error.is_timeout() {
                 PluralKitError::Remote(RemoteSyncError {
                     status: 504,
-                    message: "PluralKit took too long to respond. Please try again in a moment."
-                        .to_owned(),
+                    message: PLURALKIT_TIMEOUT_MESSAGE.to_owned(),
                 })
             } else {
                 PluralKitError::Transport

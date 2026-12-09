@@ -1,3 +1,4 @@
+use crate::notification_stream::{StreamNotification, publish_notification};
 use serde::Serialize;
 use serde_json::Value;
 use solara_domain::front::{FrontFields, create_front_snapshot_signature};
@@ -24,6 +25,7 @@ pub enum StoreError {
 
 const TIERS: [&str; 5] = ["primary", "cofront", "coconscious", "background", "guest"];
 const COLUMNS: &str = "id, system_id, member_ids, member_tiers";
+const ISO_UTC: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
 
 /// Current/ended front entry with the JSON text columns parsed, mirroring
 /// the TS GET/POST responses (`parseMemberIds` + `safeParseMemberTiers`).
@@ -330,8 +332,9 @@ impl FrontStore {
         tx.commit().await?;
         // Mirrors the TS `waitUntil(notifyFriendsAboutFrontChange(...started))`
         // after a successful local write: notification failures never fail
-        // the front request. Push/realtime delivery is deferred to the push
-        // slice; only the in-app rows are inserted here.
+        // the front request. `notify_friends` publishes the realtime event
+        // after each row insert; network push delivery remains deferred
+        // to the push slice.
         let _ = notify_friends(&self.pool, system_id, &fields.member_ids, "started").await;
         Ok(StartOutcome::Created(entry))
     }
@@ -396,12 +399,13 @@ async fn read_active<'a>(
     Ok(row)
 }
 
-/// Mirror TS `notifyFriendsAboutFrontChange` + the storage half of
-/// `createNotification`: one `friend_front_changed` row per friend system,
-/// naming only the fronting members that friend may see (a share row whose
-/// visibility is not `'hidden'`). Push delivery and the realtime publish
-/// are out of scope here (deferred to the push slice). Callers swallow any
-/// error, matching the TS `waitUntil(...).catch(...)` contract.
+/// Mirror TS `notifyFriendsAboutFrontChange` + `createNotification`: one
+/// `friend_front_changed` row per friend system, naming only the fronting
+/// members that friend may see (a share row whose visibility is not
+/// `'hidden'`), published to the realtime broker right after its insert
+/// commits (each insert here is auto-committed). Network push delivery is
+/// out of scope (deferred to the push slice). Callers swallow any error,
+/// matching the TS `waitUntil(...).catch(...)` contract.
 async fn notify_friends(
     pool: &PgPool,
     system_id: &str,
@@ -501,18 +505,32 @@ async fn notify_friends(
             visible_names.len(),
         );
         let id = Uuid::new_v4().simple().to_string();
-        sqlx::query(
+        let created_at: String = sqlx::query_scalar(&format!(
             "INSERT INTO notifications (id, recipient_system_id, actor_system_id, type, title, body, data, read_at, created_at)
-             VALUES ($1, $2, $3, 'friend_front_changed', $4, $5, $6, NULL, now() AT TIME ZONE 'UTC')",
-        )
+             VALUES ($1, $2, $3, 'friend_front_changed', $4, $5, $6, NULL, now() AT TIME ZONE 'UTC')
+             RETURNING to_char(created_at AT TIME ZONE 'UTC', {ISO_UTC})"
+        ))
         .bind(&id)
         .bind(friend_id)
         .bind(system_id)
         .bind(&title)
         .bind(&body)
         .bind(&data)
-        .execute(pool)
+        .fetch_one(pool)
         .await?;
+        // TS `createNotification` publishes the emit-time snapshot right
+        // after the insert; fire-and-forget, so it can never fail this
+        // already-swallowing best-effort fan-out.
+        publish_notification(
+            friend_id,
+            StreamNotification {
+                id,
+                notification_type: "friend_front_changed".to_owned(),
+                title,
+                body,
+                created_at,
+            },
+        );
     }
     Ok(())
 }

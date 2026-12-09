@@ -1,3 +1,4 @@
+use crate::notification_stream::{StreamNotification, publish_notification};
 use crate::sharing::{canonical_friend_pair, parse_stored_field_visibility};
 use serde::Serialize;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
@@ -328,6 +329,10 @@ fn parse_member_ids(value: &str) -> Vec<String> {
     solara_domain::members::stored_tags(Some(value))
 }
 
+/// Inserts one notification row inside `tx` and returns its emit-time
+/// stream snapshot. Callers collect the snapshot and publish it only
+/// after `tx.commit()` succeeds, mirroring TS `createNotification`
+/// (publish after the insert) without ever announcing a rolled-back row.
 async fn insert_notification(
     tx: &mut Transaction<'_, Postgres>,
     recipient: &str,
@@ -336,12 +341,13 @@ async fn insert_notification(
     title: &str,
     body: &str,
     data: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<StreamNotification, sqlx::Error> {
     let id = Uuid::new_v4().simple().to_string();
-    sqlx::query(
+    let created_at: String = sqlx::query_scalar(&format!(
         "INSERT INTO notifications (id, recipient_system_id, actor_system_id, type, title, body, data, read_at, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, now() AT TIME ZONE 'UTC')",
-    )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, now() AT TIME ZONE 'UTC')
+         RETURNING to_char(created_at AT TIME ZONE 'UTC', {ISO_UTC})"
+    ))
     .bind(&id)
     .bind(recipient)
     .bind(actor)
@@ -349,9 +355,15 @@ async fn insert_notification(
     .bind(title)
     .bind(body)
     .bind(data)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok(())
+    Ok(StreamNotification {
+        id,
+        notification_type: kind.to_owned(),
+        title: title.to_owned(),
+        body: body.to_owned(),
+        created_at,
+    })
 }
 
 async fn system_name(
@@ -863,7 +875,7 @@ pub async fn send_request(
 
         let sender_name = system_name(&mut tx, sender_system_id).await?;
         let sender_display = sender_name.as_deref().unwrap_or("Someone");
-        insert_notification(
+        let to_receiver = insert_notification(
             &mut tx,
             &receiver.id,
             sender_system_id,
@@ -873,7 +885,7 @@ pub async fn send_request(
             &serde_json::json!({"friendSystemId": sender_system_id}).to_string(),
         )
         .await?;
-        insert_notification(
+        let to_sender = insert_notification(
             &mut tx,
             sender_system_id,
             &receiver.id,
@@ -884,6 +896,8 @@ pub async fn send_request(
         )
         .await?;
         tx.commit().await?;
+        publish_notification(&receiver.id, to_receiver);
+        publish_notification(sender_system_id, to_sender);
         return Ok(SendOutcome::AutoAccepted {
             request_id,
             friend: MiniProfile {
@@ -925,7 +939,7 @@ pub async fn send_request(
         Some(text) => format!("{sender_display} wants to connect: \"{text}\""),
         None => format!("{sender_display} sent you a friend request."),
     };
-    insert_notification(
+    let notification = insert_notification(
         &mut tx,
         &receiver.id,
         sender_system_id,
@@ -936,6 +950,7 @@ pub async fn send_request(
     )
     .await?;
     tx.commit().await?;
+    publish_notification(&receiver.id, notification);
 
     Ok(SendOutcome::Created {
         request_id,
@@ -1027,8 +1042,8 @@ pub async fn respond_request(
 
     let responder_name = system_name(&mut tx, system_id).await?;
     let responder_display = responder_name.as_deref().unwrap_or("Someone");
-    match action {
-        RespondAction::Accept => {
+    let pending = match action {
+        RespondAction::Accept => Some(
             insert_notification(
                 &mut tx,
                 &request.sender_system_id,
@@ -1040,9 +1055,9 @@ pub async fn respond_request(
                 ),
                 &serde_json::json!({"friendSystemId": system_id}).to_string(),
             )
-            .await?;
-        }
-        RespondAction::Decline => {
+            .await?,
+        ),
+        RespondAction::Decline => Some(
             insert_notification(
                 &mut tx,
                 &request.sender_system_id,
@@ -1052,11 +1067,14 @@ pub async fn respond_request(
                 &format!("{responder_display} declined your friend request."),
                 "{}",
             )
-            .await?;
-        }
-        RespondAction::Cancel => {}
-    }
+            .await?,
+        ),
+        RespondAction::Cancel => None,
+    };
     tx.commit().await?;
+    if let Some(notification) = pending {
+        publish_notification(&request.sender_system_id, notification);
+    }
 
     Ok(RespondOutcome {
         request_id: request_id.to_owned(),

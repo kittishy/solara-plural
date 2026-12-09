@@ -2,6 +2,7 @@ mod account_deletion;
 mod account_profile;
 mod account_type;
 mod admin_content_http;
+mod admin_pages_http;
 mod admin_users_http;
 mod api;
 mod assetlinks_http;
@@ -18,6 +19,7 @@ mod members_http;
 mod notes_http;
 mod notifications_http;
 mod notifications_stream_http;
+mod pages_social_http;
 mod password_reset;
 mod preview;
 mod push_tokens_http;
@@ -78,7 +80,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .merge(friends_http::routes())
             .merge(admin_users_http::routes())
             .merge(admin_content_http::routes())
+            .merge(admin_pages_http::routes())
             .merge(member_sync_http::routes())
+            .merge(pages_social_http::routes())
             .merge(import_http::routes())
             .merge(front_history_http::routes())
             .merge(cron_http::routes())

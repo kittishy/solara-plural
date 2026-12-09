@@ -1,3 +1,6 @@
+#[path = "pk_front_sync.rs"]
+pub(crate) mod pk_front_sync;
+
 use crate::api::{ApiError, success};
 use crate::auth_http::identity;
 use axum::{
@@ -71,9 +74,9 @@ fn sync_meta(
     })
 }
 
-/// The deferred PluralKit meta is returned (as in TS) but the actual
-/// provider sync/notification fan-out has no Rust counterpart yet; the
-/// local write never depends on it. `queued_at` reuses the entry timestamp
+/// The deferred PluralKit meta is returned (as in TS) while the actual
+/// provider sync runs fire-and-forget via [`pk_front_sync`]; the local
+/// write never depends on it. `queued_at` reuses the entry timestamp
 /// written by the same transaction.
 fn deferred_meta(request_id: &str, reason_code: &str, queued_at: &str) -> Value {
     sync_meta(
@@ -122,6 +125,8 @@ async fn start(
     let fields = solara_domain::front::normalize(&value)
         .map_err(|error| ApiError(StatusCode::BAD_REQUEST, error))?;
 
+    // Clone for the deferred PluralKit sync before the store takes the pool.
+    let sync_pool = pool.clone();
     match FrontStore::new(pool).start(&owner, &fields).await? {
         StartOutcome::Created(entry) => {
             let queued_at = entry.created_at.clone();
@@ -129,6 +134,14 @@ async fn start(
                 &request_id,
                 "scheduled_after_local_front_update",
                 &queued_at,
+            );
+            // TS schedules only this 201 path; the 200 shortcuts below
+            // return `skipped` inline and never touch PluralKit.
+            pk_front_sync::schedule_deferred_front_sync(
+                sync_pool,
+                owner.clone(),
+                entry.member_ids.clone(),
+                request_id.clone(),
             );
             Ok(success(StatusCode::CREATED, entry_with_sync(&entry, meta)))
         }
@@ -170,6 +183,8 @@ async fn end(State(pool): State<PgPool>, headers: HeaderMap) -> Result<Response,
         .get("x-front-expected-signature")
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.is_empty());
+    // Clone for the deferred PluralKit sync before the store takes the pool.
+    let sync_pool = pool.clone();
     let entry = FrontStore::new(pool)
         .end(&owner, expected_signature)
         .await?;
@@ -191,6 +206,13 @@ async fn end(State(pool): State<PgPool>, headers: HeaderMap) -> Result<Response,
         );
     }
     let queued_at = entry.ended_at.clone().unwrap_or_default();
+    // TS defers the switch-out (empty member list) after a successful end.
+    pk_front_sync::schedule_deferred_front_sync(
+        sync_pool,
+        owner.clone(),
+        Vec::new(),
+        request_id.clone(),
+    );
     Ok(success(
         StatusCode::OK,
         json!({

@@ -1,6 +1,10 @@
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
-use std::collections::{HashSet, VecDeque};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{Mutex, OnceLock},
+};
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 /// Lifetime of an SSE token, mirroring `setExpirationTime('30m')` in
@@ -26,6 +30,67 @@ pub struct StreamNotification {
 }
 
 const ISO_UTC: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
+
+// --- In-process broker (mirrors lib/notifications/realtime-broker.ts) ---
+//
+// The registry lives in the store crate, not the server: notification
+// rows are created by store code (front changes, friend requests,
+// admin announcements), and store cannot depend on server. The server's
+// SSE handler subscribes from here instead. Same process-local,
+// non-persisted semantics as TS: the DB poll is the safety net for
+// cross-instance events.
+
+/// Per-system broadcast capacity. TS delivers to listeners synchronously
+/// with no queue; a lagging subscriber drops overflow and the DB poll
+/// redelivers by id cursor.
+const BROADCAST_CAPACITY: usize = 64;
+
+type Brokers = Mutex<HashMap<String, broadcast::Sender<StreamNotification>>>;
+
+static BROKERS: OnceLock<Brokers> = OnceLock::new();
+
+fn brokers() -> &'static Brokers {
+    BROKERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Subscribes to new notifications for one system; only events published
+/// for `system_id` are received. Mirrors TS `subscribeToNotifications`.
+pub fn subscribe_to_notifications(system_id: &str) -> broadcast::Receiver<StreamNotification> {
+    let mut map = brokers()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.entry(system_id.to_owned())
+        .or_insert_with(|| broadcast::channel(BROADCAST_CAPACITY).0)
+        .subscribe()
+}
+
+/// Publishes one emit-time snapshot to every current subscriber of
+/// `system_id` — and no one else. Mirrors TS `publishNotification`:
+/// called after the row insert commits, fire-and-forget, so a publish
+/// failure (no listeners, all gone, poisoned lock) never fails the
+/// mutation that created the notification. Publishing to a system with
+/// no subscribers drops the event; nothing is retained for later
+/// subscribers (the DB poll covers those).
+pub fn publish_notification(system_id: &str, notification: StreamNotification) {
+    let sender = {
+        let mut map = brokers()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match map.get(system_id) {
+            // TS deletes a system's entry once its set empties; prune
+            // lazily here when nobody is listening.
+            Some(sender) if sender.receiver_count() == 0 => {
+                map.remove(system_id);
+                None
+            }
+            Some(sender) => Some(sender.clone()),
+            None => None,
+        }
+    };
+    if let Some(sender) = sender {
+        let _ = sender.send(notification);
+    }
+}
 
 /// Current UTC time in the same ISO format used for `created_at`
 /// (`YYYY-MM-DDTHH24:MI:SS.MS"Z"`), so stream cursors compare correctly
@@ -309,5 +374,72 @@ mod tests {
         // The trim dropped the 100 oldest (a, id-0 .. id-98).
         assert!(seen.mark_new("a"));
         assert!(!seen.mark_new("id-500"));
+    }
+
+    fn sample_notification(id: &str) -> StreamNotification {
+        StreamNotification {
+            id: id.to_owned(),
+            notification_type: "friend_front_changed".to_owned(),
+            title: "Title".to_owned(),
+            body: "Body".to_owned(),
+            created_at: "2026-01-01T10:00:00.000Z".to_owned(),
+        }
+    }
+
+    fn unique_system(label: &str) -> String {
+        format!("broker-test-{label}-{}", Uuid::new_v4().simple())
+    }
+
+    #[test]
+    fn broker_publish_reaches_only_the_target_system() {
+        let system_a = unique_system("a");
+        let system_b = unique_system("b");
+        let mut rx_a = subscribe_to_notifications(&system_a);
+        let mut rx_b = subscribe_to_notifications(&system_b);
+
+        publish_notification(&system_a, sample_notification("n-a"));
+
+        let received = rx_a.try_recv().expect("subscriber of A receives");
+        assert_eq!(received.id, "n-a");
+        assert_eq!(received.notification_type, "friend_front_changed");
+        assert_eq!(received.created_at, "2026-01-01T10:00:00.000Z");
+        assert_eq!(
+            rx_b.try_recv().unwrap_err(),
+            broadcast::error::TryRecvError::Empty,
+            "subscriber of B must not receive A's event"
+        );
+
+        publish_notification(&system_b, sample_notification("n-b"));
+        assert_eq!(rx_b.try_recv().expect("subscriber of B receives").id, "n-b");
+        assert_eq!(
+            rx_a.try_recv().unwrap_err(),
+            broadcast::error::TryRecvError::Empty,
+            "subscriber of A must not receive B's event"
+        );
+    }
+
+    #[test]
+    fn broker_publish_reaches_every_subscriber_of_the_same_system() {
+        let system = unique_system("shared");
+        let mut rx_first = subscribe_to_notifications(&system);
+        let mut rx_second = subscribe_to_notifications(&system);
+
+        publish_notification(&system, sample_notification("n-shared"));
+
+        assert_eq!(rx_first.try_recv().expect("first gets it").id, "n-shared");
+        assert_eq!(rx_second.try_recv().expect("second gets it").id, "n-shared");
+    }
+
+    #[test]
+    fn broker_publish_without_subscribers_is_dropped_not_replayed() {
+        let system = unique_system("nobody");
+        publish_notification(&system, sample_notification("n-lost"));
+
+        let mut rx = subscribe_to_notifications(&system);
+        assert_eq!(
+            rx.try_recv().unwrap_err(),
+            broadcast::error::TryRecvError::Empty,
+            "an event published before subscribe is not replayed"
+        );
     }
 }

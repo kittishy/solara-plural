@@ -1,7 +1,7 @@
 use crate::auth_http::identity;
 use axum::{
     Form, Router,
-    extract::{ConnectInfo, Path, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::get,
@@ -14,15 +14,29 @@ use solara_domain::{
 };
 use solara_store::notes::{Note, NotesStore, StoreError};
 use solara_ui::{
-    EditError, LoginError, NoteDetail, NoteDraft, NoteSummary, render_editable_note_page,
-    render_editable_notes_page, render_editor_page, render_login_page,
+    EditError, ForgotError, LoginError, NoteDetail, NoteDraft, NoteSummary, RegisterDraft,
+    RegisterError, ResetError, render_editable_note_page, render_editable_notes_page,
+    render_editor_page, render_forgot_password_page, render_login_page, render_register_page,
+    render_reset_password_page, render_reset_success_page,
 };
 use sqlx::PgPool;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
         .route("/{locale}/login", get(login_page).post(login))
+        .route(
+            "/{locale}/register",
+            get(register_page).post(register_submit),
+        )
+        .route(
+            "/{locale}/forgot-password",
+            get(forgot_page).post(forgot_submit),
+        )
+        .route(
+            "/{locale}/reset-password",
+            get(reset_page).post(reset_submit),
+        )
         .route("/{locale}/notes", get(notes).post(search_notes))
         .route("/{locale}/notes/new", get(new_note).post(create_note))
         .route("/{locale}/notes/{id}", get(detail))
@@ -76,6 +90,15 @@ fn check_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
     }
 }
 
+/// Redirect with the session cookie set exactly like `auth_http::login`
+/// (`SessionToken::set_cookie`).
+fn session_redirect(location: &str, cookie: &str) -> Result<Response, StatusCode> {
+    let mut response = Redirect::to(location).into_response();
+    let cookie = HeaderValue::from_str(cookie).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    response.headers_mut().insert(header::SET_COOKIE, cookie);
+    Ok(response)
+}
+
 async fn owner(pool: &PgPool, headers: &HeaderMap, locale: &str) -> Result<String, PageError> {
     valid_locale(locale)?;
     match identity(pool, headers).await {
@@ -107,19 +130,626 @@ async fn login(
     check_origin(&headers)?;
     let (status, error) =
         match solara_auth::login(&pool, peer.ip(), &form.email, &form.password).await {
-            Ok(Some(token)) => {
-                let mut response = Redirect::to(&format!("/{locale}/notes")).into_response();
-                let cookie = HeaderValue::from_str(&token.set_cookie())
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                response.headers_mut().insert(header::SET_COOKIE, cookie);
-                return Ok(response);
-            }
+            // TS login sends the browser to "/" (the locale home).
+            Ok(Some(token)) => return session_redirect(&format!("/{locale}"), &token.set_cookie()),
             Ok(None) => (StatusCode::UNAUTHORIZED, LoginError::Credentials),
             Err(_) => (StatusCode::SERVICE_UNAVAILABLE, LoginError::Unavailable),
         };
     Ok((
         status,
         Html(render_login_page(&locale, form.email, Some(error))),
+    )
+        .into_response())
+}
+
+// --- Register -------------------------------------------------------------
+// Mirrors app/(auth)/register/page.tsx: POST /api/register, then an
+// immediate credentials sign-in landing on the locale home. Validation runs
+// before the sign-up rate-limit consume so malformed submits re-render
+// without touching the database (the JSON API keeps its original order).
+
+async fn register_page(Path(locale): Path<String>) -> Result<Html<String>, StatusCode> {
+    valid_locale(&locale)?;
+    Ok(Html(render_register_page(
+        &locale,
+        RegisterDraft::default(),
+        None,
+    )))
+}
+
+#[derive(Deserialize)]
+struct RegisterForm {
+    name: String,
+    email: String,
+    password: String,
+    #[serde(rename = "accountType", default)]
+    account_type: Option<String>,
+}
+
+impl RegisterForm {
+    fn draft(&self) -> RegisterDraft {
+        RegisterDraft {
+            name: self.name.clone(),
+            email: self.email.clone(),
+            account_type: if self.account_type.as_deref() == Some("singlet") {
+                "singlet".to_owned()
+            } else {
+                "system".to_owned()
+            },
+        }
+    }
+}
+
+fn signup_failure(error: solara_auth::registration::SignupError) -> (StatusCode, RegisterError) {
+    use solara_auth::registration::SignupError;
+    match error {
+        SignupError::Required => (StatusCode::BAD_REQUEST, RegisterError::Required),
+        SignupError::Email => (StatusCode::BAD_REQUEST, RegisterError::Email),
+        SignupError::Password => (StatusCode::BAD_REQUEST, RegisterError::Password),
+        SignupError::Duplicate => (StatusCode::CONFLICT, RegisterError::Duplicate),
+        SignupError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, RegisterError::Unavailable),
+    }
+}
+
+fn register_failure(
+    locale: &str,
+    draft: RegisterDraft,
+    status: StatusCode,
+    error: RegisterError,
+) -> Response {
+    (
+        status,
+        Html(render_register_page(locale, draft, Some(error))),
+    )
+        .into_response()
+}
+
+async fn register_submit(
+    State(pool): State<PgPool>,
+    Path(locale): Path<String>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<RegisterForm>,
+) -> Result<Response, StatusCode> {
+    valid_locale(&locale)?;
+    check_origin(&headers)?;
+    let draft = form.draft();
+    let signup = match solara_auth::registration::Signup::validate(
+        &form.name,
+        &form.email,
+        &form.password,
+        None,
+        form.account_type.as_deref(),
+    ) {
+        Ok(signup) => signup,
+        Err(error) => {
+            let (status, error) = signup_failure(error);
+            return Ok(register_failure(&locale, draft, status, error));
+        }
+    };
+    match solara_auth::registration::allow_attempt(&pool, peer.ip()).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return Ok(register_failure(
+                &locale,
+                draft,
+                StatusCode::TOO_MANY_REQUESTS,
+                RegisterError::RateLimited,
+            ));
+        }
+        Err(_) => {
+            return Ok(register_failure(
+                &locale,
+                draft,
+                StatusCode::SERVICE_UNAVAILABLE,
+                RegisterError::Unavailable,
+            ));
+        }
+    }
+    let email = signup.email.clone();
+    match signup.save(&pool).await {
+        Ok(()) => match solara_auth::login(&pool, peer.ip(), &email, &form.password).await {
+            // TS register signs in right after creating the account.
+            Ok(Some(token)) => session_redirect(&format!("/{locale}"), &token.set_cookie()),
+            _ => Ok(Redirect::to(&format!("/{locale}/login")).into_response()),
+        },
+        Err(error) => {
+            let (status, error) = signup_failure(error);
+            Ok(register_failure(&locale, draft, status, error))
+        }
+    }
+}
+
+// --- Password reset -------------------------------------------------------
+// The request/confirm logic mirrors crate::password_reset (its helpers are
+// private to that module, so the SQL/token/mail steps are repeated here for
+// the SSR forms; fold them into shared pub(crate) helpers when that module
+// opens up). Observable behaviour matches the JSON API, including the
+// anti-enumeration generic success. Cheap pre-checks (email shape, token
+// length, password strength) run before any rate-limit consume.
+
+#[derive(Debug, PartialEq, Eq)]
+enum ResetRequestOutcome {
+    Sent,
+    RateLimited,
+    Unavailable,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ResetConfirmOutcome {
+    Done,
+    InvalidToken,
+    WeakPassword,
+    RateLimited,
+    Unavailable,
+}
+
+fn reset_js_trim(value: &str) -> &str {
+    value.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\u{0009}'
+                | '\u{000A}'
+                | '\u{000B}'
+                | '\u{000C}'
+                | '\u{000D}'
+                | '\u{0020}'
+                | '\u{00A0}'
+                | '\u{1680}'
+                | '\u{2000}'
+                ..='\u{200A}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202F}'
+                    | '\u{205F}'
+                    | '\u{3000}'
+                    | '\u{FEFF}'
+        )
+    })
+}
+
+fn normalize_reset_email(value: &str) -> Option<String> {
+    let normalized = reset_js_trim(value).to_lowercase();
+    if normalized.is_empty() || !normalized.contains('@') {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
+async fn consume_reset(
+    pool: &PgPool,
+    key: &str,
+    limit: i32,
+    window_minutes: i64,
+) -> Result<(bool, i64), sqlx::Error> {
+    let (count, retry_after): (i32, i64) = sqlx::query_as(
+        "INSERT INTO rate_limits (key, count, reset_at)
+         VALUES ($1, 1, now() + $2::interval)
+         ON CONFLICT (key) DO UPDATE SET
+           count = CASE WHEN rate_limits.reset_at <= now() THEN 1 ELSE rate_limits.count + 1 END,
+           reset_at = CASE WHEN rate_limits.reset_at <= now() THEN now() + $2::interval
+                           ELSE rate_limits.reset_at END
+         RETURNING count,
+                   GREATEST(0, CEIL(EXTRACT(EPOCH FROM (reset_at - now())))::bigint)",
+    )
+    .bind(key)
+    .bind(format!("{window_minutes} minutes"))
+    .fetch_one(pool)
+    .await?;
+    Ok((count <= limit, retry_after))
+}
+
+const RESET_B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn reset_base64url(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(RESET_B64URL[(n >> 18) as usize & 63] as char);
+        out.push(RESET_B64URL[(n >> 12) as usize & 63] as char);
+        if chunk.len() > 1 {
+            out.push(RESET_B64URL[(n >> 6) as usize & 63] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(RESET_B64URL[n as usize & 63] as char);
+        }
+    }
+    out
+}
+
+fn reset_hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn reset_generate_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    reset_base64url(&bytes)
+}
+
+fn reset_hash_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    reset_hex_encode(&Sha256::digest(token.as_bytes()))
+}
+
+fn reset_random_id() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    reset_hex_encode(&bytes)
+}
+
+fn reset_email_configured() -> bool {
+    ["SMTP_HOST", "SMTP_USER", "SMTP_PASS"]
+        .iter()
+        .all(|key| std::env::var(key).is_ok_and(|v| !v.is_empty()))
+}
+
+fn reset_base_url(headers: &HeaderMap) -> String {
+    if let Ok(url) = std::env::var("NEXTAUTH_URL")
+        && !url.trim().is_empty()
+    {
+        return url.trim_end_matches('/').to_owned();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("127.0.0.1:39180");
+    format!("http://{host}")
+}
+
+/// Same plain-text body as the TS mailer / `password_reset::deliver`.
+/// Returns false on any transport failure; the caller still answers with
+/// the generic success state and never logs the URL or token.
+async fn deliver_reset(email: &str, reset_url: &str) -> bool {
+    use lettre::transport::smtp::{
+        authentication::Credentials,
+        client::{Tls, TlsParameters},
+    };
+    use lettre::{Message, SmtpTransport, Transport};
+
+    let (host, user, pass) = (
+        std::env::var("SMTP_HOST").unwrap_or_default(),
+        std::env::var("SMTP_USER").unwrap_or_default(),
+        std::env::var("SMTP_PASS").unwrap_or_default(),
+    );
+    let port: u16 = std::env::var("SMTP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(587);
+    let from_raw =
+        std::env::var("SMTP_FROM").unwrap_or_else(|_| format!("\"Solara Plural\" <{user}>"));
+
+    let build = Message::builder()
+        .from(match from_raw.parse() {
+            Ok(from) => from,
+            Err(_) => return false,
+        })
+        .to(match email.parse() {
+            Ok(to) => to,
+            Err(_) => return false,
+        })
+        .subject("Reset your Solara Plural password")
+        .body(format!(
+            "Someone requested a password reset for your Solara Plural account.\n\n\
+             Use the link below to set a new password. This link expires in 30 minutes.\n\n\
+             {reset_url}\n\n\
+             If you did not request this, you can safely ignore this email.\n\
+             Your password will not change until you click the link above."
+        ));
+    let Ok(message) = build else { return false };
+
+    let tls_params = match TlsParameters::new(host.clone()) {
+        Ok(params) => params,
+        Err(_) => return false,
+    };
+    let tls = if port == 465 {
+        Tls::Wrapper(tls_params)
+    } else {
+        Tls::Opportunistic(tls_params)
+    };
+
+    let transport = SmtpTransport::builder_dangerous(&host)
+        .port(port)
+        .credentials(Credentials::new(user, pass))
+        .tls(tls)
+        .build();
+    transport.send(&message).is_ok()
+}
+
+async fn forgot_page(Path(locale): Path<String>) -> Result<Html<String>, StatusCode> {
+    valid_locale(&locale)?;
+    Ok(Html(render_forgot_password_page(
+        &locale,
+        String::new(),
+        None,
+        false,
+    )))
+}
+
+#[derive(Deserialize)]
+struct ForgotForm {
+    email: String,
+}
+
+async fn request_reset(
+    pool: &PgPool,
+    ip: IpAddr,
+    headers: &HeaderMap,
+    locale: &str,
+    raw_email: &str,
+) -> ResetRequestOutcome {
+    let Some(email) = normalize_reset_email(raw_email) else {
+        return ResetRequestOutcome::Sent;
+    };
+    let (allowed, _) =
+        match consume_reset(pool, &format!("password-reset-request:ip:{ip}"), 10, 15).await {
+            Ok(value) => value,
+            Err(_) => return ResetRequestOutcome::Unavailable,
+        };
+    if !allowed {
+        return ResetRequestOutcome::RateLimited;
+    }
+    let (allowed, _) = match consume_reset(
+        pool,
+        &format!("password-reset-request:email:{email}"),
+        3,
+        60,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(_) => return ResetRequestOutcome::Unavailable,
+    };
+    if !allowed {
+        return ResetRequestOutcome::RateLimited;
+    }
+    if !reset_email_configured() {
+        return ResetRequestOutcome::Unavailable;
+    }
+    let system_id: Option<String> =
+        match sqlx::query_scalar("SELECT id FROM systems WHERE email = $1")
+            .bind(&email)
+            .fetch_optional(pool)
+            .await
+        {
+            Ok(value) => value,
+            Err(_) => return ResetRequestOutcome::Unavailable,
+        };
+    let Some(system_id) = system_id else {
+        return ResetRequestOutcome::Sent;
+    };
+    let raw_token = reset_generate_token();
+    let token_hash = reset_hash_token(&raw_token);
+    let token_id = reset_random_id();
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => return ResetRequestOutcome::Unavailable,
+    };
+    let steps = async {
+        sqlx::query(
+            "UPDATE password_reset_tokens SET used_at = now()
+             WHERE system_id = $1 AND used_at IS NULL",
+        )
+        .bind(&system_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO password_reset_tokens (id, system_id, token_hash, expires_at, created_at)
+             VALUES ($1, $2, $3, now() + interval '30 minutes', now())",
+        )
+        .bind(&token_id)
+        .bind(&system_id)
+        .bind(&token_hash)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    };
+    if steps.await.is_err() {
+        return ResetRequestOutcome::Unavailable;
+    }
+    let reset_url = format!(
+        "{}/{locale}/reset-password?token={}",
+        reset_base_url(headers),
+        raw_token
+    );
+    if !deliver_reset(&email, &reset_url).await {
+        eprintln!("Password reset email was not delivered (system {system_id}).");
+    }
+    ResetRequestOutcome::Sent
+}
+
+async fn forgot_submit(
+    State(pool): State<PgPool>,
+    Path(locale): Path<String>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<ForgotForm>,
+) -> Result<Response, StatusCode> {
+    valid_locale(&locale)?;
+    check_origin(&headers)?;
+    // TS shows the generic "sent" state for unknown emails and malformed
+    // addresses alike; only rate-limit / configuration failures re-render
+    // the form (with the send-failed message).
+    match request_reset(&pool, peer.ip(), &headers, &locale, &form.email).await {
+        ResetRequestOutcome::Sent => Ok((
+            StatusCode::OK,
+            Html(render_forgot_password_page(
+                &locale,
+                String::new(),
+                None,
+                true,
+            )),
+        )
+            .into_response()),
+        ResetRequestOutcome::RateLimited => Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            Html(render_forgot_password_page(
+                &locale,
+                form.email,
+                Some(ForgotError::SendFailed),
+                false,
+            )),
+        )
+            .into_response()),
+        ResetRequestOutcome::Unavailable => Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Html(render_forgot_password_page(
+                &locale,
+                form.email,
+                Some(ForgotError::SendFailed),
+                false,
+            )),
+        )
+            .into_response()),
+    }
+}
+
+#[derive(Deserialize)]
+struct ResetQuery {
+    token: Option<String>,
+}
+
+async fn reset_page(
+    Path(locale): Path<String>,
+    Query(query): Query<ResetQuery>,
+) -> Result<Html<String>, StatusCode> {
+    valid_locale(&locale)?;
+    let token = query.token.unwrap_or_default();
+    let error = if reset_js_trim(&token).is_empty() {
+        Some(ResetError::NoToken)
+    } else {
+        None
+    };
+    Ok(Html(render_reset_password_page(&locale, token, error)))
+}
+
+#[derive(Deserialize)]
+struct ResetForm {
+    #[serde(default)]
+    token: String,
+    password: String,
+    confirm: String,
+}
+
+async fn confirm_reset(
+    pool: &PgPool,
+    ip: IpAddr,
+    token: &str,
+    password: &str,
+) -> ResetConfirmOutcome {
+    if token.encode_utf16().count() < 32 {
+        return ResetConfirmOutcome::InvalidToken;
+    }
+    if password.encode_utf16().count() < 8 {
+        return ResetConfirmOutcome::WeakPassword;
+    }
+    let (allowed, _) =
+        match consume_reset(pool, &format!("password-reset-confirm:ip:{ip}"), 20, 15).await {
+            Ok(value) => value,
+            Err(_) => return ResetConfirmOutcome::Unavailable,
+        };
+    if !allowed {
+        return ResetConfirmOutcome::RateLimited;
+    }
+    let token_hash = reset_hash_token(token);
+    let (allowed, _) = match consume_reset(
+        pool,
+        &format!("password-reset-confirm:token:{token_hash}"),
+        5,
+        15,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(_) => return ResetConfirmOutcome::Unavailable,
+    };
+    if !allowed {
+        return ResetConfirmOutcome::RateLimited;
+    }
+    let claimed: Option<String> = match sqlx::query_scalar(
+        "UPDATE password_reset_tokens SET used_at = now()
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+         RETURNING system_id",
+    )
+    .bind(&token_hash)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(value) => value,
+        Err(_) => return ResetConfirmOutcome::Unavailable,
+    };
+    let Some(system_id) = claimed else {
+        return ResetConfirmOutcome::InvalidToken;
+    };
+    let password = password.to_owned();
+    let password_hash = match tokio::task::spawn_blocking(move || bcrypt::hash(password, 12)).await
+    {
+        Ok(Ok(hash)) => hash,
+        _ => return ResetConfirmOutcome::Unavailable,
+    };
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => return ResetConfirmOutcome::Unavailable,
+    };
+    let steps = async {
+        sqlx::query("UPDATE systems SET password_hash = $2, updated_at = now() WHERE id = $1")
+            .bind(&system_id)
+            .bind(&password_hash)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE password_reset_tokens SET used_at = now()
+             WHERE system_id = $1 AND used_at IS NULL",
+        )
+        .bind(&system_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    };
+    if steps.await.is_err() {
+        return ResetConfirmOutcome::Unavailable;
+    }
+    ResetConfirmOutcome::Done
+}
+
+async fn reset_submit(
+    State(pool): State<PgPool>,
+    Path(locale): Path<String>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<ResetForm>,
+) -> Result<Response, StatusCode> {
+    valid_locale(&locale)?;
+    check_origin(&headers)?;
+    // TS checks the confirmation client-side before calling the API.
+    if form.password != form.confirm {
+        let page = render_reset_password_page(&locale, form.token, Some(ResetError::Mismatch));
+        return Ok((StatusCode::BAD_REQUEST, Html(page)).into_response());
+    }
+    let (status, error) = match confirm_reset(&pool, peer.ip(), &form.token, &form.password).await {
+        ResetConfirmOutcome::Done => {
+            return Ok((StatusCode::OK, Html(render_reset_success_page(&locale))).into_response());
+        }
+        ResetConfirmOutcome::InvalidToken => (StatusCode::BAD_REQUEST, ResetError::Invalid),
+        ResetConfirmOutcome::WeakPassword => (StatusCode::BAD_REQUEST, ResetError::WeakPassword),
+        ResetConfirmOutcome::RateLimited => {
+            (StatusCode::TOO_MANY_REQUESTS, ResetError::RateLimited)
+        }
+        ResetConfirmOutcome::Unavailable => {
+            (StatusCode::SERVICE_UNAVAILABLE, ResetError::Unavailable)
+        }
+    };
+    Ok((
+        status,
+        Html(render_reset_password_page(&locale, form.token, Some(error))),
     )
         .into_response())
 }
@@ -373,5 +1003,303 @@ mod tests {
             HeaderValue::from_static("https://other.example"),
         );
         assert!(check_origin(&headers).is_err());
+    }
+
+    fn lazy_pool() -> PgPool {
+        // Never queried: every test below exits before the first DB call.
+        sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://invalid.invalid/db")
+            .unwrap()
+    }
+
+    fn peer() -> ConnectInfo<SocketAddr> {
+        ConnectInfo("127.0.0.1:39180".parse().unwrap())
+    }
+
+    fn origin_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("localhost:39180"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://localhost:39180"),
+        );
+        headers
+    }
+
+    async fn body_text(response: Response) -> String {
+        String::from_utf8(
+            axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn auth_pages_reject_unknown_locale() {
+        assert_eq!(
+            register_page(Path("fr".into())).await.unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            forgot_page(Path("fr".into())).await.unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            reset_page(Path("fr".into()), Query(ResetQuery { token: None }))
+                .await
+                .unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            login_page(Path("fr".into())).await.unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn auth_posts_require_same_origin_before_db() {
+        let response = register_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            HeaderMap::new(),
+            Form(RegisterForm {
+                name: "Sys".into(),
+                email: "a@example.test".into(),
+                password: "long-enough".into(),
+                account_type: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.unwrap_err(), StatusCode::FORBIDDEN);
+
+        let response = forgot_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            HeaderMap::new(),
+            Form(ForgotForm {
+                email: "a@example.test".into(),
+            }),
+        )
+        .await;
+        assert_eq!(response.unwrap_err(), StatusCode::FORBIDDEN);
+
+        let response = reset_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            HeaderMap::new(),
+            Form(ResetForm {
+                token: "t".repeat(40),
+                password: "long-enough".into(),
+                confirm: "long-enough".into(),
+            }),
+        )
+        .await;
+        assert_eq!(response.unwrap_err(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn reset_mismatch_rerenders_without_db_or_password_echo() {
+        let token = "t".repeat(40);
+        let response = reset_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            origin_headers(),
+            Form(ResetForm {
+                token: token.clone(),
+                password: "sentinel-password-1".into(),
+                confirm: "sentinel-password-2".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let html = body_text(response).await;
+        assert!(html.contains("As senhas não coincidem"), "{html}");
+        assert!(html.contains(&token), "{html}");
+        assert!(!html.contains("sentinel-password-1"), "{html}");
+        assert!(!html.contains("sentinel-password-2"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn reset_short_token_and_weak_password_stop_before_db() {
+        let response = reset_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            origin_headers(),
+            Form(ResetForm {
+                token: "short".into(),
+                password: "long-enough".into(),
+                confirm: "long-enough".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let html = body_text(response).await;
+        assert!(
+            html.contains("Esse link de redefinição é inválido ou expirou."),
+            "{html}"
+        );
+
+        let response = reset_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            origin_headers(),
+            Form(ResetForm {
+                token: "t".repeat(40),
+                password: "short".into(),
+                confirm: "short".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let html = body_text(response).await;
+        assert!(
+            html.contains("A senha precisa ter pelo menos 8 caracteres."),
+            "{html}"
+        );
+        assert!(!html.contains("value=\"short\""), "{html}");
+    }
+
+    #[tokio::test]
+    async fn register_invalid_email_rerenders_before_db_without_password() {
+        let response = register_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            origin_headers(),
+            Form(RegisterForm {
+                name: "My system".into(),
+                email: "not-an-email".into(),
+                password: "sentinel-password".into(),
+                account_type: Some("singlet".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let html = body_text(response).await;
+        assert!(
+            html.contains("Please enter a valid email address"),
+            "{html}"
+        );
+        assert!(html.contains("not-an-email"), "{html}");
+        assert!(html.contains("value=\"singlet\" checked"), "{html}");
+        assert!(!html.contains("sentinel-password"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn forgot_malformed_email_gets_generic_success_before_db() {
+        let response = forgot_submit(
+            State(lazy_pool()),
+            Path("pt-BR".into()),
+            peer(),
+            origin_headers(),
+            Form(ForgotForm {
+                email: "no-at-sign".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = body_text(response).await;
+        assert!(
+            html.contains("Link enviado! Verifique seu e-mail."),
+            "{html}"
+        );
+        assert!(!html.contains("no-at-sign"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn reset_get_renders_token_or_no_token_message() {
+        let token = "t".repeat(40);
+        let page = reset_page(
+            Path("pt-BR".into()),
+            Query(ResetQuery {
+                token: Some(token.clone()),
+            }),
+        )
+        .await
+        .unwrap();
+        let html = page.0;
+        assert!(html.contains("Nova senha"), "{html}");
+        assert!(html.contains(&token), "{html}");
+
+        let page = reset_page(Path("en".into()), Query(ResetQuery { token: None }))
+            .await
+            .unwrap();
+        assert!(page.0.contains("No reset token found."), "{}", page.0);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL in SOLARA_AUTH_TEST_DB"]
+    async fn confirm_reset_consumes_token_and_rehashes_only_its_account() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("SOLARA_AUTH_TEST_DB").unwrap())
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TEMP TABLE systems (id text primary key, email text, password_hash text, updated_at timestamp);
+             CREATE TEMP TABLE password_reset_tokens (id text primary key, system_id text, token_hash text, expires_at timestamptz, used_at timestamptz, created_at timestamptz);
+             CREATE TEMP TABLE rate_limits (key text primary key, count int, reset_at timestamptz);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let old_hash = bcrypt::hash("old-password", 4).unwrap();
+        sqlx::query("INSERT INTO systems (id, email, password_hash) VALUES ('a', 'a@example.test', $1), ('b', 'b@example.test', $2)")
+            .bind(&old_hash)
+            .bind(&old_hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let token = "a".repeat(43);
+        sqlx::query(
+            "INSERT INTO password_reset_tokens (id, system_id, token_hash, expires_at, created_at)
+             VALUES ('t1', 'a', $1, now() + interval '30 minutes', now())",
+        )
+        .bind(reset_hash_token(&token))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+
+        // Weak password is rejected before the token is consumed.
+        assert_eq!(
+            confirm_reset(&pool, ip, &token, "short").await,
+            ResetConfirmOutcome::WeakPassword
+        );
+        assert_eq!(
+            confirm_reset(&pool, ip, &token, "new-password").await,
+            ResetConfirmOutcome::Done
+        );
+        let stored: String = sqlx::query_scalar("SELECT password_hash FROM systems WHERE id = 'a'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(bcrypt::verify("new-password", &stored).unwrap());
+        let other: String = sqlx::query_scalar("SELECT password_hash FROM systems WHERE id = 'b'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(other, old_hash);
+
+        // Reuse and unknown tokens are refused the same way.
+        for reused in [token.clone(), "z".repeat(43)] {
+            assert_eq!(
+                confirm_reset(&pool, ip, &reused, "another-password").await,
+                ResetConfirmOutcome::InvalidToken
+            );
+        }
     }
 }
