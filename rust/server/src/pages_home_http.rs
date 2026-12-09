@@ -51,7 +51,8 @@ const HIDE_PREVIEWS_COOKIE: &str = "solara.hide-previews";
 pub fn routes() -> Router<PgPool> {
     Router::new()
         .route("/{locale}", get(home_page))
-        .route("/{locale}/front/end", post(end_front))
+        // NOTE: /{locale}/front/end is owned solely by pages_front_http
+        // (registered there); the home end-front form posts to it too.
         .route("/{locale}/front/remove-member", post(remove_member))
 }
 
@@ -161,14 +162,6 @@ fn save_error_message(locale: &str) -> String {
         "pt-BR" => "Não foi possível salvar a sessão de front. Tente de novo.".to_owned(),
         "es" => "No se pudo guardar la sesión de front. Intenta otra vez.".to_owned(),
         _ => "Could not save front session. Try again.".to_owned(),
-    }
-}
-
-fn end_error_message(locale: &str) -> String {
-    match locale {
-        "pt-BR" => "Não foi possível encerrar o front. Tente de novo.".to_owned(),
-        "es" => "No se pudo terminar el front. Intenta otra vez.".to_owned(),
-        _ => "Could not end front. Try again.".to_owned(),
     }
 }
 
@@ -427,12 +420,6 @@ async fn home_page(
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
-struct EndFrontForm {
-    #[serde(default)]
-    expected_signature: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct RemoveMemberForm {
     member_id: String,
     #[serde(default)]
@@ -462,42 +449,6 @@ fn filtered_tiers(tiers: &BTreeMap<String, String>, keep: &[String]) -> BTreeMap
 
 fn expected_signature(form: Option<&str>) -> Option<&str> {
     form.filter(|value| !value.is_empty())
-}
-
-async fn end_front(
-    State(pool): State<PgPool>,
-    headers: HeaderMap,
-    Path(locale): Path<String>,
-    Form(form): Form<EndFrontForm>,
-) -> Result<Response, PageError> {
-    check_origin(&headers)?;
-    let owner = owner(&pool, &headers, &locale).await?;
-    let home = format!("/{locale}");
-    match FrontStore::new(pool.clone())
-        .end(
-            &owner,
-            expected_signature(form.expected_signature.as_deref()),
-        )
-        .await
-    {
-        Ok(_) => Ok(Redirect::to(&home).into_response()),
-        // Already ended (double submit / stale page): the desired state holds.
-        Err(FrontStoreError::NotFound) => Ok(Redirect::to(&home).into_response()),
-        Err(FrontStoreError::Conflict | FrontStoreError::EndConflict) => {
-            let view = load_home(&pool, &owner, &headers, Some(conflict_message(&locale))).await?;
-            Ok((StatusCode::CONFLICT, Html(render_home_page(&locale, &view))).into_response())
-        }
-        Err(FrontStoreError::InvalidStoredData) => {
-            let view = load_home(&pool, &owner, &headers, Some(end_error_message(&locale))).await?;
-            Ok((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Html(render_home_page(&locale, &view)),
-            )
-                .into_response())
-        }
-        Err(FrontStoreError::InvalidMember) => Err(StatusCode::BAD_REQUEST.into()),
-        Err(FrontStoreError::Database(_)) => Err(StatusCode::SERVICE_UNAVAILABLE.into()),
-    }
 }
 
 async fn remove_member(
@@ -687,21 +638,6 @@ mod tests {
             assert_eq!(response.headers()["location"], format!("/{locale}/login"));
         }
 
-        let response = end_front(
-            State(pool.clone()),
-            same_origin_headers(),
-            Path("en".into()),
-            Form(EndFrontForm {
-                expected_signature: Some("v1-x".into()),
-            }),
-        )
-        .await
-        .err()
-        .unwrap()
-        .into_response();
-        assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        assert_eq!(response.headers()["location"], "/en/login");
-
         let response = remove_member(
             State(pool.clone()),
             same_origin_headers(),
@@ -728,39 +664,11 @@ mod tests {
             .unwrap()
             .into_response();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-
-        let response = end_front(
-            State(pool.clone()),
-            same_origin_headers(),
-            Path("fr".into()),
-            Form(EndFrontForm {
-                expected_signature: None,
-            }),
-        )
-        .await
-        .err()
-        .unwrap()
-        .into_response();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
     async fn front_posts_require_same_origin_before_gate() {
         let pool = lazy_pool();
-        let response = end_front(
-            State(pool.clone()),
-            HeaderMap::new(),
-            Path("en".into()),
-            Form(EndFrontForm {
-                expected_signature: None,
-            }),
-        )
-        .await;
-        assert!(matches!(
-            response,
-            Err(PageError::Status(StatusCode::FORBIDDEN))
-        ));
-
         let response = remove_member(
             State(pool),
             HeaderMap::new(),

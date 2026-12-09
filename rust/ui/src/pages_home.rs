@@ -348,7 +348,7 @@ pub fn render_home_page(locale: &str, view: &HomeView) -> String {
                         </a>
                         <form method="post" action=remove_action.clone()>
                             <input type="hidden" name="member_id" value=member.id.clone()/>
-                            <input type="hidden" name="expected_signature" value=sig/>
+                            <input type="hidden" name="expected_front_signature" value=sig/>
                             <button type="submit" title=remove_label.clone() aria-label=remove_label>{"×"}</button>
                         </form>
                     </li>
@@ -383,7 +383,7 @@ pub fn render_home_page(locale: &str, view: &HomeView) -> String {
             <ul>{rows}</ul>
             {note_preview}
             <form method="post" action=end_action>
-                <input type="hidden" name="expected_signature" value=end_signature/>
+                <input type="hidden" name="expected_front_signature" value=end_signature/>
                 <button type="submit">{s.end_front}</button>
             </form>
         }
@@ -570,7 +570,7 @@ mod tests {
         assert!(pt.contains("/pt-BR/front"));
         assert!(pt.contains("Encerrar frente"));
         assert!(pt.contains("/pt-BR/front/end"));
-        assert!(pt.contains("name=\"expected_signature\" value=\"v1-deadbeef\""));
+        assert!(pt.contains("name=\"expected_front_signature\" value=\"v1-deadbeef\""));
         assert!(pt.contains("14:32 · 2h 5m"));
         // Per-member remove labels carry the member name (TS removeNamedMember).
         assert!(
