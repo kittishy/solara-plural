@@ -1,12 +1,13 @@
+use crate::api::{ApiError, success};
 use crate::auth_http::identity;
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::get,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use solara_domain::notes::{Mode, NoteFields, normalize};
 use solara_store::notes::{Note, NotesStore, StoreError};
@@ -19,23 +20,6 @@ pub fn routes() -> Router<PgPool> {
         .route("/api/notes/{id}", get(detail).put(update).delete(remove))
 }
 
-struct ApiError(StatusCode, String);
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({"success": false, "error": self.1}))).into_response()
-    }
-}
-
-impl From<StatusCode> for ApiError {
-    fn from(status: StatusCode) -> Self {
-        Self(
-            status,
-            status.canonical_reason().unwrap_or("Request failed").into(),
-        )
-    }
-}
-
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         let status = match error {
@@ -45,10 +29,6 @@ impl From<StoreError> for ApiError {
         };
         Self(status, error.to_string())
     }
-}
-
-fn success(status: StatusCode, data: impl Serialize) -> Response {
-    (status, Json(json!({"success": true, "data": data}))).into_response()
 }
 
 fn fields(body: Result<Json<Value>, JsonRejection>, mode: Mode) -> Result<NoteFields, ApiError> {

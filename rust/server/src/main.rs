@@ -1,4 +1,6 @@
+mod account_profile;
 mod account_type;
+mod api;
 mod auth_http;
 mod members_http;
 mod notes_http;
@@ -41,6 +43,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .merge(account_type::routes())
                 .merge(members_http::routes())
                 .merge(notes_http::routes())
+                .merge(
+                    account_profile::routes()
+                        .layer(DefaultBodyLimit::max(account_profile::REQUIRED_BODY_LIMIT)),
+                )
                 .merge(preview::routes())
                 .with_state(pool),
         );

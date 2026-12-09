@@ -5,10 +5,12 @@ on:
     branches: [master, solara/rust-web]
     paths:
       - "rust/**"
+      - "drizzle/migrations/**"
       - ".github/workflows/rust.yml"
   pull_request:
     paths:
       - "rust/**"
+      - "drizzle/migrations/**"
       - ".github/workflows/rust.yml"
 
 permissions:
@@ -42,6 +44,8 @@ jobs:
         with:
           toolchain: "1.94.1"
           components: rustfmt, clippy
+      - name: Bootstrap disposable PostgreSQL
+        run: node scripts/test-schema.mjs | psql -X --single-transaction -v ON_ERROR_STOP=1 "$SOLARA_TEST_DATABASE_URL"
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy

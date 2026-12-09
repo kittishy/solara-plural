@@ -25,13 +25,13 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
     let mut found = None;
     for line in headers.get_all(header::COOKIE) {
         for item in line.to_str().ok()?.split(';') {
-            if let Some((name, value)) = item.trim().split_once('=') {
-                if name == COOKIE_NAME {
-                    if found.is_some() {
-                        return None;
-                    }
-                    found = Some(value);
+            if let Some((name, value)) = item.trim().split_once('=')
+                && name == COOKIE_NAME
+            {
+                if found.is_some() {
+                    return None;
                 }
+                found = Some(value);
             }
         }
     }

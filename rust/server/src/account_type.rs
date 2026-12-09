@@ -1,39 +1,19 @@
+use crate::api::{ApiError, success};
 use crate::auth_http::identity;
 use axum::{
-    Json, Router,
+    Router,
     body::Bytes,
     extract::State,
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::put,
 };
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 
 pub fn routes() -> Router<PgPool> {
     Router::new().route("/api/account/type", put(update_account_type))
-}
-
-struct ApiError(StatusCode, String);
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({"success": false, "error": self.1}))).into_response()
-    }
-}
-
-impl From<StatusCode> for ApiError {
-    fn from(status: StatusCode) -> Self {
-        Self(
-            status,
-            status.canonical_reason().unwrap_or("Request failed").into(),
-        )
-    }
-}
-
-fn success(data: AccountTypeResponse) -> Response {
-    (StatusCode::OK, Json(json!({"success": true, "data": data}))).into_response()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,19 +130,24 @@ async fn update_account_type(
         return Err(blocked_error(exists));
     };
 
-    Ok(success(AccountTypeResponse {
-        id,
-        name,
-        email,
-        account_type,
-        updated_at,
-    }))
+    Ok(success(
+        StatusCode::OK,
+        AccountTypeResponse {
+            id,
+            name,
+            email,
+            account_type,
+            updated_at,
+        },
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::body::to_bytes;
+    use axum::response::IntoResponse;
+    use serde_json::json;
     use sqlx::postgres::PgPoolOptions;
 
     #[test]
