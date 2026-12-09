@@ -102,3 +102,12 @@ pub async fn logout(pool: &PgPool, token: &str) -> Result<(), AuthError> {
     }
     Ok(())
 }
+
+/// Removes sessions past their fixed expiry; returns how many rows were deleted.
+/// Wired to the maintenance cron in the F8 slice.
+pub async fn delete_expired_sessions(pool: &PgPool) -> Result<u64, AuthError> {
+    let result = sqlx::query("DELETE FROM rust_sessions WHERE expires_at <= now()")
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected())
+}
