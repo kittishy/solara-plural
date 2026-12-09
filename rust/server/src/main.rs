@@ -5,6 +5,7 @@ mod api;
 mod auth_http;
 mod custom_fields_http;
 mod export_http;
+mod friends_http;
 mod front_http;
 mod members_http;
 mod notes_http;
@@ -61,6 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .merge(export_http::routes())
                 .merge(notifications_http::routes())
                 .merge(sharing_http::routes())
+                .merge(friends_http::routes())
                 .merge(preview::routes())
                 .with_state(pool),
         );
