@@ -17,6 +17,8 @@ Referência: commit `022bbe6`. O inventário abaixo identifica superfícies do p
 | PWA e navegação | Instalação, atualização partindo do service worker anterior, voltar do detalhe, links localizados, atalho legado /chat, logout e troca de conta offline. Cache exclui respostas privadas. | Pendente | — |
 | Interface | pt-BR, en e es, temas e personalizações, teclado e leitor de tela, fonte ampliada, viewport estreito e desktop. Medir tempo até primeira ação em rede lenta e bytes HTML/CSS/JS/WASM com cache frio e quente. | Pendente | — |
 
+> **Divergência deliberada (2026-12-09, pedido da usuária) — não reverter:** na linha "Notificações", o comportamento aceito para `friend_front_changed` **diverge** do TS de propósito: a lista recalcula título/corpo/contagem a partir da frente **atual** do dono (respeitando compartilhamento visível), em vez de exibir o retrato gravado no evento. Motivo: retratos empilhados confundiam os usuários sobre quem está na frente naquele momento. Detalhe completo no `HANDOFF.md` ("DIVERGÊNCIA DELIBERADA") e comentário em `rust/store/src/notifications.rs`.
+
 ## Como obter evidência
 
 1. Iniciar dois bancos locais com o mesmo esquema e fixtures sintéticas. Servir o código de referência e o candidato em origens distintas. Criar contas A e B. Congelar relógio e IDs nos testes que comparam exportações ou histórico.
