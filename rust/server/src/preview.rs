@@ -89,9 +89,15 @@ fn valid_locale(locale: &str) -> Result<(), StatusCode> {
 fn check_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("http");
     match (host, origin) {
-        (Some("localhost:39180"), Some("http://localhost:39180"))
-        | (Some("127.0.0.1:39180"), Some("http://127.0.0.1:39180")) => Ok(()),
+        (Some(host), Some(origin)) if origin == format!("{scheme}://{host}") => Ok(()),
         _ => Err(StatusCode::FORBIDDEN),
     }
 }

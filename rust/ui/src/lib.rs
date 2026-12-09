@@ -170,7 +170,7 @@ fn document(copy: Labels, title: &str, body: impl IntoView) -> String {
             <head>
                 <meta charset="utf-8"/>
                 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-                <meta name="referrer" content="no-referrer"/>
+                <meta name="referrer" content="same-origin"/>
                 <title>{format!("{} · Solara Plural", title)}</title>
                 <style>{include_str!("notes.css")}</style>
             </head>

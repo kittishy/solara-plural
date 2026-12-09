@@ -34,6 +34,7 @@
 
 use axum::{
     Form, Router,
+    body::Bytes,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
@@ -111,9 +112,15 @@ fn valid_locale(locale: &str) -> Result<(), StatusCode> {
 fn check_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("http");
     match (host, origin) {
-        (Some("localhost:39180"), Some("http://localhost:39180"))
-        | (Some("127.0.0.1:39180"), Some("http://127.0.0.1:39180")) => Ok(()),
+        (Some(host), Some(origin)) if origin == format!("{scheme}://{host}") => Ok(()),
         _ => Err(StatusCode::FORBIDDEN),
     }
 }
@@ -523,19 +530,13 @@ fn default_create_draft() -> HistoryDraft {
 // Front page: current front editor + end-front
 // ---------------------------------------------------------------------------
 
-#[derive(Deserialize, Default)]
+#[derive(Default)]
 struct FrontForm {
-    #[serde(default)]
     member_id: Vec<String>,
-    #[serde(default)]
     member_order: Vec<String>,
-    #[serde(default)]
     member_tier: Vec<String>,
-    #[serde(default)]
     note: Option<String>,
-    #[serde(default)]
     expected_front_id: Option<String>,
-    #[serde(default)]
     expected_front_signature: Option<String>,
 }
 
@@ -567,10 +568,11 @@ async fn save_front(
     State(pool): State<PgPool>,
     headers: HeaderMap,
     Path(locale): Path<String>,
-    Form(form): Form<FrontForm>,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     check_origin(&headers)?;
     let owner = owner(&pool, &headers, &locale).await?;
+    let form = parse_front_form(&body);
     let back = format!("/{locale}/front");
 
     let member_ids = dedupe(&form.member_id);
@@ -655,24 +657,91 @@ async fn end_front(
 // Front history: retroactive create + per-entry edit
 // ---------------------------------------------------------------------------
 
-#[derive(Deserialize, Default)]
+#[derive(Default)]
 struct HistoryForm {
-    #[serde(default)]
     member_id: Vec<String>,
-    #[serde(default)]
     member_order: Vec<String>,
-    #[serde(default)]
     member_tier: Vec<String>,
-    #[serde(default)]
     started_at: String,
-    #[serde(default)]
     ended_at: String,
-    #[serde(default)]
     note: Option<String>,
-    #[serde(default)]
     original_started_at: Option<String>,
-    #[serde(default)]
     original_ended_at: Option<String>,
+}
+
+/// Axum's `Form` extractor does not aggregate repeated keys into `Vec`
+/// fields (it errors with "expected a sequence"), but browser forms submit
+/// repeated keys for multi-selects. Parse the urlencoded body manually,
+/// grouping repeated keys in order.
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(byte) => out.push(byte),
+                    Err(_) => out.push(b'%'),
+                }
+                i += 2;
+            }
+            byte => out.push(byte),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn form_pairs(body: &Bytes) -> Vec<(String, String)> {
+    String::from_utf8_lossy(body)
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (percent_decode(key), percent_decode(value))
+        })
+        .collect()
+}
+
+fn multi_value(pairs: &[(String, String)], key: &str) -> Vec<String> {
+    pairs
+        .iter()
+        .filter(|(k, _)| k == key)
+        .map(|(_, v)| v.clone())
+        .collect()
+}
+
+fn single_value(pairs: &[(String, String)], key: &str) -> Option<String> {
+    pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+}
+
+fn parse_front_form(body: &Bytes) -> FrontForm {
+    let pairs = form_pairs(body);
+    FrontForm {
+        member_id: multi_value(&pairs, "member_id"),
+        member_order: multi_value(&pairs, "member_order"),
+        member_tier: multi_value(&pairs, "member_tier"),
+        note: single_value(&pairs, "note"),
+        expected_front_id: single_value(&pairs, "expected_front_id"),
+        expected_front_signature: single_value(&pairs, "expected_front_signature"),
+    }
+}
+
+fn parse_history_form(body: &Bytes) -> HistoryForm {
+    let pairs = form_pairs(body);
+    HistoryForm {
+        member_id: multi_value(&pairs, "member_id"),
+        member_order: multi_value(&pairs, "member_order"),
+        member_tier: multi_value(&pairs, "member_tier"),
+        started_at: single_value(&pairs, "started_at").unwrap_or_default(),
+        ended_at: single_value(&pairs, "ended_at").unwrap_or_default(),
+        note: single_value(&pairs, "note"),
+        original_started_at: single_value(&pairs, "original_started_at"),
+        original_ended_at: single_value(&pairs, "original_ended_at"),
+    }
 }
 
 fn history_draft(form: &HistoryForm, entry_id: Option<String>) -> HistoryDraft {
@@ -742,10 +811,11 @@ async fn create_history_entry(
     State(pool): State<PgPool>,
     headers: HeaderMap,
     Path(locale): Path<String>,
-    Form(form): Form<HistoryForm>,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     check_origin(&headers)?;
     let owner = owner(&pool, &headers, &locale).await?;
+    let form = parse_history_form(&body);
     let back = format!("/{locale}/front/history");
 
     let fields = match validate_history_form(&form) {
@@ -792,10 +862,11 @@ async fn update_history_entry(
     State(pool): State<PgPool>,
     headers: HeaderMap,
     Path((locale, id)): Path<(String, String)>,
-    Form(form): Form<HistoryForm>,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     check_origin(&headers)?;
     let owner = owner(&pool, &headers, &locale).await?;
+    let form = parse_history_form(&body);
     let back = format!("/{locale}/front/history");
     let store = FrontHistoryStore::new(pool.clone());
 
@@ -1011,6 +1082,26 @@ mod tests {
         assert_eq!(duration_label("junk", "2026-01-02T05:06:00.000Z"), None);
     }
 
+    #[test]
+    fn browser_repeated_keys_parse_into_vectors() {
+        // Exactly what a browser submits for the front editor form.
+        let body = Bytes::from_static(
+            b"member_id=m1&member_id=m2&member_order=m1&member_order=m2&\
+              member_tier=primary&member_tier=cofront&note=hello+world&\
+              expected_front_id=&expected_front_signature=v1-x",
+        );
+        let form = parse_front_form(&body);
+        assert_eq!(form.member_id, vec!["m1", "m2"]);
+        assert_eq!(form.member_order, vec!["m1", "m2"]);
+        assert_eq!(form.member_tier, vec!["primary", "cofront"]);
+        assert_eq!(form.note.as_deref(), Some("hello world"));
+        assert_eq!(form.expected_front_signature.as_deref(), Some("v1-x"));
+
+        let history = parse_history_form(&body);
+        assert_eq!(history.member_id, vec!["m1", "m2"]);
+        assert_eq!(history.member_tier, vec!["primary", "cofront"]);
+    }
+
     #[tokio::test]
     async fn unauthenticated_pages_redirect_to_login_before_any_query() {
         // Lazy pool: identity() rejects the missing cookie before any query.
@@ -1036,7 +1127,7 @@ mod tests {
             State(pool.clone()),
             same_origin_headers(),
             Path("en".into()),
-            Form(FrontForm::default()),
+            Bytes::new(),
         )
         .await
         .err()
@@ -1062,7 +1153,7 @@ mod tests {
             State(pool.clone()),
             same_origin_headers(),
             Path("en".into()),
-            Form(HistoryForm::default()),
+            Bytes::new(),
         )
         .await
         .err()
@@ -1075,7 +1166,7 @@ mod tests {
             State(pool),
             same_origin_headers(),
             Path(("pt-BR".into(), "hist1".into())),
-            Form(HistoryForm::default()),
+            Bytes::new(),
         )
         .await
         .err()
