@@ -1,3 +1,4 @@
+mod account_deletion;
 mod account_profile;
 mod account_type;
 mod api;
@@ -49,6 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .layer(DefaultBodyLimit::max(account_profile::REQUIRED_BODY_LIMIT)),
                 )
                 .merge(password_reset::routes())
+                .merge(account_deletion::routes())
                 .merge(preview::routes())
                 .with_state(pool),
         );
