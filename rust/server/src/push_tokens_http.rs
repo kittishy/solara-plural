@@ -10,39 +10,38 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 use solara_store::push_tokens::{
-    PushCryptoSecrets, PushTokenError, StoredPushToken, find_active_token, insert_delivery,
-    insert_test_notification, register_native_token, register_web_token, revoke_native_token,
-    revoke_token_by_id, revoke_web_token,
+    BuiltHttpRequest, FCM_FAILED, FCM_NOT_CONFIGURED, FcmConfig, FcmServiceAccount,
+    PushCryptoSecrets, PushTokenError, StoredPushToken, VapidConfig, WEB_PUSH_FAILED,
+    WEB_PUSH_NOT_CONFIGURED, WEB_PUSH_RETRY_DELAY_MS, WebPushSubscriptionKeys,
+    build_fcm_message_request, build_fcm_oauth_jwt, build_fcm_oauth_token_request,
+    build_web_push_request, classify_fcm_response, classify_web_push_status, find_active_token,
+    insert_delivery, insert_test_notification, is_transient_web_push_error, now_unix_seconds,
+    parse_fcm_access_token, parse_web_subscription_json, register_native_token, register_web_token,
+    revoke_native_token, revoke_token_by_id, revoke_web_token, web_push_payload_json,
 };
 use sqlx::PgPool;
+use std::time::Duration;
 
-/// DELIVERY STUB — read before wiring real delivery.
+/// Real delivery, mirroring the TS test route's two provider round-trips
+/// (`app/api/notifications/test/route.ts`):
 ///
-/// The TS test route (`app/api/notifications/test/route.ts`) awaits two real
-/// provider round-trips:
+/// * Web Push (`lib/notifications/web-push.ts`, `web-push` npm): the store
+///   builds a VAPID ES256-signed, `http-ece` `aes128gcm`-encrypted POST
+///   (`TTL: 86400`, `Urgency: high`); this module executes it over HTTPS
+///   and applies the TS one-retry rule for transient codes.
+/// * FCM (`lib/notifications/fcm.ts`, `firebase-admin`): the store builds
+///   the RS256 service-account OAuth2 assertion and the HTTP v1
+///   `messages:send` request; this module exchanges the token once and
+///   posts each message with it.
 ///
-/// * Web Push (`lib/notifications/web-push.ts`, `web-push` npm): VAPID
-///   ES256-JWT signing, `http-ece` `aes128gcm` payload encryption
-///   (ECDH P-256 against the subscription `p256dh` key + HKDF with the
-///   subscription `auth` secret), then HTTPS POST to the subscription
-///   endpoint with `TTL`/`Urgency` headers.
-/// * FCM (`lib/notifications/fcm.ts`, `firebase-admin`): RS256 service-account
-///   OAuth2 token exchange, then POST to
-///   `fcm.googleapis.com/v1/projects/<project>/messages:send`.
-///
-/// Neither is implementable with the workspace's current dependency set: there
-/// is no P-256 ECDH/ECDSA crate, no `http-ece`/web-push implementation, no
-/// RSA/JWT signing crate, and no HTTP client at all. Adding those is a
-/// dependency/lockfile decision for the orchestrator; inventing a weaker
-/// ad-hoc protocol here would silently break real endpoints. Until that
-/// slice lands, the send below is an honest stub: DB-side selection,
-/// decryption classification, notification/delivery logging and revocation
-/// all run exactly like TS, and each device reports `success: false` with a
-/// `*_not_implemented` error code (distinct from the TS "not configured"
-/// codes so a missing delivery implementation is never mistaken for missing
-/// env configuration).
-const WEB_PUSH_NOT_IMPLEMENTED: &str = "web_push_not_implemented";
-const FCM_NOT_IMPLEMENTED: &str = "fcm_not_implemented";
+/// Error codes, counts and revocation predicates are exactly the TS ones:
+/// `web_push_not_configured` / `web_push_<status>` / `web_push_failed`,
+/// `fcm_not_configured` / `fcm_config_error:…` / `messaging/…` /
+/// `fcm_failed`, revoke on `web_push_404|410` and on
+/// `messaging/registration-token-not-registered|invalid-registration-token`.
+const TEST_PUSH_TITLE: &str = "Solara";
+const TEST_PUSH_BODY: &str = "Tudo certo! Suas notificações estão ativas. 🌟";
+const TEST_PUSH_URL: &str = "/notifications";
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
@@ -303,7 +302,23 @@ async fn revoke_native(
 
 struct SendResult {
     success: bool,
-    error_code: Option<&'static str>,
+    error_code: Option<String>,
+}
+
+impl SendResult {
+    fn success() -> Self {
+        Self {
+            success: true,
+            error_code: None,
+        }
+    }
+
+    fn failure(error_code: impl Into<String>) -> Self {
+        Self {
+            success: false,
+            error_code: Some(error_code.into()),
+        }
+    }
 }
 
 /// TS `shouldRevokePushSubscription`.
@@ -324,13 +339,15 @@ fn should_revoke_fcm(error_code: Option<&str>) -> bool {
 struct WebSendable {
     token_row: StoredPushToken,
     endpoint: Option<String>,
+    // Full subscription for the real Web Push send; `None` when the stored
+    // payload is not a well-formed subscription (TS then fails that device
+    // with `web_push_failed` inside `sendNotification`).
+    subscription: Option<WebPushSubscriptionKeys>,
 }
 
 struct FcmSendable {
     token_row: StoredPushToken,
-    // Held for the real FCM send (see the stub note above); the TS route
-    // passes this exact trimmed token to `sendFcmMessages`.
-    #[allow(dead_code)]
+    // The exact trimmed token the TS route passes to `sendFcmMessages`.
     token: String,
 }
 
@@ -394,9 +411,11 @@ async fn test_send(
                 .get("endpoint")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let subscription = parse_web_subscription_json(&decrypted);
             web_sendable.push(WebSendable {
                 token_row,
                 endpoint,
+                subscription,
             });
         }
     }
@@ -417,23 +436,30 @@ async fn test_send(
     // best-effort: a failed insert only disables delivery logging.
     let notification = insert_test_notification(&pool, &owner).await.ok();
 
-    // STUB SEND (see the note at the top of this file): no provider call is
-    // made; every device fails with a `*_not_implemented` code, so the
-    // revocation checks below never fire and nothing is reported as sent.
-    let web_results: Vec<SendResult> = web_sendable
-        .iter()
-        .map(|_| SendResult {
-            success: false,
-            error_code: Some(WEB_PUSH_NOT_IMPLEMENTED),
-        })
-        .collect();
-    let fcm_results: Vec<SendResult> = fcm_sendable
-        .iter()
-        .map(|_| SendResult {
-            success: false,
-            error_code: Some(FCM_NOT_IMPLEMENTED),
-        })
-        .collect();
+    // Real provider round-trips, exactly like the TS route awaits
+    // `sendPushMessages` then `sendFcmMessages`. The notification id is
+    // part of both payloads; when the logging insert above failed, TS
+    // still sends with its pre-generated id — the Rust insert generates
+    // the id internally, so the unlogged fallback is a fixed marker.
+    let payload_notification_id = notification
+        .clone()
+        .unwrap_or_else(|| "selftest-unlogged".to_owned());
+    let client = http_client();
+    let vapid_config = VapidConfig::from_env();
+    let mut web_results: Vec<SendResult> = Vec::with_capacity(web_sendable.len());
+    for item in &web_sendable {
+        web_results.push(
+            send_web_push(
+                &client,
+                vapid_config.as_ref(),
+                item,
+                &payload_notification_id,
+            )
+            .await,
+        );
+    }
+    let fcm_results: Vec<SendResult> =
+        send_fcm_messages(&client, &fcm_sendable, &payload_notification_id).await;
 
     let mut devices: Vec<Value> = Vec::new();
     for (item, result) in web_sendable.iter().zip(&web_results) {
@@ -442,7 +468,7 @@ async fn test_send(
             notification.as_deref(),
             item,
             result,
-            should_revoke_web(result.error_code),
+            should_revoke_web(result.error_code.as_deref()),
         )
         .await;
         let endpoint_host = item
@@ -463,7 +489,7 @@ async fn test_send(
             notification.as_deref(),
             item,
             result,
-            should_revoke_fcm(result.error_code),
+            should_revoke_fcm(result.error_code.as_deref()),
         )
         .await;
         devices.push(json!({
@@ -526,11 +552,171 @@ async fn record_delivery<T: DeliveryItem>(
             notification_id,
             item.push_token_id(),
             result.success,
-            result.error_code,
+            result.error_code.as_deref(),
         )
         .await;
     }
     if !result.success && revoke {
         let _ = revoke_token_by_id(pool, item.push_token_id()).await;
     }
+}
+
+/// One bounded HTTPS client for the provider round-trips. The 10s timeout
+/// only bounds a hung endpoint; TS sets no explicit timeout.
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Execute a store-built provider request and return `(status, body)`.
+/// Transport failures surface as `reqwest::Error` (no HTTP status), which
+/// the callers map to the TS no-statusCode codes.
+async fn execute_built_request(
+    client: &reqwest::Client,
+    request: &BuiltHttpRequest,
+) -> Result<(u16, String), reqwest::Error> {
+    let mut builder = client.post(&request.url);
+    for (name, value) in &request.headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    let response = builder.body(request.body.clone()).send().await?;
+    let status = response.status().as_u16();
+    let text = response.text().await.unwrap_or_default();
+    Ok((status, text))
+}
+
+/// TS `sendOnePushMessage` + the spaced retry in `sendPushMessages`:
+/// rebuild/re-encrypt per attempt, retry once after
+/// `WEB_PUSH_RETRY_DELAY_MS` only for the transient code set.
+async fn send_web_push(
+    client: &reqwest::Client,
+    config: Option<&VapidConfig>,
+    item: &WebSendable,
+    notification_id: &str,
+) -> SendResult {
+    let Some(config) = config else {
+        return SendResult::failure(WEB_PUSH_NOT_CONFIGURED);
+    };
+    let Some(subscription) = &item.subscription else {
+        // TS: `generateRequestDetails` throws inside `sendNotification`
+        // and `sendOnePushMessage` reports it without a status code.
+        return SendResult::failure(WEB_PUSH_FAILED);
+    };
+    let payload = web_push_payload_json(
+        TEST_PUSH_TITLE,
+        TEST_PUSH_BODY,
+        notification_id,
+        TEST_PUSH_URL,
+    );
+
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let outcome = match build_web_push_request(
+            config,
+            subscription,
+            payload.as_bytes(),
+            now_unix_seconds(),
+        ) {
+            Ok(request) => match execute_built_request(client, &request).await {
+                Ok((status, _)) => match classify_web_push_status(status) {
+                    None => SendResult::success(),
+                    Some(code) => SendResult::failure(code),
+                },
+                // No HTTP status (network/timeout): TS https error path.
+                Err(_) => SendResult::failure(WEB_PUSH_FAILED),
+            },
+            // VAPID/subscription validation or encryption failure: TS
+            // `sendOnePushMessage` catch without `statusCode`.
+            Err(_) => SendResult::failure(WEB_PUSH_FAILED),
+        };
+        let transient = outcome
+            .error_code
+            .as_deref()
+            .is_some_and(is_transient_web_push_error);
+        if outcome.success || !transient || attempt >= 2 {
+            return outcome;
+        }
+        tokio::time::sleep(Duration::from_millis(WEB_PUSH_RETRY_DELAY_MS)).await;
+    }
+}
+
+/// google-auth-library token exchange: RS256 assertion POST, then the
+/// `access_token` is reused for every message in this batch (TS caches it
+/// on the firebase app the same way). Any failure collapses to
+/// `fcm_failed`, the TS fallback for errors without a firebase code.
+async fn exchange_fcm_access_token(
+    client: &reqwest::Client,
+    account: &FcmServiceAccount,
+) -> Result<String, String> {
+    let assertion =
+        build_fcm_oauth_jwt(account, now_unix_seconds()).map_err(|_| FCM_FAILED.to_owned())?;
+    let request = build_fcm_oauth_token_request(&assertion);
+    let (status, text) = execute_built_request(client, &request)
+        .await
+        .map_err(|_| FCM_FAILED.to_owned())?;
+    parse_fcm_access_token(status, &text)
+}
+
+/// TS `sendFcmMessages`: config resolution first (per-message
+/// `fcm_not_configured` / `fcm_config_error:…`), one OAuth2 exchange, then
+/// one `messages:send` POST per device. Sends are sequential here where TS
+/// uses `Promise.all`; the device lookup yields at most one row (primary
+/// key), so ordering/parallelism cannot change the outcome.
+async fn send_fcm_messages(
+    client: &reqwest::Client,
+    items: &[FcmSendable],
+    notification_id: &str,
+) -> Vec<SendResult> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let account = match FcmServiceAccount::from_env() {
+        FcmConfig::Ready(account) => account,
+        FcmConfig::Missing => {
+            return items
+                .iter()
+                .map(|_| SendResult::failure(FCM_NOT_CONFIGURED))
+                .collect();
+        }
+        FcmConfig::ConfigError(code) => {
+            return items
+                .iter()
+                .map(|_| SendResult::failure(code.clone()))
+                .collect();
+        }
+    };
+    let access_token = match exchange_fcm_access_token(client, &account).await {
+        Ok(token) => token,
+        Err(code) => {
+            return items
+                .iter()
+                .map(|_| SendResult::failure(code.clone()))
+                .collect();
+        }
+    };
+
+    let mut results = Vec::with_capacity(items.len());
+    for item in items {
+        let mut request = build_fcm_message_request(
+            &account,
+            &item.token,
+            TEST_PUSH_TITLE,
+            TEST_PUSH_BODY,
+            notification_id,
+            TEST_PUSH_URL,
+        );
+        request.push_header("Authorization", format!("Bearer {access_token}"));
+        let result = match execute_built_request(client, &request).await {
+            Ok((status, text)) => match classify_fcm_response(status, &text) {
+                None => SendResult::success(),
+                Some(code) => SendResult::failure(code),
+            },
+            Err(_) => SendResult::failure(FCM_FAILED),
+        };
+        results.push(result);
+    }
+    results
 }

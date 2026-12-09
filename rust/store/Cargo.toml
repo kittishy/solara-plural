@@ -17,7 +17,17 @@ aes-gcm = { version = "0.10", features = ["aes"] }
 base64 = "0.22"
 hkdf = "0.12"
 sha2 = "0.10"
+# Push delivery (mirrors web-push / firebase-admin): P-256 ECDH+ES256 for
+# VAPID + http-ece, RSA RS256 for the FCM service-account JWT.
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+rsa = { version = "0.9", features = ["sha2"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 serde_json = "1"
+aes-gcm = { version = "0.10", features = ["aes"] }
+base64 = "0.22"
+hkdf = "0.12"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+rsa = { version = "0.9", features = ["sha2"] }
+sha2 = "0.10"

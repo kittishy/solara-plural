@@ -22,13 +22,25 @@
 //!   `NEXTAUTH_SECRET` outside production, de-duplicated.
 //! * `hash_push_endpoint` is lowercase-hex SHA-256 of the endpoint string;
 //!   the native FCM hash is over `fcm:<token>`.
+//! * Delivery request building at the bottom of this file mirrors
+//!   `lib/notifications/web-push.ts` (VAPID ES256 + http-ece `aes128gcm`)
+//!   and `lib/notifications/fcm.ts` (service-account RS256 OAuth2 exchange
+//!   + FCM HTTP v1 `messages:send`) purely; the server crate executes the
+//!     built requests over HTTPS.
 
 use aes_gcm::{
-    Aes256Gcm, KeyInit, Nonce,
+    Aes128Gcm, Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, Payload},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
+};
 use hkdf::Hkdf;
+use p256::ecdsa::{SigningKey as EcdsaSigningKey, signature::Signer as _};
+use p256::{PublicKey as P256PublicKey, SecretKey as P256SecretKey};
+use rsa::pkcs8::DecodePrivateKey;
+use rsa::signature::SignatureEncoding as _;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
 use std::fmt;
@@ -649,4 +661,793 @@ pub async fn revoke_token_by_id(pool: &PgPool, token_id: &str) -> Result<u64, sq
     .execute(pool)
     .await?;
     Ok(result.rows_affected())
+}
+
+// ---------------------------------------------------------------------------
+// Real delivery, mirroring `lib/notifications/web-push.ts` (web-push npm
+// 3.6.7) and `lib/notifications/fcm.ts` (firebase-admin 13). This module
+// builds and signs the provider requests purely (no network, no clock
+// reads except through the explicit `now` parameters); the HTTP transport
+// lives in the server crate and only executes `BuiltHttpRequest`s and
+// classifies responses through the helpers below.
+// ---------------------------------------------------------------------------
+
+/// TS `web_push_not_configured`: VAPID env vars incomplete.
+pub const WEB_PUSH_NOT_CONFIGURED: &str = "web_push_not_configured";
+/// TS `web_push_failed`: request build/sign/encrypt/transport failure with
+/// no HTTP status code.
+pub const WEB_PUSH_FAILED: &str = "web_push_failed";
+/// TS `fcm_not_configured`: no service account in either env shape.
+pub const FCM_NOT_CONFIGURED: &str = "fcm_not_configured";
+/// TS `fcm_failed` fallback (auth exchange / transport / unparseable reply).
+pub const FCM_FAILED: &str = "fcm_failed";
+/// TS options `{ TTL: 60 * 60 * 24, urgency: 'high' }`.
+pub const WEB_PUSH_TTL_SECONDS: u32 = 60 * 60 * 24;
+/// TS options `urgency: 'high'`.
+pub const WEB_PUSH_URGENCY: &str = "high";
+/// TS one spaced retry after 1_500 ms for transient Web Push failures.
+pub const WEB_PUSH_RETRY_DELAY_MS: u64 = 1_500;
+/// FCM OAuth2 token audience/scope, as google-auth-library uses them.
+const FCM_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const FCM_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
+
+/// Errors building a delivery request. Messages never carry secret material.
+#[derive(Debug)]
+pub enum PushDeliveryError {
+    InvalidVapidConfig,
+    InvalidSubscription,
+    InvalidServiceAccount,
+    Crypto,
+}
+
+impl fmt::Display for PushDeliveryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidVapidConfig => "invalid VAPID configuration",
+            Self::InvalidSubscription => "invalid push subscription",
+            Self::InvalidServiceAccount => "invalid FCM service account",
+            Self::Crypto => "push delivery cryptography failed",
+        })
+    }
+}
+
+impl std::error::Error for PushDeliveryError {}
+
+/// One provider outcome, in the exact `{ success, errorCode }` shape the TS
+/// senders return per device.
+#[derive(Debug, Clone)]
+pub struct DeliveryOutcome {
+    pub success: bool,
+    pub error_code: Option<String>,
+}
+
+impl DeliveryOutcome {
+    pub fn success() -> Self {
+        Self {
+            success: true,
+            error_code: None,
+        }
+    }
+
+    pub fn failure(error_code: impl Into<String>) -> Self {
+        Self {
+            success: false,
+            error_code: Some(error_code.into()),
+        }
+    }
+}
+
+/// A fully-built provider request the caller's HTTP transport executes.
+#[derive(Debug, Clone)]
+pub struct BuiltHttpRequest {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl BuiltHttpRequest {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn push_header(&mut self, name: &str, value: String) {
+        self.headers.push((name.to_owned(), value));
+    }
+}
+
+/// Current Unix time in seconds (JWT `iat`/`exp` inputs).
+pub fn now_unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn trimmed_string(value: &str) -> Option<String> {
+    let trimmed = solara_domain::trim_js(value);
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn b64url_encode(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn decode_b64url(value: &str) -> Result<Vec<u8>, PushDeliveryError> {
+    decode_base64url(value).map_err(|_| PushDeliveryError::InvalidSubscription)
+}
+
+/// The VAPID env configuration, exactly as TS `getVapidConfig` reads it:
+/// `NEXT_PUBLIC_WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY` and
+/// `WEB_PUSH_VAPID_SUBJECT`, each trimmed, all required.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VapidConfig {
+    pub public_key: String,
+    pub private_key: String,
+    pub subject: String,
+}
+
+/// TS `getVapidConfig` over explicit values (env reads delegate here so the
+/// resolution is testable without mutating process env).
+pub fn vapid_config_from_values(
+    public_key: Option<&str>,
+    private_key: Option<&str>,
+    subject: Option<&str>,
+) -> Option<VapidConfig> {
+    Some(VapidConfig {
+        public_key: trimmed_string(public_key?)?,
+        private_key: trimmed_string(private_key?)?,
+        subject: trimmed_string(subject?)?,
+    })
+}
+
+impl VapidConfig {
+    pub fn from_env() -> Option<Self> {
+        let public_key = std::env::var("NEXT_PUBLIC_WEB_PUSH_VAPID_PUBLIC_KEY").ok();
+        let private_key = std::env::var("WEB_PUSH_VAPID_PRIVATE_KEY").ok();
+        let subject = std::env::var("WEB_PUSH_VAPID_SUBJECT").ok();
+        vapid_config_from_values(
+            public_key.as_deref(),
+            private_key.as_deref(),
+            subject.as_deref(),
+        )
+    }
+}
+
+/// TS `validateSubject`: an `https:` URL or a `mailto:` address.
+fn validate_vapid_subject(subject: &str) -> bool {
+    if let Some(rest) = subject.strip_prefix("mailto:") {
+        return !rest.is_empty() && !rest.chars().any(char::is_whitespace);
+    }
+    if let Some(rest) = subject.strip_prefix("https://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        return !host.is_empty() && !host.chars().any(char::is_whitespace);
+    }
+    false
+}
+
+/// web-push `validatePublicKey`/`validatePrivateKey`: URL-safe base64 without
+/// padding, decoding to 65 / 32 bytes respectively.
+fn decode_vapid_key(value: &str, expected_len: usize) -> Result<Vec<u8>, PushDeliveryError> {
+    if value.is_empty()
+        || value.contains('=')
+        || value.len() % 4 == 1
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(PushDeliveryError::InvalidVapidConfig);
+    }
+    let bytes = decode_base64url(value).map_err(|_| PushDeliveryError::InvalidVapidConfig)?;
+    if bytes.len() != expected_len {
+        return Err(PushDeliveryError::InvalidVapidConfig);
+    }
+    Ok(bytes)
+}
+
+/// `new URL(endpoint).protocol + '//' + new URL(endpoint).host` — the VAPID
+/// audience. Default ports are dropped, as URL `host` serialization does.
+fn vapid_audience(endpoint: &str) -> Result<String, PushDeliveryError> {
+    let (scheme_raw, authority) = endpoint
+        .split_once("://")
+        .ok_or(PushDeliveryError::InvalidSubscription)?;
+    let scheme = scheme_raw.to_lowercase();
+    if scheme.is_empty()
+        || !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return Err(PushDeliveryError::InvalidSubscription);
+    }
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    if host_port.is_empty() {
+        return Err(PushDeliveryError::InvalidSubscription);
+    }
+    let host_port = host_port.to_lowercase();
+    let host = match (scheme.as_str(), host_port.rsplit_once(':')) {
+        ("https", Some((host, "443"))) | ("http", Some((host, "80"))) => host.to_owned(),
+        _ => host_port,
+    };
+    if host.is_empty() {
+        return Err(PushDeliveryError::InvalidSubscription);
+    }
+    Ok(format!("{scheme}://{host}"))
+}
+
+/// web-push `getVapidHeaders` for `aes128gcm`: ES256 JWT
+/// (`{typ:JWT, alg:ES256}` - `{aud, exp: now+12h, sub}`) signed with the
+/// raw 32-byte private scalar, signature in JOSE `r || s` form.
+pub fn build_vapid_jwt(
+    config: &VapidConfig,
+    audience: &str,
+    now_seconds: u64,
+) -> Result<String, PushDeliveryError> {
+    if audience.is_empty() || !validate_vapid_subject(&config.subject) {
+        return Err(PushDeliveryError::InvalidVapidConfig);
+    }
+    // Both keys are validated exactly like `setVapidDetails` does.
+    decode_vapid_key(&config.public_key, 65)?;
+    let private_bytes = decode_vapid_key(&config.private_key, 32)?;
+    let signing_key = EcdsaSigningKey::from_slice(&private_bytes)
+        .map_err(|_| PushDeliveryError::InvalidVapidConfig)?;
+
+    let header = r#"{"typ":"JWT","alg":"ES256"}"#;
+    let claims = format!(
+        "{{\"aud\":{},\"exp\":{},\"sub\":{}}}",
+        serde_json::to_string(audience).unwrap_or_default(),
+        now_seconds.saturating_add(12 * 60 * 60),
+        serde_json::to_string(&config.subject).unwrap_or_default(),
+    );
+    let signing_input = format!(
+        "{}.{}",
+        b64url_encode(header.as_bytes()),
+        b64url_encode(claims.as_bytes())
+    );
+    let signature: p256::ecdsa::Signature = signing_key.sign(signing_input.as_bytes());
+    let signature_bytes = signature.to_bytes();
+    Ok(format!(
+        "{signing_input}.{}",
+        b64url_encode(&signature_bytes)
+    ))
+}
+
+fn hkdf_expand_with_salt(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) {
+    let hkdf = Hkdf::<Sha256>::new(Some(salt), ikm);
+    hkdf.expand(info, out)
+        .expect("HKDF-SHA256 expansion to the requested length cannot fail");
+}
+
+/// OS-random P-256 sender scalar, drawn through `Uuid::new_v4` (the same
+/// OS-RNG source the at-rest IV generation relies on) with rejection of
+/// out-of-range scalars.
+fn random_p256_secret() -> [u8; 32] {
+    loop {
+        let mut bytes = [0u8; 32];
+        bytes[..16].copy_from_slice(&Uuid::new_v4().into_bytes());
+        bytes[16..].copy_from_slice(&Uuid::new_v4().into_bytes());
+        if P256SecretKey::from_slice(&bytes).is_ok() {
+            return bytes;
+        }
+    }
+}
+
+fn random_salt() -> [u8; 16] {
+    Uuid::new_v4().into_bytes()
+}
+
+/// `http_ece` `aes128gcm` encryption (RFC 8188/8291) exactly as the Node
+/// `http_ece` 1.2.0 `encrypt()` with `version: 'aes128gcm'` performs it for
+/// web-push 3.6.7:
+///
+/// * shared secret = ECDH(sender private, subscription `p256dh`);
+/// * `secret = HKDF(auth_secret, shared, "WebPush: info\0" ||
+///   receiver_pub || sender_pub, 32)`;
+/// * `PRK = HKDF-Extract(salt, secret)`; CEK/NONCE are HKDF-Expand outputs
+///   over `"Content-Encoding: aes128gcm\0"` / `"Content-Encoding: nonce\0"`;
+/// * body = `salt(16) || rs=4096 BE || keyid_len(65) || sender_pub ||
+///   records`, each record being the next `rs - 17` plaintext bytes plus a
+///   `0x01`/`0x02` delimiter encrypted with AES-128-GCM under
+///   `nonce_base XOR counter` (counter in the last 6 nonce bytes), tag
+///   appended by the AEAD.
+///
+/// The sender private key and salt are parameters so tests can pin the
+/// Node-produced vector; production callers go through
+/// [`build_web_push_request`], which draws both from the OS RNG.
+pub fn encrypt_web_push_payload(
+    p256dh_b64: &str,
+    auth_b64: &str,
+    payload: &[u8],
+    sender_private: &[u8; 32],
+    salt: &[u8; 16],
+) -> Result<Vec<u8>, PushDeliveryError> {
+    // web-push encryption-helper guards: 65-byte public key, auth >= 16.
+    let receiver_pub_bytes = decode_b64url(p256dh_b64)?;
+    if receiver_pub_bytes.len() != 65 {
+        return Err(PushDeliveryError::InvalidSubscription);
+    }
+    let receiver_public = P256PublicKey::from_sec1_bytes(&receiver_pub_bytes)
+        .map_err(|_| PushDeliveryError::InvalidSubscription)?;
+    let auth_bytes = decode_b64url(auth_b64)?;
+    if auth_bytes.len() < 16 {
+        return Err(PushDeliveryError::InvalidSubscription);
+    }
+    let sender_secret =
+        P256SecretKey::from_slice(sender_private).map_err(|_| PushDeliveryError::Crypto)?;
+    let sender_pub = sender_secret.public_key().to_sec1_bytes();
+    let sender_pub_bytes: &[u8] = &sender_pub;
+
+    let shared = p256::ecdh::diffie_hellman(
+        &sender_secret.to_nonzero_scalar(),
+        receiver_public.as_affine(),
+    );
+    let mut info = Vec::with_capacity(16 + 65 + 65);
+    info.extend_from_slice(b"WebPush: info\0");
+    info.extend_from_slice(&receiver_pub_bytes);
+    info.extend_from_slice(sender_pub_bytes);
+    let mut secret = [0u8; 32];
+    hkdf_expand_with_salt(&auth_bytes, shared.raw_secret_bytes(), &info, &mut secret);
+
+    let mut key = [0u8; 16];
+    hkdf_expand_with_salt(salt, &secret, b"Content-Encoding: aes128gcm\0", &mut key);
+    let mut nonce_base = [0u8; 12];
+    hkdf_expand_with_salt(salt, &secret, b"Content-Encoding: nonce\0", &mut nonce_base);
+
+    const RECORD_SIZE: usize = 4096;
+    const OVERHEAD: usize = 1 + 16; // delimiter + GCM tag
+    let cipher = Aes128Gcm::new_from_slice(&key).map_err(|_| PushDeliveryError::Crypto)?;
+
+    let mut out = Vec::with_capacity(21 + sender_pub_bytes.len() + payload.len() + 34);
+    out.extend_from_slice(salt);
+    out.extend_from_slice(&(RECORD_SIZE as u32).to_be_bytes());
+    out.push(sender_pub_bytes.len() as u8);
+    out.extend_from_slice(sender_pub_bytes);
+
+    let capacity = RECORD_SIZE - OVERHEAD;
+    let chunks: Vec<&[u8]> = if payload.is_empty() {
+        vec![&[]]
+    } else {
+        payload.chunks(capacity).collect()
+    };
+    let last_index = chunks.len() - 1;
+    for (counter, chunk) in chunks.iter().enumerate() {
+        let mut record_plain = Vec::with_capacity(chunk.len() + 1);
+        record_plain.extend_from_slice(chunk);
+        record_plain.push(if counter == last_index { 2 } else { 1 });
+        let mut nonce = nonce_base;
+        let tail = u64::from_be_bytes([
+            0, 0, nonce[6], nonce[7], nonce[8], nonce[9], nonce[10], nonce[11],
+        ]) ^ counter as u64;
+        nonce[6..12].copy_from_slice(&tail.to_be_bytes()[2..]);
+        let sealed = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &record_plain,
+                    aad: &[],
+                },
+            )
+            .map_err(|_| PushDeliveryError::Crypto)?;
+        out.extend_from_slice(&sealed);
+    }
+    Ok(out)
+}
+
+/// A validated Web Push subscription (`endpoint` + `keys.p256dh`/`auth`).
+#[derive(Debug, Clone)]
+pub struct WebPushSubscriptionKeys {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+}
+
+/// Parse the decrypted stored payload like the TS test route's
+/// `JSON.parse` + web-push subscription shape: string `endpoint` and
+/// string `keys.p256dh` / `keys.auth` are all required.
+pub fn parse_web_subscription_json(json: &str) -> Option<WebPushSubscriptionKeys> {
+    let parsed: serde_json::Value = serde_json::from_str(json).ok()?;
+    let subscription = parsed.as_object()?;
+    Some(WebPushSubscriptionKeys {
+        endpoint: subscription.get("endpoint")?.as_str()?.to_owned(),
+        p256dh: subscription
+            .get("keys")?
+            .as_object()?
+            .get("p256dh")?
+            .as_str()?
+            .to_owned(),
+        auth: subscription
+            .get("keys")?
+            .as_object()?
+            .get("auth")?
+            .as_str()?
+            .to_owned(),
+    })
+}
+
+/// TS payload `JSON.stringify({ title, body, notificationId, url })` in
+/// that key order.
+pub fn web_push_payload_json(title: &str, body: &str, notification_id: &str, url: &str) -> String {
+    format!(
+        "{{\"title\":{},\"body\":{},\"notificationId\":{},\"url\":{}}}",
+        serde_json::to_string(title).unwrap_or_default(),
+        serde_json::to_string(body).unwrap_or_default(),
+        serde_json::to_string(notification_id).unwrap_or_default(),
+        serde_json::to_string(url).unwrap_or_default(),
+    )
+}
+
+/// web-push `generateRequestDetails` + `getVapidHeaders` for `aes128gcm`
+/// with the TS options (`TTL: 86400`, `urgency: 'high'`): encrypted body,
+/// `Authorization: vapid t=<jwt>, k=<publicKey>`, no `Crypto-Key` header
+/// (that is only used by the legacy `aesgcm` encoding).
+pub fn build_web_push_request(
+    config: &VapidConfig,
+    subscription: &WebPushSubscriptionKeys,
+    payload: &[u8],
+    now_seconds: u64,
+) -> Result<BuiltHttpRequest, PushDeliveryError> {
+    let audience = vapid_audience(&subscription.endpoint)?;
+    let jwt = build_vapid_jwt(config, &audience, now_seconds)?;
+    let body = encrypt_web_push_payload(
+        &subscription.p256dh,
+        &subscription.auth,
+        payload,
+        &random_p256_secret(),
+        &random_salt(),
+    )?;
+    Ok(BuiltHttpRequest {
+        url: subscription.endpoint.clone(),
+        headers: vec![
+            ("TTL".to_owned(), WEB_PUSH_TTL_SECONDS.to_string()),
+            ("Content-Length".to_owned(), body.len().to_string()),
+            (
+                "Content-Type".to_owned(),
+                "application/octet-stream".to_owned(),
+            ),
+            ("Content-Encoding".to_owned(), "aes128gcm".to_owned()),
+            (
+                "Authorization".to_owned(),
+                format!("vapid t={jwt}, k={}", config.public_key),
+            ),
+            ("Urgency".to_owned(), WEB_PUSH_URGENCY.to_owned()),
+        ],
+        body,
+    })
+}
+
+/// web-push/lib response handling: 2xx resolves, anything else rejects
+/// with `statusCode`, which TS maps to `web_push_<statusCode>`.
+pub fn classify_web_push_status(status: u16) -> Option<String> {
+    if (200..=299).contains(&status) {
+        None
+    } else {
+        Some(format!("web_push_{status}"))
+    }
+}
+
+/// TS `TRANSIENT_ERROR_CODES` (the one-retry set).
+pub fn is_transient_web_push_error(error_code: &str) -> bool {
+    matches!(
+        error_code,
+        "web_push_429" | "web_push_500" | "web_push_502" | "web_push_503" | "web_push_failed"
+    )
+}
+
+/// The FCM service account, exactly as TS `fcm.ts` resolves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FcmServiceAccount {
+    pub project_id: String,
+    pub client_email: String,
+    pub private_key_pem: String,
+}
+
+/// TS `getFirebaseApp` outcome before initialization: missing, ready, or a
+/// config error whose errorCode already has the TS `fcm_config_error…`
+/// shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FcmConfig {
+    Missing,
+    Ready(FcmServiceAccount),
+    ConfigError(String),
+}
+
+fn normalize_firebase_private_key(value: &str) -> String {
+    value.replace("\\n", "\n")
+}
+
+/// A non-empty string field from parsed JSON, `project_id`/`projectId`
+/// style (TS checks `typeof === 'string'` then non-empty, without trim).
+fn service_account_field(
+    object: &serde_json::Map<String, serde_json::Value>,
+    snake: &str,
+    camel: &str,
+) -> Option<String> {
+    object
+        .get(snake)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            object
+                .get(camel)
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+        })
+        .map(ToOwned::to_owned)
+}
+
+fn fcm_config_error(message: &str) -> FcmConfig {
+    // TS: `fcm_config_error:${error.message.slice(0, 120)}`.
+    FcmConfig::ConfigError(format!(
+        "fcm_config_error:{}",
+        message.chars().take(120).collect::<String>()
+    ))
+}
+
+/// TS service-account resolution over explicit env values (env reads
+/// delegate here): `FIREBASE_SERVICE_ACCOUNT_JSON` (raw `{` JSON or
+/// standard-base64 JSON) first, then the split
+/// `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY`
+/// vars. A malformed JSON blob is a config error (TS `JSON.parse` throw);
+/// missing fields fall through to the split vars, then to `Missing`.
+/// Private keys have literal `\n` sequences turned into real newlines.
+pub fn fcm_service_account_from_values(
+    service_account_json: Option<&str>,
+    project_id: Option<&str>,
+    client_email: Option<&str>,
+    private_key: Option<&str>,
+) -> FcmConfig {
+    if let Some(raw) = service_account_json.and_then(trimmed_string) {
+        let json_text: String = if raw.starts_with('{') {
+            raw
+        } else {
+            match STANDARD.decode(&raw).or_else(|_| URL_SAFE.decode(&raw)) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(error) => return fcm_config_error(&error.to_string()),
+            }
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&json_text) {
+            Ok(value) => value,
+            Err(error) => return fcm_config_error(&error.to_string()),
+        };
+        if let Some(object) = parsed.as_object()
+            && let (Some(project), Some(email), Some(key)) = (
+                service_account_field(object, "project_id", "projectId"),
+                service_account_field(object, "client_email", "clientEmail"),
+                service_account_field(object, "private_key", "privateKey"),
+            )
+        {
+            return FcmConfig::Ready(FcmServiceAccount {
+                project_id: project,
+                client_email: email,
+                private_key_pem: normalize_firebase_private_key(&key),
+            });
+        }
+        // TS returns null from the JSON reader here and falls through.
+    }
+
+    let (Some(project), Some(email), Some(key)) = (
+        project_id.and_then(trimmed_string),
+        client_email.and_then(trimmed_string),
+        private_key.and_then(trimmed_string),
+    ) else {
+        return FcmConfig::Missing;
+    };
+    FcmConfig::Ready(FcmServiceAccount {
+        project_id: project,
+        client_email: email,
+        private_key_pem: normalize_firebase_private_key(&key),
+    })
+}
+
+impl FcmServiceAccount {
+    pub fn from_env() -> FcmConfig {
+        let read = |name: &str| std::env::var(name).ok();
+        fcm_service_account_from_values(
+            read("FIREBASE_SERVICE_ACCOUNT_JSON").as_deref(),
+            read("FIREBASE_PROJECT_ID").as_deref(),
+            read("FIREBASE_CLIENT_EMAIL").as_deref(),
+            read("FIREBASE_PRIVATE_KEY").as_deref(),
+        )
+    }
+}
+
+fn parse_rsa_private_key(pem: &str) -> Result<rsa::RsaPrivateKey, PushDeliveryError> {
+    // Firebase service-account keys are PKCS#8 ("BEGIN PRIVATE KEY"); the
+    // PKCS#1 ("BEGIN RSA PRIVATE KEY") spelling is accepted as a fallback,
+    // matching what firebase-admin's cert() accepts.
+    rsa::RsaPrivateKey::from_pkcs8_pem(pem)
+        .or_else(|_| {
+            use rsa::pkcs1::DecodeRsaPrivateKey;
+            rsa::RsaPrivateKey::from_pkcs1_pem(pem)
+        })
+        .map_err(|_| PushDeliveryError::InvalidServiceAccount)
+}
+
+/// google-auth-library service-account JWT for the OAuth2 token exchange:
+/// RS256, `iss`/`sub` = client email, `aud` = token endpoint,
+/// `scope` = firebase.messaging, `[iat, iat + 3600]`.
+pub fn build_fcm_oauth_jwt(
+    account: &FcmServiceAccount,
+    now_seconds: u64,
+) -> Result<String, PushDeliveryError> {
+    let private_key = parse_rsa_private_key(&account.private_key_pem)?;
+    let signing_key = rsa::pkcs1v15::SigningKey::<Sha256>::new(private_key);
+    let header = r#"{"alg":"RS256","typ":"JWT"}"#;
+    let claims = format!(
+        "{{\"iss\":{},\"scope\":{},\"aud\":{},\"exp\":{},\"iat\":{},\"sub\":{}}}",
+        serde_json::to_string(&account.client_email).unwrap_or_default(),
+        serde_json::to_string(FCM_SCOPE).unwrap_or_default(),
+        serde_json::to_string(FCM_OAUTH_TOKEN_URL).unwrap_or_default(),
+        now_seconds.saturating_add(3600),
+        now_seconds,
+        serde_json::to_string(&account.client_email).unwrap_or_default(),
+    );
+    let signing_input = format!(
+        "{}.{}",
+        b64url_encode(header.as_bytes()),
+        b64url_encode(claims.as_bytes())
+    );
+    let signature: rsa::pkcs1v15::Signature = signing_key.sign(signing_input.as_bytes());
+    let signature_bytes = signature.to_bytes();
+    Ok(format!(
+        "{signing_input}.{}",
+        b64url_encode(&signature_bytes)
+    ))
+}
+
+/// The OAuth2 form POST google-auth-library makes for a service-account
+/// JWT assertion (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`).
+pub fn build_fcm_oauth_token_request(assertion_jwt: &str) -> BuiltHttpRequest {
+    BuiltHttpRequest {
+        url: FCM_OAUTH_TOKEN_URL.to_owned(),
+        headers: vec![(
+            "Content-Type".to_owned(),
+            "application/x-www-form-urlencoded".to_owned(),
+        )],
+        body: format!(
+            "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={assertion_jwt}"
+        )
+        .into_bytes(),
+    }
+}
+
+/// Parse the OAuth2 token reply. Any failure (non-2xx, malformed JSON,
+/// missing `access_token`) collapses to TS's `fcm_failed` fallback: the
+/// google-auth-library errors that reach TS's `readFcmErrorCode` here have
+/// no firebase `messaging/…` code.
+pub fn parse_fcm_access_token(status: u16, body: &str) -> Result<String, String> {
+    if !(200..=299).contains(&status) {
+        return Err(FCM_FAILED.to_owned());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| FCM_FAILED.to_owned())?;
+    parsed
+        .get("access_token")
+        .and_then(serde_json::Value::as_str)
+        .filter(|token| !token.is_empty())
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| FCM_FAILED.to_owned())
+}
+
+/// FCM HTTP v1 `messages:send` request with the exact message shape TS
+/// builds for firebase-admin `messaging.send`. The caller attaches the
+/// `Authorization: Bearer …` header from the OAuth2 exchange.
+pub fn build_fcm_message_request(
+    account: &FcmServiceAccount,
+    token: &str,
+    title: &str,
+    body: &str,
+    notification_id: &str,
+    url: &str,
+) -> BuiltHttpRequest {
+    let payload = serde_json::json!({
+        "message": {
+            "token": token,
+            "notification": {"title": title, "body": body},
+            "data": {"notificationId": notification_id, "url": url},
+            "android": {
+                "priority": "high",
+                "notification": {"tag": notification_id},
+            },
+        }
+    });
+    BuiltHttpRequest {
+        url: format!(
+            "https://fcm.googleapis.com/v1/projects/{}/messages:send",
+            account.project_id
+        ),
+        headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+        body: payload.to_string().into_bytes(),
+    }
+}
+
+/// firebase-admin server->client messaging code map
+/// (`MESSAGING_SERVER_TO_CLIENT_CODE` inlined to the client codes it
+/// resolves to), so classified codes match what TS returns.
+fn fcm_client_code(server_code: &str) -> &'static str {
+    match server_code {
+        "InvalidParameters" | "INVALID_ARGUMENT" => "messaging/invalid-argument",
+        "MismatchSenderId" | "SENDER_ID_MISMATCH" | "PERMISSION_DENIED" => {
+            "messaging/mismatched-credential"
+        }
+        "Unavailable" | "UNAVAILABLE" => "messaging/server-unavailable",
+        "InternalServerError" | "INTERNAL" => "messaging/internal-error",
+        "InvalidRegistration" => "messaging/invalid-registration-token",
+        "NotRegistered" | "UNREGISTERED" | "NOT_FOUND" => {
+            "messaging/registration-token-not-registered"
+        }
+        "InvalidPackageName" => "messaging/invalid-package-name",
+        "MessageTooBig" => "messaging/payload-size-limit-exceeded",
+        "InvalidDataKey" => "messaging/invalid-data-payload-key",
+        "InvalidTtl" => "messaging/invalid-options",
+        "DeviceMessageRateExceeded" => "messaging/device-message-rate-exceeded",
+        "TopicsMessageRateExceeded" => "messaging/topics-message-rate-exceeded",
+        "RESOURCE_EXHAUSTED" | "QUOTA_EXCEEDED" => "messaging/message-rate-exceeded",
+        "InvalidApnsCredential"
+        | "APNS_AUTH_ERROR"
+        | "UNAUTHENTICATED"
+        | "THIRD_PARTY_AUTH_ERROR" => "messaging/third-party-auth-error",
+        _ => "messaging/unknown-error",
+    }
+}
+
+/// firebase-admin `createFirebaseError` mapping for an HTTP v1 reply:
+/// JSON errors resolve through the FcmError detail / gRPC status string,
+/// non-JSON replies map by HTTP status. TS's `readFcmErrorCode` then
+/// surfaces the resulting `messaging/…` code verbatim.
+pub fn classify_fcm_response(status: u16, body: &str) -> Option<String> {
+    if (200..=299).contains(&status) {
+        return None;
+    }
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(error) = parsed.get("error")
+    {
+        let server_code: Option<String> = if let Some(text) = error.as_str() {
+            Some(text.to_owned())
+        } else {
+            error
+                .get("details")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|details| {
+                    details.iter().find_map(|detail| {
+                        (detail.get("@type").and_then(serde_json::Value::as_str)
+                            == Some("type.googleapis.com/google.firebase.fcm.v1.FcmError"))
+                        .then(|| detail.get("errorCode"))
+                        .and_then(|code| code.and_then(serde_json::Value::as_str))
+                        .map(ToOwned::to_owned)
+                    })
+                })
+                .or_else(|| {
+                    error
+                        .get("status")
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
+                .or_else(|| {
+                    error
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
+        };
+        return Some(
+            server_code
+                .as_deref()
+                .map(fcm_client_code)
+                .unwrap_or("messaging/unknown-error")
+                .to_owned(),
+        );
+    }
+    Some(
+        match status {
+            400 => "messaging/invalid-argument",
+            401 | 403 => "messaging/authentication-error",
+            500 => "messaging/internal-error",
+            503 => "messaging/server-unavailable",
+            _ => "messaging/unknown-error",
+        }
+        .to_owned(),
+    )
 }
