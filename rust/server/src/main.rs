@@ -4,6 +4,7 @@ mod api;
 mod auth_http;
 mod members_http;
 mod notes_http;
+mod password_reset;
 mod preview;
 
 use axum::{
@@ -47,6 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     account_profile::routes()
                         .layer(DefaultBodyLimit::max(account_profile::REQUIRED_BODY_LIMIT)),
                 )
+                .merge(password_reset::routes())
                 .merge(preview::routes())
                 .with_state(pool),
         );

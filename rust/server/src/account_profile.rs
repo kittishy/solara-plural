@@ -914,10 +914,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(
-            body,
-            json!({"success": false, "error": "Unauthorized"})
-        );
+        assert_eq!(body, json!({"success": false, "error": "Unauthorized"}));
 
         let payload = json!({"name": "Cee", "avatarMode": "emoji"}).to_string();
         let (status, body) = body_json(
@@ -927,9 +924,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(
-            body,
-            json!({"success": false, "error": "Unauthorized"})
-        );
+        assert_eq!(body, json!({"success": false, "error": "Unauthorized"}));
     }
 }

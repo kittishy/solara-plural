@@ -14,3 +14,7 @@ solara-auth = { path = "../auth" }
 solara-store = { path = "../store" }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio-rustls"] }
 serde_json = "1"
+bcrypt = "0.17"
+rand = "0.8"
+sha2 = "0.10"
+lettre = { version = "0.11", features = ["smtp-transport", "builder", "rustls-tls"] }

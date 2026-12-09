@@ -36,6 +36,15 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<sqlx::Error> for ApiError {
+    fn from(_: sqlx::Error) -> Self {
+        Self(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Service Unavailable".into(),
+        )
+    }
+}
+
 impl From<StatusCode> for ApiError {
     fn from(status: StatusCode) -> Self {
         Self(
