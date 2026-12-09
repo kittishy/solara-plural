@@ -7,7 +7,7 @@ Referência: commit `022bbe6`. O inventário abaixo identifica superfícies do p
 | Fluxo | Cenários a demonstrar com dados sintéticos | Estado de paridade integral | Evidência (commit + comando + saída) |
 |---|---|---|
 | Sessão e conta | Cadastro e login com credenciais antigas, expiração, logout, e-mail de recuperação para caixa local, token vencido ou usado, alteração de tipo e exclusão. Registrar se sessões pré-corte sobrevivem. | Pendente | — |
-| Início e membros | Nome longo, sem avatar, 500 membros, busca sem acentos, arquivar, campos personalizados, abrir perfil e voltar ao filtro/posição. | Pendente | — |
+| Início e membros | Nome longo, sem avatar, 500 membros, busca sem acentos, filtro de registros arquivados, campos personalizados, abrir perfil e voltar ao filtro/posição. | Pendente | — |
 | Frente | Duas sessões leem o mesmo estado. A primeira muda membros e papéis; a segunda recebe conflito e mantém o rascunho. Repetir em duas abas, após erro de rede e com edição retroativa em fuso local. | Pendente | — |
 | Notas | Criar privada, editar audiência, fixar A, substituir por B, desafixar A em aba antiga sem remover B, excluir B e abrir Início. Segunda conta não lê nem altera a nota. Prévia oculta no aparelho volta a recolher em segundo plano. | Pendente | — |
 | Amizades e compartilhamento | Convite, aceitação, revogação, níveis por membro e por amigo, bloqueio, perfil de singlet, acesso por URL antiga após revogação. | Pendente | — |

@@ -1,4 +1,5 @@
 mod limits;
+pub mod registration;
 mod session;
 
 pub use session::{COOKIE_NAME, SessionToken, expired_cookie, session_digest};

@@ -26,4 +26,5 @@ fn require_record(value: &Value) -> Result<&serde_json::Map<String, Value>, Stri
         .as_object()
         .ok_or_else(|| "JSON payload must be an object".to_string())
 }
+pub mod members;
 pub mod search;

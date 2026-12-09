@@ -3,7 +3,7 @@
 Fonte: `lib/db/schema.ts` atual (30 tabelas) + SQL do Rust (`rust/**/*.rs`, `rust/auth/sql/sessions.sql`).
 
 ## Decisões que este documento prepara (aprovar na F0 do `MIGRATION_PLAN.md`)
-1. **Quem é o dono do schema** durante e depois da transição: Drizzle continua gerando migrações, ou o Rust (sqlx-migrate) assume? O journal do Drizzle está quebrado (`ISSUE-013` no `UPDATE_PLAN.md`) — reconciliar **antes** de qualquer escrita nova.
+1. **Quem é o dono do schema** durante e depois da transição: Drizzle continua gerando migrações, ou o Rust (sqlx-migrate) assume? Na branch, Drizzle continua proprietário do esquema de referência. Testar o journal ativo de PostgreSQL e o SQL manual de hardening em banco descartável. O histórico Turso é arquivado.
 2. **Escrita simultânea:** enquanto Next e Rust coexistirem, os dois escrevem no mesmo banco. Regra: todo acesso escopado por `system_id`; nenhuma tabela muda de tipo/coluna sem os dois lados compatíveis.
 3. **Tipos traiçoeiros já mapeados:** `is_private` é inteiro (0/1) em `system_notes`; timestamps TS naive-UTC vs `timestamptz` no Rust (`now() AT TIME ZONE 'UTC'`); IDs são UUID/texto conforme a tabela.
 4. **`rust_sessions` é nova e aditiva** (some fácil no rollback); nenhuma tabela atual é renomeada/removida pela migração.

@@ -11,10 +11,16 @@ on:
       - "rust/**"
       - ".github/workflows/rust.yml"
 
+permissions:
+  contents: read
+
 jobs:
   quality:
     name: fmt, clippy & test
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
     services:
       postgres:
         image: postgres:16-alpine
@@ -37,10 +43,10 @@ jobs:
           toolchain: "1.94.1"
           components: rustfmt, clippy
       - name: Format
-        run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+        run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --manifest-path rust/Cargo.toml --workspace
-      - name: Test (Postgres, opt-in no código via #[ignore])
-        run: cargo test --manifest-path rust/Cargo.toml -p solara-auth -p solara-store -- --ignored
+        run: cargo test --locked --workspace
+      - name: PostgreSQL integration tests
+        run: cargo test --locked --workspace -- --ignored

@@ -37,7 +37,7 @@ Codex) e a trocas de modelo sem perda de contexto — protocolo completo em
   CI Rust (fmt/clippy/test) em `.github/workflows/rust.yml`.
 - Postgres descartável versionado (compose) + seeds sintéticas; testes
   `#[ignore]` de `auth`/`store` rodando contra ele no CI.
-- Reconciliar o journal do Drizzle (`ISSUE-013`) **antes** de escrita nova.
+- Reaplicar o journal PostgreSQL ativo e o SQL histórico de hardening em banco descartável. O incidente do journal Turso arquivado não exige alterar migrações de produção.
 - **Saída:** CI verde; `cargo test --workspace` passa em ambiente limpo.
 - **Rollback:** nada em produção tocado ainda.
 
@@ -52,7 +52,7 @@ descartável com senhas bcrypt antigas (login de usuário pré-corte).
 
 Rotas: members CRUD, custom-fields CRUD; telas `/members`, `/members/new`,
 `/members/[id]`, `/members/[id]/edit`, `/settings/custom-fields`.
-Depende de: F1. Saída: busca sem acentos e arquivar/reativar validados (≥500 membros nos testes).
+Depende de: F1. Saída: busca sem acentos e exclusão de registros já arquivados da lista ativa validadas (≥500 membros nos testes).
 
 ## F3 — Frente completa
 

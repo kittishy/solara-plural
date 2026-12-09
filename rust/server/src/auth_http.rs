@@ -1,3 +1,5 @@
+#[path = "register.rs"]
+mod register;
 use axum::{
     Json, Router,
     extract::{ConnectInfo, DefaultBodyLimit, State},
@@ -81,6 +83,7 @@ async fn logout(
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
+        .route("/api/register", post(register::register))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
         .layer(DefaultBodyLimit::max(16 * 1024))

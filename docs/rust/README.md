@@ -8,7 +8,7 @@ Ponto único de entrada. Nada aqui é "pronto para trocar" até a matriz da
 0. `HANDOFF.md` — estado vivo: retomar sempre por aqui (nunca pela memória do chat).
 0b. `EXECUTION.md` — economia de tokens, unidades de sessão, pausa/limites e handoff entre modelos.
 1. `AUDIT.md` — estado real, cobertura e bloqueadores (só a seção da fatia, não inteiro).
-2. `ADR-0001-rust-target.md` — arquitetura alvo (**proposta**: executar só após aprovação).
+2. `ADR-0001-rust-target.md` — arquitetura alvo (alvo full-stack autorizado na branch).
 3. `MIGRATION_PLAN.md` — fases, fatias, critérios de saída e rollback por fatia.
 4. `API_CONTRACT.md` — inventário das 43 rotas + template para fechar o contrato de cada fatia.
 5. `DATA_COMPAT.md` — as 30 tabelas, posse do schema e regras de escrita simultânea.

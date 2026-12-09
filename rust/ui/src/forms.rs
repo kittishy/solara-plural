@@ -20,6 +20,7 @@ pub struct NoteDraft {
     pub content: String,
     pub private: bool,
     pub pinned: bool,
+    pub was_pinned: bool,
 }
 
 impl Default for NoteDraft {
@@ -30,6 +31,7 @@ impl Default for NoteDraft {
             content: String::new(),
             private: true,
             pinned: false,
+            was_pinned: false,
         }
     }
 }
@@ -150,6 +152,7 @@ pub fn render_editor_page(
             <h1>{page_title}</h1>
             {message.map(|text| view! { <p role="alert">{text}</p> })}
             <form class="editor" method="post" action=path>
+                <input type="hidden" name="was_pinned" value=draft.was_pinned.to_string()/>
                 <label for="note-title">{f.title}</label>
                 <input id="note-title" name="title" maxlength="200" value=draft.title/>
                 <label for="note-category">{f.category}</label>
