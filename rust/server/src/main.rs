@@ -2,16 +2,22 @@ mod account_deletion;
 mod account_profile;
 mod account_type;
 mod api;
+mod assetlinks_http;
 mod auth_http;
+mod cron_http;
 mod custom_fields_http;
 mod export_http;
 mod friends_http;
+mod front_history_http;
 mod front_http;
+mod import_http;
 mod members_http;
 mod notes_http;
 mod notifications_http;
+mod notifications_stream_http;
 mod password_reset;
 mod preview;
+mod push_tokens_http;
 mod sharing_http;
 
 use axum::{
@@ -63,6 +69,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .merge(notifications_http::routes())
                 .merge(sharing_http::routes())
                 .merge(friends_http::routes())
+                .merge(import_http::routes())
+                .merge(front_history_http::routes())
+                .merge(cron_http::routes())
+                .merge(assetlinks_http::routes())
+                .merge(push_tokens_http::routes())
+                .merge(notifications_stream_http::routes())
                 .merge(preview::routes())
                 .with_state(pool),
         );

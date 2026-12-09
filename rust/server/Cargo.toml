@@ -6,7 +6,8 @@ publish = false
 
 [dependencies]
 axum = "0.8"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+futures-core = "0.3"
 serde = { version = "1", features = ["derive"] }
 solara-ui = { path = "../ui" }
 solara-domain = { path = "../domain" }
