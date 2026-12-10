@@ -38,11 +38,8 @@
 //!
 //! Skipped (not special-cased by TS middleware/config, or owned elsewhere):
 //! - `/.well-known/assetlinks.json`: already served by `assetlinks_http.rs`.
-//! - `/icons/*.png`, `favicon.ico`, `/_next/static/*`: binary/build assets;
-//!   serve the `public/` directory (or its deployed copy) from the origin
-//!   or CDN instead of embedding bytes here. Note the SW precache uses
-//!   `cache.addAll`, so a 404 on any precached URL (icons included) rejects
-//!   the whole precache step (caught in the SW, install still proceeds).
+//! - The manifest icons are bundled from `server/assets/icons`, mirrored
+//!   from `public/icons` so standalone deployments can precache them.
 //! - Security headers from `next.config.mjs` `headers()` (CSP, HSTS, ...):
 //!   a global-middleware concern for the orchestrator, not per-file here.
 //!   `next.config.mjs`/`vercel.json` set no `Cache-Control` for shell files;
@@ -410,6 +407,7 @@ const OFFLINE_HTML: &str = concat!(
 pub fn routes() -> Router<PgPool> {
     Router::new()
         .route("/manifest.json", get(manifest_json))
+        .route("/icons/{filename}", get(manifest_icon))
         .route("/service-worker.js", get(service_worker_js))
         .route("/offline.html", get(offline_html))
         // Redirect-only entry points (see module docs): `/` and `/login`
@@ -716,6 +714,17 @@ fn shell_response(body: &'static str, content_type: &'static str) -> Response {
         HeaderValue::from_static("public, max-age=0, must-revalidate"),
     );
     (StatusCode::OK, headers, body).into_response()
+}
+
+async fn manifest_icon(axum::extract::Path(filename): axum::extract::Path<String>) -> Response {
+    let bytes: &'static [u8] = match filename.as_str() {
+        "icon-192.png" => include_bytes!("../assets/icons/icon-192.png"),
+        "icon-512.png" => include_bytes!("../assets/icons/icon-512.png"),
+        "maskable-512.png" => include_bytes!("../assets/icons/maskable-512.png"),
+        "apple-touch-icon.png" => include_bytes!("../assets/icons/apple-touch-icon.png"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
 }
 
 /// GET /manifest.json — exact `public/manifest.json` bytes.
@@ -1046,6 +1055,28 @@ mod tests {
         assert!(SERVICE_WORKER_JS.contains("url.searchParams.has('_rsc')"));
         assert!(!SERVICE_WORKER_JS.contains("RUNTIME_CACHE"));
         assert!(OFFLINE_HTML.contains("Seus dados privados não ficam salvos nesta tela."));
+    }
+
+    #[tokio::test]
+    async fn manifest_icons_are_pngs_on_the_full_router() {
+        use tower::ServiceExt;
+
+        let app = crate::app(crate::lazy_pool("postgres://localhost:1/test").unwrap());
+        let manifest: serde_json::Value = serde_json::from_str(MANIFEST_JSON).unwrap();
+        for icon in manifest["icons"].as_array().unwrap() {
+            let uri = icon["src"].as_str().unwrap();
+            let request = Request::builder()
+                .uri(uri)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
     }
 
     #[tokio::test]
