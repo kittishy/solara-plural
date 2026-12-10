@@ -62,3 +62,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build image
         run: docker build --file rust/Dockerfile --tag solara-server:ci rust/
+      - name: Verify the shipped binary serves HTTP
+        run: |
+          docker run --detach --name solara-smoke --publish 127.0.0.1:8000:8000 \
+            --env PORT=8000 solara-server:ci
+          trap 'docker logs solara-smoke; docker rm --force solara-smoke >/dev/null' EXIT
+          for attempt in {1..30}; do
+            if status=$(curl --silent --max-time 2 --output /tmp/solara-health --write-out '%{http_code}' http://127.0.0.1:8000/health); then
+              test "$status" = 200 && printf ok | cmp -s - /tmp/solara-health && exit 0
+            fi
+            sleep 1
+          done
+          exit 1
