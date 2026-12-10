@@ -11,13 +11,14 @@ use axum::{
 use serde_json::{Map, Value, json};
 use solara_store::push_tokens::{
     BuiltHttpRequest, FCM_FAILED, FCM_NOT_CONFIGURED, FcmConfig, FcmServiceAccount,
-    PushCryptoSecrets, PushTokenError, StoredPushToken, VapidConfig, WEB_PUSH_FAILED,
-    WEB_PUSH_NOT_CONFIGURED, WEB_PUSH_RETRY_DELAY_MS, WebPushSubscriptionKeys,
-    build_fcm_message_request, build_fcm_oauth_jwt, build_fcm_oauth_token_request,
-    build_web_push_request, classify_fcm_response, classify_web_push_status, find_active_token,
-    insert_delivery, insert_test_notification, is_transient_web_push_error, now_unix_seconds,
-    parse_fcm_access_token, parse_web_subscription_json, register_native_token, register_web_token,
-    revoke_native_token, revoke_token_by_id, revoke_web_token, web_push_payload_json,
+    PushCryptoSecrets, PushDeliveryError, PushTokenError, StoredPushToken, VapidConfig,
+    WEB_PUSH_ENDPOINT_BLOCKED, WEB_PUSH_FAILED, WEB_PUSH_NOT_CONFIGURED, WEB_PUSH_RETRY_DELAY_MS,
+    WebPushSubscriptionKeys, build_fcm_message_request, build_fcm_oauth_jwt,
+    build_fcm_oauth_token_request, build_web_push_request, classify_fcm_response,
+    classify_web_push_status, find_active_token, insert_delivery, insert_test_notification,
+    is_transient_web_push_error, now_unix_seconds, parse_fcm_access_token,
+    parse_web_subscription_json, register_native_token, register_web_token, revoke_native_token,
+    revoke_token_by_id, revoke_web_token, web_push_payload_json,
 };
 use sqlx::PgPool;
 use std::time::Duration;
@@ -39,6 +40,10 @@ use std::time::Duration;
 /// `fcm_not_configured` / `fcm_config_error:…` / `messaging/…` /
 /// `fcm_failed`, revoke on `web_push_404|410` and on
 /// `messaging/registration-token-not-registered|invalid-registration-token`.
+/// MJ-2 deviations (deliberate, see `docs/rust/SECURITY_REVIEW.md`): a
+/// stored endpoint that is not an allowlisted push-service host over HTTPS
+/// fails per-device with `web_push_endpoint_blocked` and is never POSTed
+/// to, and the HTTP client never follows redirects (see `http_client`).
 const TEST_PUSH_TITLE: &str = "Solara";
 const TEST_PUSH_BODY: &str = "Tudo certo! Suas notificações estão ativas. 🌟";
 const TEST_PUSH_URL: &str = "/notifications";
@@ -196,6 +201,12 @@ async fn register_web(
         "web"
     };
 
+    // MJ-2 deliberate choice: registration accepts the endpoint exactly
+    // like TS `readSubscription` (any non-empty trimmed string) and stores
+    // it unvalidated, preserving registration parity. SSRF validation
+    // happens at delivery time instead: the store's
+    // `build_web_push_request` allowlist blocks non-push hosts before any
+    // network call, surfacing `web_push_endpoint_blocked` per device.
     let secrets = PushCryptoSecrets::from_env();
     let saved = register_web_token(
         &pool,
@@ -563,10 +574,29 @@ async fn record_delivery<T: DeliveryItem>(
 
 /// One bounded HTTPS client for the provider round-trips. The 10s timeout
 /// only bounds a hung endpoint; TS sets no explicit timeout.
+///
+/// Redirects are never followed (`Policy::none()`, MJ-2): the TS web-push
+/// library sends via Node's raw `https.request`, which does not follow
+/// redirects either — a 3xx response rejects there with its status code
+/// (→ `web_push_<status>` here via `classify_web_push_status`), exactly
+/// the outcome with redirects disabled. Following them would let a
+/// push-service response bounce the signed POST to an arbitrary internal
+/// URL. This client is shared with the FCM calls below, whose fixed
+/// Google hosts also stop following redirects as a side effect; those
+/// endpoints do not redirect in practice, and a 3xx there now fails
+/// closed instead of silently following.
 fn http_client() -> reqwest::Client {
+    // The redirect policy is re-applied in the fallback builder too, so a
+    // builder failure can never silently restore follow-redirects.
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
+        .or_else(|_| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+        })
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
@@ -628,6 +658,12 @@ async fn send_web_push(
                 // No HTTP status (network/timeout): TS https error path.
                 Err(_) => SendResult::failure(WEB_PUSH_FAILED),
             },
+            // MJ-2: endpoint outside the push-service allowlist — no
+            // request was built or sent. Distinct per-device code, not in
+            // the transient retry set, and never revokes the token.
+            Err(PushDeliveryError::EndpointBlocked) => {
+                SendResult::failure(WEB_PUSH_ENDPOINT_BLOCKED)
+            }
             // VAPID/subscription validation or encryption failure: TS
             // `sendOnePushMessage` catch without `statusCode`.
             Err(_) => SendResult::failure(WEB_PUSH_FAILED),

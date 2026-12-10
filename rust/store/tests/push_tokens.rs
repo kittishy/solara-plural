@@ -1,10 +1,11 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use solara_store::push_tokens::{
-    FcmConfig, FcmServiceAccount, PushCryptoSecrets, VapidConfig, build_fcm_message_request,
-    build_fcm_oauth_jwt, build_fcm_oauth_token_request, build_vapid_jwt, build_web_push_request,
-    classify_fcm_response, classify_web_push_status, decrypt_push_subscription,
-    encrypt_push_subscription, encrypt_web_push_payload, fcm_service_account_from_values,
-    find_active_token, hash_push_endpoint, insert_delivery, insert_test_notification,
+    FcmConfig, FcmServiceAccount, PushCryptoError, PushCryptoSecrets, PushDeliveryError,
+    PushTokenError, VapidConfig, build_fcm_message_request, build_fcm_oauth_jwt,
+    build_fcm_oauth_token_request, build_vapid_jwt, build_web_push_request, classify_fcm_response,
+    classify_web_push_status, decrypt_push_subscription, encrypt_push_subscription,
+    encrypt_web_push_payload, fcm_service_account_from_values, find_active_token,
+    hash_push_endpoint, insert_delivery, insert_test_notification, is_allowed_web_push_endpoint,
     is_transient_web_push_error, parse_web_subscription_json, register_native_token,
     register_web_token, revoke_native_token, revoke_token_by_id, revoke_web_token,
     vapid_config_from_values, web_push_payload_json,
@@ -82,30 +83,57 @@ fn decrypts_ts_legacy_v1_and_v2_vectors() {
 }
 
 #[test]
-fn plain_fallback_is_dev_only_and_still_decrypts_with_a_secret() {
+fn encrypt_without_any_secret_always_fails_closed() {
+    // MJ-3: no secret candidates -> error in EVERY environment. The old
+    // dev-only `plain.…` write fallback (and its production-only throw)
+    // is gone; registration surfaces this as the generic 500 path.
+    for candidate in [
+        PushCryptoSecrets::default(),
+        PushCryptoSecrets {
+            production: true,
+            ..PushCryptoSecrets::default()
+        },
+        PushCryptoSecrets {
+            push_subscription_secret: Some(String::new()),
+            integrations_token_secret: Some(String::new()),
+            nextauth_secret: Some(String::new()),
+            ..PushCryptoSecrets::default()
+        },
+    ] {
+        let error = candidate
+            .encrypt_push_subscription(SUBSCRIPTION_JSON)
+            .unwrap_err();
+        assert!(
+            matches!(error, PushCryptoError::NoSecret),
+            "expected NoSecret, got {error:?}"
+        );
+        assert!(error.to_string().contains("no encryption secret"));
+    }
+}
+
+#[test]
+fn legacy_plain_rows_still_decrypt_read_only() {
+    // MJ-3 removes WRITING `plain.…` rows, but rows the TS/dev fallback
+    // already wrote must keep decrypting — with and without a secret now
+    // configured (the pre-existing read compatibility).
     let no_secret = PushCryptoSecrets::default();
-    let stored = no_secret
+    assert_eq!(
+        no_secret
+            .decrypt_push_subscription(TS_PLAIN_VECTOR)
+            .unwrap(),
+        SUBSCRIPTION_JSON
+    );
+    assert_eq!(
+        secrets()
+            .decrypt_push_subscription(TS_PLAIN_VECTOR)
+            .unwrap(),
+        SUBSCRIPTION_JSON
+    );
+    // And with a secret configured, new writes are never plaintext.
+    let stored = secrets()
         .encrypt_push_subscription(SUBSCRIPTION_JSON)
         .unwrap();
-    assert_eq!(stored, TS_PLAIN_VECTOR);
-    assert_eq!(
-        no_secret.decrypt_push_subscription(&stored).unwrap(),
-        SUBSCRIPTION_JSON
-    );
-    // Legacy plaintext rows keep working once a secret exists (TS test).
-    assert_eq!(
-        secrets().decrypt_push_subscription(&stored).unwrap(),
-        SUBSCRIPTION_JSON
-    );
-
-    let production = PushCryptoSecrets {
-        production: true,
-        ..PushCryptoSecrets::default()
-    };
-    let error = production
-        .encrypt_push_subscription(SUBSCRIPTION_JSON)
-        .unwrap_err();
-    assert!(error.to_string().contains("no encryption secret"));
+    assert!(stored.starts_with("enc."), "{stored}");
 }
 
 #[test]
@@ -434,6 +462,56 @@ async fn push_tokens_are_encrypted_idempotent_revocable_and_owner_scoped()
     assert_eq!(attempts, 1);
     assert_eq!(sent_at, None);
 
+    // MJ-3: registration without any secret fails closed (Crypto error,
+    // surfaced to clients as the generic 500) and writes nothing — for
+    // both web and native tokens, in production or not.
+    for no_secret in [
+        PushCryptoSecrets::default(),
+        PushCryptoSecrets {
+            production: true,
+            ..PushCryptoSecrets::default()
+        },
+    ] {
+        let error = register_web_token(
+            &pool,
+            &no_secret,
+            "owner",
+            "https://fcm.googleapis.com/fcm/send/never-stored",
+            "x",
+            "y",
+            "web",
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, PushTokenError::Crypto(PushCryptoError::NoSecret)),
+            "expected Crypto(NoSecret), got {error:?}"
+        );
+        let error = register_native_token(
+            &pool,
+            &no_secret,
+            "owner",
+            "never-stored-native-token-123",
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, PushTokenError::Crypto(PushCryptoError::NoSecret)),
+            "expected Crypto(NoSecret), got {error:?}"
+        );
+    }
+    assert!(
+        raw_token(
+            &pool,
+            "owner",
+            &hash_push_endpoint("https://fcm.googleapis.com/fcm/send/never-stored"),
+        )
+        .await
+        .is_err()
+    );
+
     Ok(())
 }
 
@@ -661,7 +739,9 @@ fn web_push_request_headers_and_body_match_ts() {
         subject: "mailto:test@example.com".to_owned(),
     };
     let subscription = solara_store::push_tokens::WebPushSubscriptionKeys {
-        endpoint: "https://push.example/abc?x=1".to_owned(),
+        // MJ-2: the builder only accepts allowlisted push-service hosts;
+        // the placeholder `push.example` endpoint used before is blocked.
+        endpoint: "https://fcm.googleapis.com/fcm/send/abc?x=1".to_owned(),
         p256dh: RECEIVER_PUB_B64.to_owned(),
         auth: AUTH_B64.to_owned(),
     };
@@ -669,7 +749,7 @@ fn web_push_request_headers_and_body_match_ts() {
     assert_eq!(payload, WEB_PUSH_PAYLOAD);
     let request =
         build_web_push_request(&config, &subscription, payload.as_bytes(), 1_700_000_000).unwrap();
-    assert_eq!(request.url, "https://push.example/abc?x=1");
+    assert_eq!(request.url, "https://fcm.googleapis.com/fcm/send/abc?x=1");
     assert_eq!(request.header("TTL"), Some("86400"));
     assert_eq!(request.header("Urgency"), Some("high"));
     assert_eq!(request.header("Content-Encoding"), Some("aes128gcm"));
@@ -684,6 +764,105 @@ fn web_push_request_headers_and_body_match_ts() {
         manual_decrypt_aes128gcm(&request.body),
         WEB_PUSH_PAYLOAD.as_bytes()
     );
+}
+
+#[test]
+fn web_push_endpoint_allowlist_accepts_only_known_push_hosts_over_https() {
+    // MJ-2 allow table: the three exact browser push hosts plus the
+    // Windows `*.notify.windows.com` suffix.
+    for allowed in [
+        "https://fcm.googleapis.com/fcm/send/abc123",
+        "https://updates.push.services.mozilla.com/wpush/v2/xyz",
+        "https://web.push.apple.com/QWERTY123",
+        "https://wn.notify.windows.com/w/?token=abc",
+        "https://dm.notify.windows.com/w/?token=abc",
+        "https://a.b.notify.windows.com/w/?token=abc",
+        "https://fcm.googleapis.com:443/fcm/send/abc",
+        "https://fcm.googleapis.com:8443/fcm/send/abc",
+        "HTTPS://FCM.GOOGLEAPIS.COM/fcm/send/abc",
+        "https://fcm.googleapis.com",
+    ] {
+        assert!(is_allowed_web_push_endpoint(allowed), "allow: {allowed}");
+    }
+
+    // Deny table: lookalikes, wrong scheme, userinfo tricks, IP literals,
+    // unknown hosts, and malformed authorities all fail closed.
+    for blocked in [
+        // Lookalike / sibling hosts.
+        "https://fcm.googleapis.com.evil.example/fcm/send/x",
+        "https://evilfcm.googleapis.com/fcm/send/x",
+        "https://sub.fcm.googleapis.com/fcm/send/x",
+        "https://updates.push.services.mozilla.com.evil.example/x",
+        "https://web.push.apple.com.evil.example/x",
+        "https://wn.notify.windows.com.evil.example/x",
+        "https://notify.windows.com/w/?token=abc",
+        "https://fcm.googleapis.com./fcm/send/x",
+        "https://push.example/abc",
+        // Wrong or missing scheme.
+        "http://fcm.googleapis.com/fcm/send/x",
+        "ftp://fcm.googleapis.com/fcm/send/x",
+        "//fcm.googleapis.com/fcm/send/x",
+        "fcm.googleapis.com/fcm/send/x",
+        "https:fcm.googleapis.com/fcm/send/x",
+        // Userinfo tricks (any `@` in the authority is rejected).
+        "https://fcm.googleapis.com@evil.example/x",
+        "https://evil.example@fcm.googleapis.com/x",
+        "https://user:pass@fcm.googleapis.com/x",
+        // IP literals: loopback, metadata link-local, private, IPv6.
+        "https://127.0.0.1/fcm/send/x",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.5/x",
+        "https://192.168.1.1/x",
+        "https://[::1]/x",
+        "https://[2606:4700:4700::1111]/x",
+        // Malformed authorities / encodings.
+        "https:///fcm/send/x",
+        "https://fcm.googleapis.com:0/x",
+        "https://fcm.googleapis.com:99999/x",
+        "https://fcm.googleapis.com:abc/x",
+        "https://fcm.googleapis.com:443:443/x",
+        "https://fcm%2egoogleapis.com/x",
+        "https://fcm.googleapis.com\\@evil.example/x",
+        " https://fcm.googleapis.com/fcm/send/x",
+        "https://fcm.googleapis.com/fcm/send/x y",
+        "",
+        "not a url",
+    ] {
+        assert!(!is_allowed_web_push_endpoint(blocked), "block: {blocked}");
+    }
+}
+
+#[test]
+fn web_push_builder_blocks_non_allowlisted_endpoints_before_building() {
+    // MJ-2: the builder refuses to even build a request for a blocked
+    // endpoint; the server maps this variant to the per-device
+    // `web_push_endpoint_blocked` code (no network call happens).
+    let config = VapidConfig {
+        public_key: VAPID_PUB_B64.to_owned(),
+        private_key: VAPID_PRIV_B64.to_owned(),
+        subject: "mailto:test@example.com".to_owned(),
+    };
+    for endpoint in [
+        "https://push.example/abc",
+        "http://fcm.googleapis.com/fcm/send/x",
+        "https://fcm.googleapis.com.evil.example/fcm/send/x",
+        "https://169.254.169.254/latest/meta-data/",
+    ] {
+        let subscription = solara_store::push_tokens::WebPushSubscriptionKeys {
+            endpoint: endpoint.to_owned(),
+            p256dh: RECEIVER_PUB_B64.to_owned(),
+            auth: AUTH_B64.to_owned(),
+        };
+        let error =
+            build_web_push_request(&config, &subscription, b"{}", 1_700_000_000).unwrap_err();
+        assert!(
+            matches!(error, PushDeliveryError::EndpointBlocked),
+            "endpoint {endpoint}: expected EndpointBlocked, got {error:?}"
+        );
+    }
+    assert!(!solara_store::push_tokens::is_transient_web_push_error(
+        solara_store::push_tokens::WEB_PUSH_ENDPOINT_BLOCKED
+    ));
 }
 
 #[test]

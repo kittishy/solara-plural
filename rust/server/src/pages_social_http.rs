@@ -1063,7 +1063,8 @@ async fn save_privacy(
     check_origin(&headers)?;
     owner(&pool, &headers, &locale).await?;
     let hidden = form.hide_previews.as_deref() == Some("true");
-    let cookie = format!("{HIDE_PREVIEWS_COOKIE}={hidden}; Path=/; Max-Age=31536000; SameSite=Lax");
+    let cookie =
+        format!("{HIDE_PREVIEWS_COOKIE}={hidden}; Path=/; Secure; Max-Age=31536000; SameSite=Lax");
     let value = HeaderValue::from_str(&cookie)
         .map_err(|_| PageError::Status(StatusCode::INTERNAL_SERVER_ERROR))?;
     let mut response = Redirect::to(&format!("/{locale}/settings/privacy")).into_response();

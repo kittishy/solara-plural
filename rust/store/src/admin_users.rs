@@ -433,6 +433,7 @@ pub async fn patch_user(
                 .filter(|r| !r.is_empty())
                 .unwrap_or("Suspenso pelo administrador")
                 .to_owned();
+            let mut tx = pool.begin().await?;
             sqlx::query(
                 "UPDATE systems
                  SET suspended_at = now() AT TIME ZONE 'UTC', suspended_reason = $2,
@@ -441,8 +442,16 @@ pub async fn patch_user(
             )
             .bind(&account_id)
             .bind(&resolved_reason)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
+            // MJ-1: suspension also deletes the target's sessions in the
+            // same transaction, so unsuspending cannot resurrect tokens
+            // issued before the suspension. Unsuspend restores nothing.
+            sqlx::query("DELETE FROM rust_sessions WHERE system_id = $1")
+                .bind(&account_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
             record_audit(
                 pool,
                 &admin,

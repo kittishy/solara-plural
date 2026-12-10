@@ -10,6 +10,62 @@ async fn count(pool: &sqlx::PgPool, sql: &str) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(sql).fetch_one(pool).await
 }
 
+/// Pure `authorize_cron` behaviour (MN-1 constant-time compare): correct
+/// secrets pass at any length/content, and wrong, truncated, extended or
+/// differently-cased secrets are refused — including inputs whose length
+/// differs from the expected `Bearer {secret}` value.
+#[test]
+fn authorize_cron_constant_time_matching() {
+    for (header, secret) in [
+        ("Bearer s3cret", "s3cret"),
+        ("Bearer x", "x"),
+        ("Bearer a b c", "a b c"),
+        ("Bearer sécrèt-🔑", "sécrèt-🔑"),
+        ("Bearer  ", " "),
+    ] {
+        assert_eq!(
+            authorize_cron(Some(header), Some(secret)),
+            CronAuthorization::Authorized,
+            "header={header:?} secret={secret:?}"
+        );
+    }
+    for (header, secret) in [
+        ("Bearer s3creX", "s3cret"),  // same length, last byte differs
+        ("Bearer S3CRET", "s3cret"),  // case differs
+        ("Bearer s3cre", "s3cret"),   // header shorter than secret
+        ("Bearer s3cretX", "s3cret"), // header longer than secret
+        ("Bearer s3cret-with-extra-suffix-padding", "s3cret"),
+        ("Bearer x", "s3cret-longer"), // secret longer than header
+        ("Bearer s3cret", "s3cret-longer"),
+        ("Bearer ", "s3cret"),        // prefix only
+        ("", "s3cret"),               // empty header
+        ("Bearer s3cret ", "s3cret"), // trailing space
+        ("Bearer  s3cret", "s3cret"), // double space
+        ("s3cret", "s3cret"),         // no prefix
+        ("Bearer sécrèt-🔑x", "sécrèt-🔑"),
+        ("Bearer sécrèt-", "sécrèt-🔑"),
+    ] {
+        assert_eq!(
+            authorize_cron(Some(header), Some(secret)),
+            CronAuthorization::Unauthorized,
+            "header={header:?} secret={secret:?}"
+        );
+    }
+    // Fail-closed when unconfigured, regardless of the header.
+    assert_eq!(
+        authorize_cron(Some("Bearer s3cret"), None),
+        CronAuthorization::SecretNotConfigured
+    );
+    assert_eq!(
+        authorize_cron(Some("Bearer s3cret"), Some("")),
+        CronAuthorization::SecretNotConfigured
+    );
+    assert_eq!(
+        authorize_cron(None, Some("s3cret")),
+        CronAuthorization::Unauthorized
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires SOLARA_TEST_DATABASE_URL for a disposable PostgreSQL database"]
 async fn maintenance_purges_due_rows_is_idempotent_and_refuses_bad_cron_auth()
@@ -112,6 +168,19 @@ async fn maintenance_purges_due_rows_is_idempotent_and_refuses_bad_cron_auth()
     );
     assert_eq!(
         authorize_cron(Some("bearer s3cret"), Some("s3cret")),
+        CronAuthorization::Unauthorized
+    );
+    // Length mismatches (MN-1): compared without early exit, still refused.
+    assert_eq!(
+        authorize_cron(Some("Bearer s3cre"), Some("s3cret")),
+        CronAuthorization::Unauthorized
+    );
+    assert_eq!(
+        authorize_cron(Some("Bearer s3cretX"), Some("s3cret")),
+        CronAuthorization::Unauthorized
+    );
+    assert_eq!(
+        authorize_cron(Some("Bearer x"), Some("s3cret-longer")),
         CronAuthorization::Unauthorized
     );
     assert_eq!(

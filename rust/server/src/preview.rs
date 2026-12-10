@@ -444,17 +444,26 @@ fn reset_email_configured() -> bool {
         .all(|key| std::env::var(key).is_ok_and(|v| !v.is_empty()))
 }
 
-fn reset_base_url(headers: &HeaderMap) -> String {
-    if let Ok(url) = std::env::var("NEXTAUTH_URL")
-        && !url.trim().is_empty()
-    {
-        return url.trim_end_matches('/').to_owned();
+/// Public base URL for reset links. Never derived from the request
+/// `Host` header (MJ-4): an attacker-supplied Host would poison the
+/// emailed link with the reset token. Precedence: `NEXTAUTH_URL`, then
+/// `SOLARA_PUBLIC_URL`, then the loopback default.
+fn reset_base_url() -> String {
+    reset_base_url_from(
+        std::env::var("NEXTAUTH_URL").ok().as_deref(),
+        std::env::var("SOLARA_PUBLIC_URL").ok().as_deref(),
+    )
+}
+
+fn reset_base_url_from(nextauth_url: Option<&str>, solara_public_url: Option<&str>) -> String {
+    for url in [nextauth_url, solara_public_url] {
+        if let Some(url) = url
+            && !url.trim().is_empty()
+        {
+            return url.trim().trim_end_matches('/').to_owned();
+        }
     }
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("127.0.0.1:39180");
-    format!("http://{host}")
+    "http://127.0.0.1:39180".to_owned()
 }
 
 /// Same plain-text body as the TS mailer / `password_reset::deliver`.
@@ -534,7 +543,6 @@ struct ForgotForm {
 async fn request_reset(
     pool: &PgPool,
     ip: IpAddr,
-    headers: &HeaderMap,
     locale: &str,
     raw_email: &str,
 ) -> ResetRequestOutcome {
@@ -609,7 +617,7 @@ async fn request_reset(
     }
     let reset_url = format!(
         "{}/{locale}/reset-password?token={}",
-        reset_base_url(headers),
+        reset_base_url(),
         raw_token
     );
     if !deliver_reset(&email, &reset_url).await {
@@ -630,7 +638,7 @@ async fn forgot_submit(
     // TS shows the generic "sent" state for unknown emails and malformed
     // addresses alike; only rate-limit / configuration failures re-render
     // the form (with the send-failed message).
-    match request_reset(&pool, peer.ip(), &headers, &locale, &form.email).await {
+    match request_reset(&pool, peer.ip(), &locale, &form.email).await {
         ResetRequestOutcome::Sent => Ok((
             StatusCode::OK,
             Html(render_forgot_password_page(
@@ -764,6 +772,12 @@ async fn confirm_reset(
         .bind(&system_id)
         .execute(&mut *tx)
         .await?;
+        // MJ-1: a password reset revokes every existing session, so a
+        // stolen token cannot survive the victim changing their password.
+        sqlx::query("DELETE FROM rust_sessions WHERE system_id = $1")
+            .bind(&system_id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await
     };
     if steps.await.is_err() {
@@ -1292,6 +1306,30 @@ mod tests {
         assert!(check_origin(&headers).is_err());
     }
 
+    #[test]
+    fn reset_base_url_never_uses_request_host() {
+        // NEXTAUTH_URL wins over SOLARA_PUBLIC_URL; trailing slash trimmed.
+        assert_eq!(
+            reset_base_url_from(Some("https://app.example/"), Some("https://public.example")),
+            "https://app.example"
+        );
+        // Empty/whitespace NEXTAUTH_URL falls through to SOLARA_PUBLIC_URL.
+        assert_eq!(
+            reset_base_url_from(Some("  "), Some("https://public.example/")),
+            "https://public.example"
+        );
+        assert_eq!(
+            reset_base_url_from(None, Some("https://public.example")),
+            "https://public.example"
+        );
+        // Neither set: loopback default, never a request-derived host.
+        assert_eq!(reset_base_url_from(None, None), "http://127.0.0.1:39180");
+        assert_eq!(
+            reset_base_url_from(Some(""), Some("")),
+            "http://127.0.0.1:39180"
+        );
+    }
+
     fn lazy_pool() -> PgPool {
         // Never queried: every test below exits before the first DB call.
         sqlx::postgres::PgPoolOptions::new()
@@ -1562,20 +1600,45 @@ mod tests {
             .await
             .unwrap();
         sqlx::raw_sql(
-            "CREATE TEMP TABLE systems (id text primary key, email text, password_hash text, updated_at timestamp);
+            "CREATE TEMP TABLE systems (id text primary key, email text, password_hash text, updated_at timestamp, account_type text, suspended_at timestamptz);
              CREATE TEMP TABLE password_reset_tokens (id text primary key, system_id text, token_hash text, expires_at timestamptz, used_at timestamptz, created_at timestamptz);
-             CREATE TEMP TABLE rate_limits (key text primary key, count int, reset_at timestamptz);",
+             CREATE TEMP TABLE rate_limits (key text primary key, count int, reset_at timestamptz);
+             CREATE TEMP TABLE rust_sessions (token_digest bytea, system_id text, expires_at timestamptz);",
         )
         .execute(&pool)
         .await
         .unwrap();
         let old_hash = bcrypt::hash("old-password", 4).unwrap();
-        sqlx::query("INSERT INTO systems (id, email, password_hash) VALUES ('a', 'a@example.test', $1), ('b', 'b@example.test', $2)")
+        sqlx::query("INSERT INTO systems (id, email, password_hash, account_type) VALUES ('a', 'a@example.test', $1, 'system'), ('b', 'b@example.test', $2, 'system')")
             .bind(&old_hash)
             .bind(&old_hash)
             .execute(&pool)
             .await
             .unwrap();
+        // Live sessions for both accounts (MJ-1): 'a' must be revoked by
+        // the confirm, 'b' (control) must survive untouched.
+        let session_a = "a".repeat(64);
+        let session_b = "b".repeat(64);
+        for (token, system_id) in [(&session_a, "a"), (&session_b, "b")] {
+            let digest = solara_auth::session_digest(token).unwrap();
+            sqlx::query(
+                "INSERT INTO rust_sessions (token_digest, system_id, expires_at)
+                 VALUES ($1, $2, now() + interval '30 days')",
+            )
+            .bind(digest.as_slice())
+            .bind(system_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let before_a = solara_auth::authenticate(&pool, &session_a)
+            .await
+            .ok()
+            .flatten();
+        assert_eq!(
+            before_a.map(|identity| identity.system_id),
+            Some("a".to_owned())
+        );
         let token = "a".repeat(43);
         sqlx::query(
             "INSERT INTO password_reset_tokens (id, system_id, token_hash, expires_at, created_at)
@@ -1606,6 +1669,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(other, old_hash);
+
+        // MJ-1: the confirm revoked every session of the reset account
+        // in the same transaction; the other account keeps its session.
+        assert!(
+            solara_auth::authenticate(&pool, &session_a)
+                .await
+                .ok()
+                .flatten()
+                .is_none()
+        );
+        let after_b = solara_auth::authenticate(&pool, &session_b)
+            .await
+            .ok()
+            .flatten();
+        assert_eq!(
+            after_b.map(|identity| identity.system_id),
+            Some("b".to_owned())
+        );
+        let rows: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM rust_sessions WHERE system_id = 'a'),
+                    (SELECT count(*) FROM rust_sessions WHERE system_id = 'b')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, (0, 1));
 
         // Reuse and unknown tokens are refused the same way.
         for reused in [token.clone(), "z".repeat(43)] {

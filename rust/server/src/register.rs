@@ -2,7 +2,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{ConnectInfo, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -17,9 +17,10 @@ fn failure(status: StatusCode, message: &str) -> Response {
 pub(super) async fn register(
     State(pool): State<PgPool>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match allow_attempt(&pool, peer.ip()).await {
+    match allow_attempt(&pool, super::client_ip(&headers, peer)).await {
         Ok(true) => (),
         Ok(false) => {
             return failure(
@@ -98,6 +99,7 @@ mod tests {
             register(
                 State(pool.clone()),
                 ConnectInfo(peer),
+                HeaderMap::new(),
                 Bytes::from_static(body.as_bytes()),
             )
         };

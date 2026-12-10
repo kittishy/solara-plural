@@ -23,9 +23,38 @@ pub fn authorize_cron(authorization: Option<&str>, secret: Option<&str>) -> Cron
         return CronAuthorization::SecretNotConfigured;
     };
     match authorization {
-        Some(header) if header == format!("Bearer {secret}") => CronAuthorization::Authorized,
+        Some(header) if bearer_header_matches(header, secret) => CronAuthorization::Authorized,
         _ => CronAuthorization::Unauthorized,
     }
+}
+
+/// Constant-time comparison of `header` against `Bearer {secret}`
+/// (MN-1): every byte position up to the longer of the two inputs is
+/// compared and differences are accumulated into `diff`, so a mismatch
+/// never short-circuits on the first differing byte. A length mismatch
+/// folds into `diff` and missing bytes compare as `0`, so shorter/longer
+/// inputs go through the same loop instead of an early return. The
+/// expected value is streamed (`Bearer ` prefix + secret bytes) rather
+/// than allocated with `format!` per request. Hand-rolled: no new
+/// dependency for one comparison.
+fn bearer_header_matches(header: &str, secret: &str) -> bool {
+    const PREFIX: &[u8] = b"Bearer ";
+    let header = header.as_bytes();
+    let secret = secret.as_bytes();
+    let expected_len = PREFIX.len() + secret.len();
+    let mut diff = header.len() ^ expected_len;
+    for i in 0..header.len().max(expected_len) {
+        let actual = if i < header.len() { header[i] } else { 0 };
+        let expected = if i < PREFIX.len() {
+            PREFIX[i]
+        } else if i < expected_len {
+            secret[i - PREFIX.len()]
+        } else {
+            0
+        };
+        diff |= usize::from(actual ^ expected);
+    }
+    diff == 0
 }
 
 /// The single maintenance instant for one cron run, mirroring the TS

@@ -39,6 +39,8 @@ async fn setup_pool() -> Result<PgPool, Box<dyn std::error::Error>> {
             id text primary key, actor_system_id text, actor_email text,
             action text, target_type text, target_id text, metadata text,
             created_at timestamp);
+        CREATE TEMP TABLE rust_sessions (
+            token_digest bytea primary key, system_id text, expires_at timestamptz);
         INSERT INTO systems (id, name, description, email, password_hash, account_type,
                              is_admin, suspended_at, suspended_reason,
                              deletion_requested_at, deletion_scheduled_for, created_at, updated_at) VALUES
@@ -276,6 +278,19 @@ async fn non_admin_is_refused_everywhere() -> Result<(), Box<dyn std::error::Err
 async fn admin_patches_suspension_and_audits() -> Result<(), Box<dyn std::error::Error>> {
     let pool = setup_pool().await?;
 
+    // MJ-1: live sessions for the target and a control account. Suspending
+    // must delete the target's sessions; unsuspending must not resurrect
+    // them, and the control account's session must survive throughout.
+    sqlx::query(
+        "INSERT INTO rust_sessions (token_digest, system_id, expires_at) VALUES
+             ($1, 'user-1', now() + interval '30 days'),
+             ($2, 'user-2', now() + interval '30 days')",
+    )
+    .bind(vec![1u8; 32])
+    .bind(vec![2u8; 32])
+    .execute(&pool)
+    .await?;
+
     // Suspend with an explicit reason: the reason is JS-trimmed and the
     // outcome carries it, mirroring `{ id, suspended: true, reason }`.
     let outcome = patch_user(&pool, ADMIN_ID, "user-1", Some(true), Some("  abusive  ")).await?;
@@ -289,6 +304,15 @@ async fn admin_patches_suspension_and_audits() -> Result<(), Box<dyn std::error:
     .fetch_one(&pool)
     .await?;
     assert_eq!(row, (true, "abusive".to_owned()));
+
+    // MJ-1: suspension revoked the target's sessions (only theirs).
+    let session_rows: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM rust_sessions WHERE system_id = 'user-1'),
+                (SELECT count(*) FROM rust_sessions WHERE system_id = 'user-2')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(session_rows, (0, 1));
 
     // Blank or absent reasons fall back to the TS default string.
     let outcome = patch_user(&pool, ADMIN_ID, "user-1", Some(true), Some("   ")).await?;
@@ -314,6 +338,13 @@ async fn admin_patches_suspension_and_audits() -> Result<(), Box<dyn std::error:
     .fetch_one(&pool)
     .await?;
     assert_eq!(row, (false, None));
+
+    // MJ-1: unsuspend does not resurrect the deleted sessions.
+    let target_sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM rust_sessions WHERE system_id = 'user-1'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(target_sessions, 0);
 
     // Self-suspension is refused and leaves the admin untouched.
     assert!(matches!(

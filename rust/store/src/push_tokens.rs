@@ -9,9 +9,11 @@
 //!   `solara-plural.push-subscription.v1`; random 12-byte IV.
 //! * Stored format `enc.<iv>.<tag>.<ciphertext>` with every segment
 //!   base64url *without* padding.
-//! * No secret at all: production (`NODE_ENV=production`) fails closed;
-//!   outside production the dev-only `plain.<base64url>` marker fallback is
-//!   stored, and `plain.` rows keep decrypting even once a secret exists.
+//! * No secret at all: encryption ALWAYS fails closed, in every
+//!   environment (MJ-3 in `docs/rust/SECURITY_REVIEW.md` — deliberate
+//!   deviation from the TS dev-only `plain.<base64url>` write fallback).
+//!   Legacy `plain.` rows written before this change still decrypt
+//!   (read-only compatibility); nothing new is ever written as `plain.`.
 //! * Legacy `v1.` / `v2.` rows written by `lib/integrations/token-crypto.ts`
 //!   still decrypt: `v2` is HKDF-SHA256 with salt/info
 //!   `solara-plural.integration-token.salt.v2` /
@@ -64,8 +66,8 @@ const TEST_NOTIFICATION_BODY: &str = "Tudo certo! Suas notificações estão ati
 
 #[derive(Debug)]
 pub enum PushCryptoError {
-    /// `NODE_ENV=production` and no encryption secret is configured (TS throw).
-    NoSecretInProduction,
+    /// No encryption secret is configured (always an error, any environment).
+    NoSecret,
     /// An encrypted payload was found but no decryption secret is configured.
     NoDecryptionSecret,
     /// Malformed `enc.<iv>.<tag>.<data>` payload.
@@ -80,9 +82,7 @@ pub enum PushCryptoError {
 impl fmt::Display for PushCryptoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
-            Self::NoSecretInProduction => {
-                "push-subscription-crypto: no encryption secret configured"
-            }
+            Self::NoSecret => "push-subscription-crypto: no encryption secret configured",
             Self::NoDecryptionSecret => {
                 "Encrypted push token found but no decryption secret available."
             }
@@ -196,12 +196,13 @@ impl PushCryptoSecrets {
     }
 
     pub fn encrypt_push_subscription(&self, json: &str) -> Result<String, PushCryptoError> {
-        let Some(secret) = self.push_candidate() else {
-            if self.production {
-                return Err(PushCryptoError::NoSecretInProduction);
-            }
-            return Ok(format!("plain.{}", URL_SAFE_NO_PAD.encode(json.as_bytes())));
-        };
+        // MJ-3: fail closed on a missing secret in EVERY environment. The TS
+        // version only threw under `NODE_ENV=production` and otherwise wrote
+        // a `plain.…` row; that silent plaintext downgrade is removed here.
+        // Callers surface this through the generic 500 path (never leak which
+        // secret is missing). Decrypting pre-existing `plain.` rows below is
+        // read-only compatibility and is unaffected.
+        let secret = self.push_candidate().ok_or(PushCryptoError::NoSecret)?;
 
         let key = hkdf_key(secret, PUSH_SALT, PUSH_INFO);
         // 12 fresh IV bytes per message. `Uuid::new_v4` draws from the OS
@@ -219,6 +220,9 @@ impl PushCryptoSecrets {
     }
 
     pub fn decrypt_push_subscription(&self, payload: &str) -> Result<String, PushCryptoError> {
+        // Legacy `plain.` rows (written by the old TS/dev fallback) remain
+        // readable so existing subscriptions keep working; MJ-3 only stops
+        // WRITING new plaintext rows (see `encrypt_push_subscription`).
         if let Some(b64) = payload.strip_prefix("plain.") {
             let bytes = decode_base64url(b64).map_err(|_| PushCryptoError::InvalidPayload)?;
             return String::from_utf8(bytes).map_err(|_| PushCryptoError::DecryptFailed);
@@ -677,6 +681,13 @@ pub const WEB_PUSH_NOT_CONFIGURED: &str = "web_push_not_configured";
 /// TS `web_push_failed`: request build/sign/encrypt/transport failure with
 /// no HTTP status code.
 pub const WEB_PUSH_FAILED: &str = "web_push_failed";
+/// MJ-2 (`docs/rust/SECURITY_REVIEW.md`): the stored endpoint is not an
+/// allowlisted Web Push service host over HTTPS, so no request is sent.
+/// Deliberate deviation from TS, which posts to whatever endpoint was
+/// registered; surfaced per-device in the usual `devices[]` entry and
+/// logged as the delivery `error_code`. Not transient, never retried,
+/// and does not revoke the token (only `web_push_404`/`410` do).
+pub const WEB_PUSH_ENDPOINT_BLOCKED: &str = "web_push_endpoint_blocked";
 /// TS `fcm_not_configured`: no service account in either env shape.
 pub const FCM_NOT_CONFIGURED: &str = "fcm_not_configured";
 /// TS `fcm_failed` fallback (auth exchange / transport / unparseable reply).
@@ -698,6 +709,8 @@ pub enum PushDeliveryError {
     InvalidSubscription,
     InvalidServiceAccount,
     Crypto,
+    /// MJ-2: endpoint failed the Web Push host allowlist; nothing is sent.
+    EndpointBlocked,
 }
 
 impl fmt::Display for PushDeliveryError {
@@ -707,6 +720,7 @@ impl fmt::Display for PushDeliveryError {
             Self::InvalidSubscription => "invalid push subscription",
             Self::InvalidServiceAccount => "invalid FCM service account",
             Self::Crypto => "push delivery cryptography failed",
+            Self::EndpointBlocked => "web push endpoint is not an allowlisted push service host",
         })
     }
 }
@@ -845,6 +859,98 @@ fn decode_vapid_key(value: &str, expected_len: usize) -> Result<Vec<u8>, PushDel
         return Err(PushDeliveryError::InvalidVapidConfig);
     }
     Ok(bytes)
+}
+
+/// Exact hosts of the known browser push services (MJ-2 allowlist).
+const WEB_PUSH_ALLOWED_HOSTS_EXACT: [&str; 3] = [
+    "fcm.googleapis.com",
+    "updates.push.services.mozilla.com",
+    "web.push.apple.com",
+];
+/// Windows push services live on arbitrary subdomains of this suffix
+/// (`wn.notify.windows.com`, `dm.notify.windows.com`, …); the bare suffix
+/// host itself is not a push endpoint and stays blocked.
+const WEB_PUSH_ALLOWED_HOST_SUFFIX: &str = ".notify.windows.com";
+
+/// MJ-2 SSRF gate for delivery: is `endpoint` an HTTPS URL on a known
+/// Web Push service host?
+///
+/// This is deliberately a strict subset of WHATWG URL parsing (the store
+/// crate has no URL dependency), failing closed on anything unusual:
+/// scheme must be `https` (case-insensitive), no whitespace/control or
+/// backslash anywhere, no userinfo (`@` in the authority is rejected
+/// outright, so `https://fcm.googleapis.com@evil.example/` tricks cannot
+/// smuggle a different real host past an eyeball check), the host must be
+/// plain ASCII dot-separated labels (no percent-encoding, no trailing
+/// dot, no empty labels, no IP literals — IPv4 is rejected explicitly and
+/// bracketed IPv6 never survives the port/charset checks), and an
+/// optional port must be numeric in `1..=65535`. The host must then match
+/// [`WEB_PUSH_ALLOWED_HOSTS_EXACT`] exactly or end with
+/// [`WEB_PUSH_ALLOWED_HOST_SUFFIX`] with a non-empty prefix. Lookalike
+/// hosts (`fcm.googleapis.com.evil.example`, subdomains of the exact
+/// hosts) never match.
+///
+/// Registration intentionally does NOT use this check: like TS
+/// `readSubscription`, registration accepts any non-empty endpoint string
+/// and stores it; the allowlist is enforced here, at delivery time, in
+/// [`build_web_push_request`] before any network call.
+pub fn is_allowed_web_push_endpoint(endpoint: &str) -> bool {
+    if endpoint.is_empty()
+        || endpoint
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return false;
+    }
+    let Some((scheme, rest)) = endpoint.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host_raw = match authority.split_once(':') {
+        Some((host, port)) => {
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            match port.parse::<u32>() {
+                Ok(value) if (1..=65535).contains(&value) => {}
+                _ => return false,
+            }
+            host
+        }
+        None => authority,
+    };
+    if host_raw.is_empty() || !host_raw.is_ascii() {
+        return false;
+    }
+    let host = host_raw.to_ascii_lowercase();
+    if host.starts_with('.') || host.ends_with('.') || host.contains("..") {
+        return false;
+    }
+    for label in host.split('.') {
+        if label.is_empty()
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+    }
+    // IP-literal denial, kept explicit so widening the allowlist later
+    // cannot silently start accepting address endpoints.
+    if host.split('.').count() == 4 && host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return false;
+    }
+    WEB_PUSH_ALLOWED_HOSTS_EXACT.contains(&host.as_str())
+        || (host.len() > WEB_PUSH_ALLOWED_HOST_SUFFIX.len()
+            && host.ends_with(WEB_PUSH_ALLOWED_HOST_SUFFIX))
 }
 
 /// `new URL(endpoint).protocol + '//' + new URL(endpoint).host` — the VAPID
@@ -1088,6 +1194,12 @@ pub fn build_web_push_request(
     payload: &[u8],
     now_seconds: u64,
 ) -> Result<BuiltHttpRequest, PushDeliveryError> {
+    // MJ-2: never build (let alone send) a request for a non-allowlisted
+    // endpoint. The stored endpoint is user-controlled; the server maps
+    // this variant to the per-device `web_push_endpoint_blocked` code.
+    if !is_allowed_web_push_endpoint(&subscription.endpoint) {
+        return Err(PushDeliveryError::EndpointBlocked);
+    }
     let audience = vapid_audience(&subscription.endpoint)?;
     let jwt = build_vapid_jwt(config, &audience, now_seconds)?;
     let body = encrypt_web_push_payload(

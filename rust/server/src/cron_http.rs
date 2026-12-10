@@ -24,6 +24,12 @@ fn elapsed_ms(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// Generic per-step error returned to the authorized cron caller (MN-2):
+/// raw sqlx errors can carry host/database details, so the detail goes to
+/// the server log only and the summary keeps the TS `{error, ms}` shape
+/// with this generic message.
+const STEP_ERROR: &str = "Database request failed";
+
 /// Mirror the TS `step` helper: run one maintenance step, record
 /// `{deleted, ms}` on success or `{error, ms}` on failure, and always let
 /// the remaining steps run — one failing table never blocks the others,
@@ -36,7 +42,10 @@ async fn step(
     let start = Instant::now();
     let value = match run.await {
         Ok(deleted) => json!({ "deleted": deleted, "ms": elapsed_ms(start) }),
-        Err(error) => json!({ "error": error.to_string(), "ms": elapsed_ms(start) }),
+        Err(error) => {
+            eprintln!("cron maintenance step {name} failed: {error}");
+            json!({ "error": STEP_ERROR, "ms": elapsed_ms(start) })
+        }
     };
     summary.insert(name.to_owned(), value);
 }
@@ -143,9 +152,10 @@ async fn maintenance(State(pool): State<PgPool>, headers: HeaderMap) -> Result<R
             ))
         }
         Err(error) => {
+            eprintln!("cron maintenance step avatarMetric failed: {error}");
             summary.insert(
                 "avatarMetric".to_owned(),
-                json!({ "error": error.to_string(), "ms": elapsed_ms(metric_start) }),
+                json!({ "error": STEP_ERROR, "ms": elapsed_ms(metric_start) }),
             );
             Ok(success(StatusCode::OK, json!({ "summary": summary })))
         }
