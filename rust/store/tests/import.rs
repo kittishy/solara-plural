@@ -315,5 +315,19 @@ async fn import_export_bundle_round_trips_into_the_session_owner()
         .await?;
     assert_eq!(b_name, "Beta One");
 
+    // A dependent write fails after members have already been inserted.
+    sqlx::query("ALTER TABLE system_notes ADD CHECK (system_id <> 'rollback-test')")
+        .execute(&pool)
+        .await?;
+    assert!(matches!(
+        import_bundle(&pool, "rollback-test", raw.as_bytes()).await,
+        Err(ImportError::Database(_))
+    ));
+    let partial: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM members WHERE system_id = 'rollback-test'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(partial, 0, "failed bundle left partially imported members");
+
     Ok(())
 }

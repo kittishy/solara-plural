@@ -2,7 +2,7 @@ use chrono::NaiveDateTime;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use solara_domain::trim_js;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use thiserror::Error;
 use uuid::Uuid;
@@ -638,15 +638,15 @@ fn remember_member_id(map: &mut HashMap<String, String>, member: &ImportedMember
 /// and social rows name other systems. Malformed rows are skipped silently,
 /// like malformed member entries in TS.
 async fn import_dependent_sections(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     system_id: &str,
     body: &Map<String, Value>,
     member_map: &HashMap<String, String>,
 ) -> Result<(), ImportError> {
-    import_custom_fields(pool, system_id, body, member_map).await?;
-    import_notes(pool, system_id, body, member_map).await?;
-    import_front_history(pool, system_id, body, member_map).await?;
-    import_external_links(pool, system_id, body, member_map).await?;
+    import_custom_fields(connection, system_id, body, member_map).await?;
+    import_notes(connection, system_id, body, member_map).await?;
+    import_front_history(connection, system_id, body, member_map).await?;
+    import_external_links(connection, system_id, body, member_map).await?;
     Ok(())
 }
 
@@ -678,7 +678,7 @@ fn flag_value(object: &Map<String, Value>, key: &str, fallback: i32) -> i32 {
 }
 
 async fn import_custom_fields(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     system_id: &str,
     body: &Map<String, Value>,
     member_map: &HashMap<String, String>,
@@ -727,7 +727,7 @@ async fn import_custom_fields(
             .bind(sort_order)
             .bind(timestamp_field(object, "createdAt"))
             .bind(timestamp_field(object, "updatedAt"))
-            .execute(pool)
+            .execute(&mut *connection)
             .await?;
             if let Some(old_id) = definition.get("id").and_then(Value::as_str) {
                 field_map.entry(old_id.to_owned()).or_insert(new_id);
@@ -763,7 +763,7 @@ async fn import_custom_fields(
             .bind(optional_string(object, "value"))
             .bind(timestamp_field(object, "createdAt"))
             .bind(timestamp_field(object, "updatedAt"))
-            .execute(pool)
+            .execute(&mut *connection)
             .await?;
         }
     }
@@ -771,7 +771,7 @@ async fn import_custom_fields(
 }
 
 async fn import_notes(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     system_id: &str,
     body: &Map<String, Value>,
     member_map: &HashMap<String, String>,
@@ -807,7 +807,7 @@ async fn import_notes(
         .bind(flag_value(object, "isPrivate", 1))
         .bind(timestamp_field(object, "createdAt"))
         .bind(timestamp_field(object, "updatedAt"))
-        .execute(pool)
+        .execute(&mut *connection)
         .await?;
     }
     Ok(())
@@ -838,7 +838,7 @@ fn remap_tiers_value(value: &Value, member_map: &HashMap<String, String>) -> Opt
 }
 
 async fn import_front_history(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     system_id: &str,
     body: &Map<String, Value>,
     member_map: &HashMap<String, String>,
@@ -874,14 +874,14 @@ async fn import_front_history(
         .bind(timestamp_field(object, "endedAt"))
         .bind(optional_string(object, "note"))
         .bind(timestamp_field(object, "createdAt"))
-        .execute(pool)
+        .execute(&mut *connection)
         .await?;
     }
     Ok(())
 }
 
 async fn import_external_links(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     system_id: &str,
     body: &Map<String, Value>,
     member_map: &HashMap<String, String>,
@@ -927,7 +927,7 @@ async fn import_external_links(
         .bind(timestamp_field(object, "lastSyncedAt"))
         .bind(timestamp_field(object, "createdAt"))
         .bind(timestamp_field(object, "updatedAt"))
-        .execute(pool)
+        .execute(&mut *connection)
         .await?;
     }
     Ok(())
@@ -948,9 +948,7 @@ async fn import_external_links(
 ///   `integrations.memberExternalLinks` sections, when present, are then
 ///   restored with fresh ids and references remapped to the new/existing
 ///   member and field ids. `system` and `social` are ignored.
-/// - Like TS there is no wrapping transaction: statements commit one by one,
-///   so a mid-import database error leaves earlier rows in place (callers
-///   see the error instead of a partial count).
+/// - All sections commit together. A database error rolls back the bundle.
 pub async fn import_bundle(
     pool: &PgPool,
     system_id: &str,
@@ -976,12 +974,13 @@ pub async fn import_bundle(
         return Ok(ImportSummary::default());
     }
 
+    let mut transaction = pool.begin().await?;
     let mut existing_full: Vec<ExistingMember> = sqlx::query_as(
         "SELECT id, name, pronouns, role, tags, description, avatar_url, color, notes
          FROM members WHERE system_id = $1 ORDER BY created_at ASC, id ASC",
     )
     .bind(system_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *transaction)
     .await?;
     let mut existing_for_dedupe: Vec<ExistingMember> = existing_full.clone();
 
@@ -1076,7 +1075,7 @@ pub async fn import_bundle(
             .bind(&updated_role)
             .bind(&updated_tags)
             .bind(&updated_notes)
-            .execute(pool)
+            .execute(&mut *transaction)
             .await?;
 
             updated_names.push(member.name.clone());
@@ -1129,7 +1128,7 @@ pub async fn import_bundle(
         .bind(&tags_json)
         .bind(present_value(&member.notes))
         .bind(archived_value(member.is_archived.as_ref()))
-        .execute(pool)
+        .execute(&mut *transaction)
         .await?;
 
         imported_names.push(member.name.clone());
@@ -1150,8 +1149,9 @@ pub async fn import_bundle(
     }
 
     if let Some(object) = body_object {
-        import_dependent_sections(pool, system_id, object, &member_map).await?;
+        import_dependent_sections(&mut transaction, system_id, object, &member_map).await?;
     }
+    transaction.commit().await?;
 
     Ok(ImportSummary {
         imported: imported_names.len(),
