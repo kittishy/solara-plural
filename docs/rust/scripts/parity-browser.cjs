@@ -10,16 +10,22 @@ const { Client } = require('../../../rust/target/browser-qa/node_modules/pg');
 // origin http://127.0.0.1:39180, synthetic accounts, screenshots outside the
 // repo. Every scenario is recorded independently (PASS/FAIL + evidence).
 //
-// MEASURED BLOCKER at HEAD (probes below): every SSR page carries
-// <meta name="referrer" content="no-referrer"> (rust/ui/src/lib.rs:173),
-// which makes Chromium send `Origin: null` on real form-button POSTs; the
-// server-side check_origin then answers 403 with an empty body, so no SSR
-// browser form can submit (bisected: removing the meta server-side makes
-// Chromium send the tuple Origin; removing it via JS does not). Each form
-// surface is probed with a real click and recorded FAIL with the captured
-// status/Origin. The same behaviors are then verified through in-page
-// fetch (JSON API and form-encoded SSR POSTs — fetch always sends the
-// tuple Origin and the browser cookie jar is honored), each labeled.
+// FIXED BLOCKERS (asserted as fixed behavior below, NOT as blockers):
+// 1) SSR pages now carry <meta name="referrer" content="same-origin">
+// (rust/ui/src/lib.rs:173), so Chromium sends the real tuple Origin on
+// form-button POSTs and check_origin accepts them (previously Origin
+// "null" -> 403 on every SSR form).
+// 2) The front form parses repeated member_id/member_order/member_tier
+// keys manually (rust/server/src/pages_front_http.rs parse_front_form),
+// so a real front save no longer 422s in the Form extractor.
+// Each former probe is now the REAL creation/action step itself (never
+// replayed via fetch-form afterwards — that replay caused duplicate-email
+// 409s and undefined ids): the probe asserts the fixed behavior (tuple
+// Origin + expected POST status: 303 redirect on success, 401 with pt-BR
+// copy on wrong credentials). Behaviors still exercised via in-page fetch
+// (JSON API / form-encoded POSTs, labeled) are only the ones with no SSR
+// button in this matrix (logout/re-login, pinned-note stale editor,
+// friends/sharing, JSON front CAS, notifications).
 const origin = 'http://127.0.0.1:39180';
 const shotsDir = path.join(process.env.TEMP || 'C:/Windows/Temp', 'solara-parity-shots');
 fs.mkdirSync(shotsDir, { recursive: true });
@@ -116,15 +122,21 @@ async function probeBrowserForm(page, act) {
   return { postStatus, postOrigin, postBody };
 }
 
-function assertFormBlocked({ postStatus, postOrigin, postBody }) {
-  // 403 = check_origin rejection (Origin: null). 422 = axum Form extractor
-  // rejection before the handler even runs (e.g. single member_id value).
-  // Either way the real browser form cannot complete, with Origin "null".
-  assert.ok(
-    (postStatus === 403 || postStatus === 422) && postOrigin === 'null',
-    `expected measured blocker (POST 403/422, Origin "null"), got POST ${postStatus}, Origin=${JSON.stringify(postOrigin)}, body=${JSON.stringify(postBody)}`,
+function assertBrowserPost({ postStatus, postOrigin, postBody }, expectedStatus, label) {
+  // Fixed behavior: tuple Origin (same-origin referrer meta) and the
+  // handler's real status (303 redirect on success, 401 on wrong creds).
+  // 403 (Origin "null") or 422 (extractor) here is a genuine FAIL.
+  const expected = Array.isArray(expectedStatus) ? expectedStatus : [expectedStatus];
+  assert.equal(
+    postOrigin,
+    origin,
+    `${label}: expected tuple Origin ${origin} (fixed same-origin meta), got Origin=${JSON.stringify(postOrigin)}, POST ${postStatus}, body=${JSON.stringify(postBody)}`,
   );
-  return `BLOCKER CONFIRMED: real form POST -> ${postStatus}, Origin=${JSON.stringify(postOrigin)}, body=${JSON.stringify(postBody)} (no-referrer meta rust/ui/src/lib.rs:173; check_origin/extractor)`;
+  assert.ok(
+    expected.includes(postStatus),
+    `${label}: expected POST ${expected.join('/')}, got POST ${postStatus}, Origin=${JSON.stringify(postOrigin)}, body=${JSON.stringify(postBody)}`,
+  );
+  return `${label}: real form POST -> ${postStatus}, Origin=${postOrigin} (tuple; fixed same-origin meta rust/ui/src/lib.rs:173)`;
 }
 
 async function hiddenValue(page, name) {
@@ -180,19 +192,28 @@ async function main() {
     pageB = await ctxB.newPage();
     pageB.setDefaultTimeout(15000);
 
-    // ---------- Form probes (unmodified pages, real clicks) ----------
-    await step('setup', 'browser login-form submit (unmodified page)', async () => {
+    // ---------- Real browser forms (unmodified pages, real clicks) ----------
+    // These probes ARE the actions (fixed behavior): asserting the old
+    // blocker here previously left the account uncreated-by-design and the
+    // following fetch-form replay then collided with the now-real submit.
+    await step('setup', 'browser login-form wrong credentials (real click) -> 401 + pt-BR copy', async () => {
       await pageA.goto(origin + '/pt-BR/login');
       const probe = await probeBrowserForm(pageA, async () => {
         await pageA.getByLabel('E-mail').fill(accounts.a.email);
         await pageA.getByLabel('Senha').fill('wrong-password-probe');
         await pageA.getByRole('button', { name: 'Entrar' }).click();
       });
-      const bodyLen = await pageA.locator('body').innerText().then((t) => t.length).catch(() => -1);
-      return `${assertFormBlocked(probe)}; bodyLen=${bodyLen}`;
+      const ev = assertBrowserPost(probe, 401, 'login wrong-creds');
+      const body = await pageA.locator('body').innerText().catch(() => '');
+      assert.ok(
+        body.includes('Esse e-mail ou senha não conferem'),
+        `401 page missing credentials copy; body head=${JSON.stringify(body.slice(0, 200))}`,
+      );
+      assert.ok(!probe.postOrigin.includes('null'), `Origin still "null": ${probe.postOrigin}`);
+      return `${ev}; 401 page shows credentials copy (PASS = fixed behavior, was 403 Origin "null")`;
     });
 
-    await step('Sessão e conta', 'register via SSR browser form (unmodified page)', async () => {
+    await step('Sessão e conta', 'register A via SSR browser form (real click) -> 303, authenticated', async () => {
       await pageA.goto(origin + '/pt-BR/register');
       const probe = await probeBrowserForm(pageA, async () => {
         await pageA.getByLabel('Nome do sistema').fill(accounts.a.name);
@@ -200,35 +221,31 @@ async function main() {
         await pageA.getByLabel('Senha').fill(accounts.a.password);
         await pageA.getByRole('button', { name: 'Criar conta' }).click();
       });
-      return assertFormBlocked(probe);
-    });
-
-    // ---------- Session (fetch-form / in-page fetch) ----------
-    await step('Sessão e conta', 'register A via fetch-form POST /pt-BR/register', async () => {
-      await pageA.goto(origin + '/pt-BR/register');
-      const res = await formPost(pageA, '/pt-BR/register', [
-        ['name', accounts.a.name], ['email', accounts.a.email],
-        ['password', accounts.a.password], ['accountType', 'system'],
-      ]);
-      assert.equal(res.status, 200, `fetch-form register final status ${res.status} url=${res.url}`);
+      const ev = assertBrowserPost(probe, 303, 'register A');
       await pageA.goto(origin + '/pt-BR/members');
       assert.ok(pageA.url().includes('/pt-BR/members'), `not authenticated after register: ${pageA.url()}`);
-      aId = (await dbQuery('SELECT id FROM systems WHERE email=$1', [accounts.a.email]))[0].id;
-      return `register follow -> ${res.url}; authenticated; A persisted (${accounts.a.email})`;
+      const rows = await dbQuery('SELECT id FROM systems WHERE email=$1', [accounts.a.email]);
+      assert.equal(rows.length, 1, `A row count ${rows.length} (expected exactly 1; replay would 409)`);
+      aId = rows[0].id;
+      const file = await shot(pageA, 'session-after-register-a');
+      return `${ev}; landed authenticated on members; A persisted (${accounts.a.email}); shot=${file}`;
     });
 
-    await step('Sessão e conta', 'register B via API + login B via fetch-form', async () => {
+    await step('Sessão e conta', 'register B via API + login B via SSR browser form (real click) -> 303', async () => {
       await pageB.goto(origin + '/pt-BR/login');
       const reg = await api(pageB, 'POST', '/api/register', accounts.b);
       assert.equal(reg.status, 201, `B register status ${reg.status}`);
-      const login = await formPost(pageB, '/pt-BR/login', [
-        ['email', accounts.b.email], ['password', accounts.b.password],
-      ]);
-      assert.equal(login.status, 200, `B login final status ${login.status} url=${login.url}`);
+      const probe = await probeBrowserForm(pageB, async () => {
+        await pageB.getByLabel('E-mail').fill(accounts.b.email);
+        await pageB.getByLabel('Senha').fill(accounts.b.password);
+        await pageB.getByRole('button', { name: 'Entrar' }).click();
+      });
+      const ev = assertBrowserPost(probe, 303, 'login B');
       await pageB.goto(origin + '/pt-BR/members');
       assert.ok(pageB.url().includes('/pt-BR/members'), `B not authenticated: ${pageB.url()}`);
       bId = (await dbQuery('SELECT id FROM systems WHERE email=$1', [accounts.b.email]))[0].id;
-      return 'B API-register 201 + fetch-form login authenticated';
+      assert.ok(bId, 'B id missing in DB');
+      return `B API-register 201 + real-click login (${ev}); authenticated`;
     });
 
     await step('Sessão e conta', 'wrong password (fetch-form -> 401 + pt-BR copy)', async () => {
@@ -287,78 +304,90 @@ async function main() {
     }
 
     // ---------- Members ----------
-    await step('Início e membros', 'create member via SSR browser form (unmodified page)', async () => {
+    await step('Início e membros', 'create José via SSR browser form (real click) + Segunda (API); accent search', async () => {
       await pageA.goto(origin + '/pt-BR/members/new');
       const probe = await probeBrowserForm(pageA, async () => {
         await pageA.locator('input[name="name"]').fill('José Ávila');
+        await pageA.locator('input[name="pronouns"]').fill('ela/dela');
+        await pageA.locator('input[name="role"]').fill('Protetora');
+        await pageA.locator('input[name="tags"]').fill('acolhimento, paridade');
+        await pageA.locator('input[name="color"]').fill('#8B5CF6');
         await pageA.getByRole('button', { name: 'Criar membro' }).click();
       });
-      return assertFormBlocked(probe);
-    });
-
-    await step('Início e membros', 'create José (fetch-form) + Segunda (API); SSR list + accent search', async () => {
-      await pageA.goto(origin + '/pt-BR/members/new');
-      const created = await formPost(pageA, '/pt-BR/members/new', [
-        ['name', 'José Ávila'], ['pronouns', 'ela/dela'], ['role', 'Protetora'],
-        ['tags', 'acolhimento, paridade'], ['color', '#8B5CF6'],
-      ]);
-      assert.equal(created.status, 200, `create final status ${created.status} url=${created.url}`);
+      const ev = assertBrowserPost(probe, 303, 'member create José');
       const seg = await api(pageA, 'POST', '/api/members', { name: 'Segunda Pessoa', tags: [] });
       assert.equal(seg.status, 201, `Segunda status ${seg.status}`);
-      joseId = (await dbQuery("SELECT id FROM members WHERE system_id=$1 AND name='José Ávila'", [aId]))[0].id;
+      const joseRows = await dbQuery("SELECT id FROM members WHERE system_id=$1 AND name='José Ávila'", [aId]);
+      assert.equal(joseRows.length, 1, `José rows ${joseRows.length} (real-click create must be the only one)`);
+      joseId = joseRows[0].id;
       segundaId = (await dbQuery("SELECT id FROM members WHERE system_id=$1 AND name='Segunda Pessoa'", [aId]))[0].id;
+      assert.ok(joseId && segundaId, `ids missing jose=${joseId} segunda=${segundaId}`);
       await pageA.goto(origin + '/pt-BR/members?q=jose');
       const found = (await pageA.getByText('José Ávila', { exact: true }).count()) >= 1;
       const file = await shot(pageA, 'members-search-jose');
       assert.ok(found, 'José not visible for q=jose (accent-insensitive search)');
-      return `José created via fetch-form; q=jose (no accent) found him; shot=${file}`;
+      return `${ev}; Segunda via API 201; q=jose (no accent) found José; shot=${file}`;
     });
 
-    await step('Início e membros', 'archive via SSR browser button (unmodified page)', async () => {
+    await step('Início e membros', 'archive via SSR browser button (real click) + tabs', async () => {
       await pageA.goto(`${origin}/pt-BR/members/${joseId}`);
       const probe = await probeBrowserForm(pageA, async () => {
         await pageA.getByRole('button', { name: 'Arquivar membro' }).click();
       });
-      return assertFormBlocked(probe);
-    });
-
-    await step('Início e membros', 'archive/unarchive (fetch-form) + tabs; edit role; delete throwaway', async () => {
-      const arch = await formPost(pageA, `/pt-BR/members/${joseId}/archive`, []);
-      assert.equal(arch.status, 200, `archive status ${arch.status} url=${arch.url}`);
+      const ev = assertBrowserPost(probe, 303, 'member archive');
       await pageA.goto(origin + '/pt-BR/members');
       const inActive = await pageA.getByText('José Ávila', { exact: true }).count();
       await pageA.goto(origin + '/pt-BR/members?archived=1');
       const inArchived = await pageA.getByText('José Ávila', { exact: true }).count();
-      const un = await formPost(pageA, `/pt-BR/members/${joseId}/unarchive`, []);
-      assert.equal(un.status, 200, `unarchive status ${un.status}`);
+      assert.equal(inActive, 0, `archived still active (${inActive})`);
+      assert.ok(inArchived >= 1, `archivedTab=${inArchived}`);
+      return `${ev}; active=${inActive}, archivedTab=${inArchived}`;
+    });
+
+    await step('Início e membros', 'restore (real click) + edit role (real SSR form) + delete throwaway (real click)', async () => {
+      await pageA.goto(`${origin}/pt-BR/members/${joseId}`);
+      const un = await probeBrowserForm(pageA, async () => {
+        await pageA.getByRole('button', { name: 'Restaurar membro' }).click();
+      });
+      const evUn = assertBrowserPost(un, 303, 'member restore');
       await pageA.goto(origin + '/pt-BR/members');
       const back = await pageA.getByText('José Ávila', { exact: true }).count();
-      assert.equal(inActive, 0, `archived still active (${inActive})`);
-      assert.ok(inArchived >= 1 && back >= 1, `archivedTab=${inArchived} restored=${back}`);
-      const put = await api(pageA, 'PUT', `/api/members/${joseId}`, {
-        name: 'José Ávila', pronouns: 'ela/dela', role: 'Protetora-chefe', tags: ['acolhimento', 'paridade'],
+      assert.ok(back >= 1, `restored=${back}`);
+      // Edit role through the real SSR editor form (input[name=role]).
+      await pageA.goto(`${origin}/pt-BR/members/${joseId}/edit`);
+      const ed = await probeBrowserForm(pageA, async () => {
+        await pageA.locator('input[name="role"]').fill('Protetora-chefe');
+        await pageA.getByRole('button', { name: 'Salvar alterações' }).click();
       });
-      assert.equal(put.status, 200, `PUT role status ${put.status}`);
+      const evEd = assertBrowserPost(ed, 303, 'member edit role');
       await pageA.goto(`${origin}/pt-BR/members/${joseId}`);
-      assert.ok((await pageA.getByText('Protetora-chefe', { exact: true }).count()) >= 1, 'role missing on detail');
+      assert.ok((await pageA.getByText('Protetora-chefe', { exact: true }).count()) >= 1, 'role missing on detail after SSR edit');
+      // Delete a throwaway through the real delete button on its edit page.
       const tmp = await api(pageA, 'POST', '/api/members', { name: 'Descartável Paridade', tags: [] });
+      assert.equal(tmp.status, 201, `throwaway create ${tmp.status}`);
       const tmpId = tmp.json.data.id;
-      const del = await formPost(pageA, `/pt-BR/members/${tmpId}/delete`, []);
-      assert.equal(del.status, 200, `delete status ${del.status}`);
+      await pageA.goto(`${origin}/pt-BR/members/${tmpId}/edit`);
+      const del = await probeBrowserForm(pageA, async () => {
+        await pageA.getByRole('button', { name: 'Excluir membro' }).click();
+      });
+      const evDel = assertBrowserPost(del, 303, 'member delete');
       const rows = await dbQuery('SELECT id FROM members WHERE id=$1', [tmpId]);
       assert.equal(rows.length, 0, 'throwaway still in DB after delete');
-      return `archive hid (${inActive}), archived tab (${inArchived}), restored (${back}); role edited; throwaway deleted`;
+      return `${evUn}; restored=${back}; ${evEd}; role=Protetora-chefe on detail; ${evDel}; throwaway deleted`;
     });
 
     // ---------- Notes ----------
-    await step('Notas', 'create note via SSR browser form (unmodified page)', async () => {
+    await step('Notas', 'create note via SSR browser form (real click) -> 303 detail', async () => {
       await pageA.goto(origin + '/pt-BR/notes/new');
       const probe = await probeBrowserForm(pageA, async () => {
         await pageA.getByLabel('Título').fill('Nota Form Probe');
         await pageA.getByLabel('Conteúdo').fill('conteúdo form probe');
         await pageA.getByRole('button', { name: 'Salvar' }).click();
       });
-      return assertFormBlocked(probe);
+      const ev = assertBrowserPost(probe, 303, 'note create');
+      const rows = await dbQuery("SELECT id FROM system_notes WHERE system_id=$1 AND title='Nota Form Probe'", [aId]);
+      assert.equal(rows.length, 1, `probe note rows ${rows.length}`);
+      return `${ev}; note persisted (id=${rows[0].id}); landed url=${pageA.url()}`;
     });
 
     await step('Notas', 'pinned replace across two contexts (fetch-form, stale editor)', async () => {
@@ -434,31 +463,35 @@ async function main() {
     });
 
     // ---------- Front ----------
-    await step('Frente', 'front save via SSR browser button (unmodified page)', async () => {
+    // start via the REAL SSR editor form: check José's member_id checkbox
+    // (repeated keys parsed manually server-side now), fill the note,
+    // click "Iniciar front". This replaces the old probe+API-start pair:
+    // replaying the start over JSON after a real SSR save would CAS-collide.
+    await step('Frente', 'start front via SSR browser form (real click, José + note) -> 303', async () => {
       await pageA.goto(origin + '/pt-BR/front');
       const probe = await probeBrowserForm(pageA, async () => {
-        await pageA.getByRole('button', { name: /Salvar alterações|Iniciar front/ }).first().click();
+        await pageA.locator(`input[name="member_id"][value="${joseId}"]`).check();
+        await pageA.locator('textarea[name="note"]').fill('nota inicial paridade');
+        await pageA.getByRole('button', { name: 'Iniciar front' }).click();
       });
-      return assertFormBlocked(probe);
+      const ev = assertBrowserPost(probe, 303, 'front SSR save/start');
+      const front = (await api(pageA, 'GET', '/api/front')).json.data;
+      assert.equal(front && front.note, 'nota inicial paridade', JSON.stringify(front).slice(0, 250));
+      assert.ok(JSON.stringify(front.memberIds).includes(joseId), `memberIds=${JSON.stringify(front.memberIds)}`);
+      return `${ev}; GET /api/front note="nota inicial paridade", José fronting (front id=${front.id})`;
     });
 
-    // NOTE: the SSR front form cannot deserialize at HEAD (axum Form rejects
-    // the browser's bare repeated member_id/member_order keys with 422 —
-    // curl-verified), so start/update/conflict are verified via the JSON API
-    // (in-page fetch) and the SSR draft UI is recorded unreachable.
-    await step('Frente', 'start + update front (JSON API; SSR form 422 defect)', async () => {
-      const start = await api(pageA, 'POST', '/api/front', { memberIds: [joseId], note: 'nota inicial paridade' });
-      assert.ok([200, 201].includes(start.status), `start status ${start.status}`);
+    await step('Frente', 'update front (JSON API CAS expectedFrontId)', async () => {
       let front = (await api(pageA, 'GET', '/api/front')).json.data;
-      assert.equal(front && front.note, 'nota inicial paridade', JSON.stringify(front).slice(0, 250));
-      assert.ok(JSON.stringify(front.memberIds).includes(joseId));
+      assert.ok(front && front.id, `no current front before update: ${JSON.stringify(front)}`);
       const upd = await api(pageA, 'POST', '/api/front', {
         memberIds: [joseId], note: 'nota atualizada paridade', expectedFrontId: front.id,
       });
       assert.equal(upd.status, 200, `update status ${upd.status} (expectedFrontId CAS)`);
       front = (await api(pageA, 'GET', '/api/front')).json.data;
       assert.equal(front.note, 'nota atualizada paridade');
-      return 'API start+update reflected in GET /api/front (note changed, José fronting)';
+      assert.ok(JSON.stringify(front.memberIds).includes(joseId));
+      return 'JSON CAS update -> 200; GET /api/front note changed, José fronting';
     });
 
     await step('Frente', 'two-context conflict: stale CAS -> 409, server state untouched', async () => {
@@ -475,7 +508,7 @@ async function main() {
       const current = (await api(pageA, 'GET', '/api/front')).json.data;
       assert.equal(current.note, 'nota ctxA vence', 'stale write changed server state');
       const file = await shot(pageA, 'front-after-conflict');
-      return `A2 stale CAS POST -> 409; server note remains "nota ctxA vence" (SSR draft UI unreachable: form 422/403 probes); shot=${file}`;
+      return `A2 stale CAS POST -> 409; server note remains "nota ctxA vence" (SSR save/start + JSON CAS both asserted above); shot=${file}`;
     });
 
     // ---------- Notifications ----------
@@ -523,15 +556,15 @@ async function main() {
     });
 
     // ---------- Cleanup ----------
-    await step('Frente', 'end front (fetch-form)', async () => {
+    await step('Frente', 'end front via SSR browser button "Encerrar tudo" (real click) -> 303', async () => {
       await pageA.goto(origin + '/pt-BR/front');
-      const end = await formPost(pageA, '/pt-BR/front/end', [
-        ['expected_front_signature', await hiddenValue(pageA, 'expected_front_signature')],
-      ]);
-      assert.equal(end.status, 200, `end final ${end.status} url=${end.url}`);
+      const probe = await probeBrowserForm(pageA, async () => {
+        await pageA.getByRole('button', { name: 'Encerrar tudo' }).click();
+      });
+      const ev = assertBrowserPost(probe, 303, 'front end');
       const front = (await api(pageA, 'GET', '/api/front')).json;
       assert.ok(front.data === null, `front not cleared: ${JSON.stringify(front).slice(0, 250)}`);
-      return 'fetch-form end -> GET /api/front data=null';
+      return `${ev}; GET /api/front data=null`;
     });
 
     await step('Amizades e compartilhamento', 'revoke friendship cuts old-URL access', async () => {
