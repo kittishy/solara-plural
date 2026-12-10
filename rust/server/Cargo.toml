@@ -21,3 +21,12 @@ sha2 = "0.10"
 lettre = { version = "0.11", features = ["smtp-transport", "builder", "rustls-tls"] }
 # Real push delivery transport (Web Push endpoints + FCM OAuth2/FCM APIs).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# Vercel Rust Function entry (../api/index.rs) — versions from the proven
+# hosting-spike harness (docs/rust/HOSTING_SPIKE.md §2.4). Only the `index`
+# bin uses these; the local binary/lib never link them.
+vercel_runtime = { version = "2.4", features = ["axum"] }
+tower = { version = "0.5", features = ["util"] }
+
+[[bin]]
+name = "index"
+path = "../api/index.rs"
