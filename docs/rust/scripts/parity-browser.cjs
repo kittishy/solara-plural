@@ -533,7 +533,8 @@ async function main() {
       await pageA.waitForTimeout(600);
       list = await api(pageB, 'GET', '/api/notifications');
       items = (list.json.data && list.json.data.notifications) || [];
-      hit = items.find((n) => n.id === firstNotificationId) || items.find((n) => n.type === 'friend_front_changed');
+      hit = items.find((n) => n.id === firstNotificationId);
+      assert.ok(hit, 'the original notification must still be present after the front changes');
       const after = hit;
       await pageB.goto(origin + '/pt-BR/notifications');
       const ssr = await pageB.locator('body').innerText();

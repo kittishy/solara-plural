@@ -99,6 +99,10 @@ Headers da reconexão idênticos aos da primeira (incl. `date: Thu, 10 Dec 2026 
 
 Server encerrado pelo PID (24720); porta 39184 confirmada down (`curl` exit 7, connect refused). Banco descartável `solara_stream_qa` permanece apenas local em `127.0.0.1:55433`. Nenhum arquivo-fonte tocado; artefatos do ensaio só em `%TEMP%\solara-stream-qa\` (`setup-db.mjs`, `stream-run.mjs`, payloads/jars sintéticos, `stream1-timeline.txt`, `stream2-timeline.txt`, headers).
 
+## Homologação Vercel com banco · 10 de dezembro de 2026
+
+Em `solara-rust-db-qa2.vercel.app`, a mesma sessão sintética abriu dois GETs consecutivos a `/api/notifications/stream`. Após cada `ready`, um remetente sintético diferente publicou um convite. A sonda recebeu um frame `notification` e dois heartbeats em cada conexão; ambas terminaram por EOF, após 55.803 ms e 55.752 ms respectivamente. O segundo GET foi aberto explicitamente pela sonda; não testa reconexão automática do `EventSource` nem replay de eventos publicados durante a desconexão.
+
 ## Comandos centrais
 
 ```powershell

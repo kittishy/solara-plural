@@ -56,7 +56,9 @@ enum PageError {
 impl IntoResponse for PageError {
     fn into_response(self) -> Response {
         match self {
-            Self::Status(status) => status.into_response(),
+            Self::Status(status) => {
+                (status, status.canonical_reason().unwrap_or("Error")).into_response()
+            }
             Self::Login(locale) => Redirect::to(&format!("/{locale}/login")).into_response(),
         }
     }
