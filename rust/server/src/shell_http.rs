@@ -409,6 +409,7 @@ pub fn routes() -> Router<PgPool> {
         .route("/manifest.json", get(manifest_json))
         .route("/icons/{filename}", get(manifest_icon))
         .route("/service-worker.js", get(service_worker_js))
+        .route("/pwa-register.js", get(register_worker_js))
         .route("/offline.html", get(offline_html))
         // Redirect-only entry points (see module docs): `/` and `/login`
         // localize, `/chat` and `/{locale}/chat` are the legacy shortcut.
@@ -735,6 +736,13 @@ async fn manifest_json() -> Response {
 /// GET /service-worker.js — exact `public/service-worker.js` bytes.
 async fn service_worker_js() -> Response {
     shell_response(SERVICE_WORKER_JS, "text/javascript; charset=utf-8")
+}
+
+async fn register_worker_js() -> Response {
+    shell_response(
+        "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/service-worker.js').catch(() => {}); }",
+        "text/javascript; charset=utf-8",
+    )
 }
 
 /// GET /offline.html — exact `public/offline.html` bytes (SW fallback).

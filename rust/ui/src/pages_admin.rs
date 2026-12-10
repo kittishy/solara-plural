@@ -1027,7 +1027,8 @@ mod tests {
         assert!(html.contains("Painel"));
         assert!(html.contains("Modo de manutenção ativo."));
         assert!(html.contains("/pt-BR/admin/users"));
-        assert!(!html.contains("<script"));
+        assert_eq!(html.matches("<script").count(), 1);
+        assert!(html.contains("src=\"/pwa-register.js\"></script>"));
     }
 
     #[test]

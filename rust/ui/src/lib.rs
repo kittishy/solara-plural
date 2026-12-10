@@ -171,6 +171,9 @@ fn document(copy: Labels, title: &str, body: impl IntoView) -> String {
                 <meta charset="utf-8"/>
                 <meta name="viewport" content="width=device-width, initial-scale=1"/>
                 <meta name="referrer" content="same-origin"/>
+                <link rel="manifest" href="/manifest.json"/>
+                <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"/>
+                <script defer src="/pwa-register.js"></script>
                 <title>{format!("{} · Solara Plural", title)}</title>
                 <style>{include_str!("notes.css")}</style>
             </head>
