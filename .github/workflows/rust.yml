@@ -54,3 +54,11 @@ jobs:
         run: cargo test --locked --workspace
       - name: PostgreSQL integration tests
         run: cargo test --locked --workspace -- --ignored
+
+  container:
+    name: Build container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --file rust/Dockerfile --tag solara-server:ci rust/
