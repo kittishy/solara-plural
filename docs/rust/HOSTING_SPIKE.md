@@ -505,3 +505,101 @@ developers.cloudflare.com/containers/platform/pricing/ ·
 supabase.com/docs/guides/database/connecting-to-postgres ·
 supabase.com/docs/guides/database/connecting-to-postgres/pooling-and-limits ·
 supabase.com/docs/guides/platform/compute-and-disk
+
+---
+
+## Spike hospedado executado em 2026-12-10
+
+Execução autorizada em 2026-12-10, fora do repo do produto: harness em
+`C:\Users\isand\AppData\Local\Temp\opencode\solara-hosting-spike2`
+(cópia só-fonte do harness §2.4 — `Cargo.toml`/`Cargo.lock`/`api/axum.rs`/
+`vercel.json`, sem `target/`; `.vercelignore` com `target`), projeto Vercel
+descartável separado, sem env de produção, sem banco, sem tocar
+`solara-plural`. Esta seção **substitui** o estado "não executado" de
+§2.5/§6 itens 1–2 apenas no escopo abaixo; §§ anteriores ficam intactos
+como registro do que era sabido em 2026-12-09.
+
+### Mission A — Koyeb (tentativa timeboxed: PARADA na verificação humana)
+
+Via Playwright, uma passada só, sem loops de retry:
+
+1. `https://www.koyeb.com/sign-up` → **404** "Page not found".
+2. `https://www.koyeb.com/` → links "Get Started" apontam para
+   `https://app.koyeb.com/auth/signup`.
+3. Signup abre (redirect WorkOS para `signin.koyeb.com/sign-up`):
+   formulário **First name / Last name / Email / Continue**, alternativas
+   "Continue with Google/GitHub", e — no snapshot de acessibilidade, nó
+   `aria-hidden` — o texto **"Before continuing, we need to be sure you
+   are human."** (widget de verificação humana/bot antes de continuar).
+
+Parada ali, conforme a regra do spike (CAPTCHA/verificação → STOP):
+nada foi preenchido nem submetido; o passo seguinte (senha — valor em
+***, não reproduzido aqui —, verificação de e-mail e o cartão/hold
+documentados em §3.1) **não foi alcançado**. Nenhuma conta criada,
+nenhum recurso pago. Desbloqueio exige humano completar nome/sobrenome,
+passar a verificação humana e concluir verificação de e-mail/cartão.
+
+### Mission B — Vercel hospedado (prova principal: EXECUTADA e apagada)
+
+CLI autenticado medido de novo: `vercel whoami` → `kittishy` (exit 0),
+`vercel project ls` → `solara-plural` presente sob
+`julia-santinis-projects`. Harness §2.4 reusado como estava (Axum 0.8 +
+`vercel_runtime` 2.4.1, `VercelLayer`, rotas `/health`, `/stream` via
+`stream_response` e `/solara-sse` no formato Solara) — `cargo check` na
+cópia spike2 (PATH com `C:/msys64/mingw64/bin`, toolchain
+`1.94.1-x86_64-pc-windows-gnu`): exit 0 em 45.17s.
+
+| Etapa | Evidência medida |
+| --- | --- |
+| Projeto descartável | `vercel project add solara-rust-spike-20261210` → exit 0; `vercel link --yes --project solara-rust-spike-20261210 --scope julia-santinis-projects` → exit 0 (a 1ª tentativa sem `--scope` retornou `missing_scope` com o comando exato, repetido); `.vercel/project.json` → `projectName: solara-rust-spike-20261210` (≠ `solara-plural`) |
+| Deploy | `vercel deploy --yes` (dir temporário, sem `--prod`) → exit 0; upload 24.9 KB; `Build Completed in /vercel/output [1m]` (Washington iad1); `λ api/axum (680.26KB) [iad1]`; deployment `dpl_9WZjtJCCg6yAZbJQJVxSJy4QBNbP`, `readyState READY`, `target production` — semântica de 1º deploy (§2.5) aplicada **só ao projeto spike**, que foi apagado em seguida |
+| URL única (imutável) | `https://solara-rust-spike-20261210-9i6e22w3n-julia-santinis-projects.vercel.app` — curl puro a `/health`, `/stream`, `/solara-sse` → **302** `Location: https://vercel.com/sso-api?...`, corpo "Protected by Vercel Authentication" (Deployment Protection ativo na URL única) |
+| URL única autenticada | `vercel curl /health --deployment dpl_9WZjtJCCg6yAZbJQJVxSJy4QBNbP` → corpo `ok`, exit 0 (token de bypass gerado automaticamente pelo CLI para o projeto spike; valor **não registrado**). Uma tentativa com flag `--max-time` após `--` falhou (`unknown or unexpected option: --max-time`, exit 1) antes do curl puro funcionar |
+| Alias público `/health` | `GET https://solara-rust-spike-20261210.vercel.app/health` → **200**, `text/plain`, `Content-Length: 2`, corpo `ok`, `X-Vercel-Id: gru1::iad1::...` |
+| Alias público `/stream` | **200**, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, frames `data: tick-1` … `data: tick-5`, curl exit 0 |
+| Alias público `/solara-sse` | **200**, `Content-Type: text/event-stream`, frames exatos do formato Solara: `retry: 1000`, `event: ready` `data: {}`, `event: notification` `{"tick":1..3}`, curl exit 0 |
+| Exclusão do spike | 1ª `vercel project remove solara-rust-spike-20261210` parou no prompt `Are you sure? (y/N)` (default Não — projeto conferido ainda existente); confirmado com `y` via stdin → `Success! Project solara-rust-spike-20261210 removed [789ms]`. Verificação: `vercel project inspect solara-rust-spike-20261210` → `Error: There is no project for "solara-rust-spike-20261210"` (exit 1); `project ls` sem o spike e com `solara-plural` intacto; alias: 200 imediato pós-remoção (lag de edge) → **404 em +20s** → **404 `DEPLOYMENT_NOT_FOUND`** em +40s |
+
+O que isto prova (e só isto): o runtime Rust Beta da Vercel builda do
+fonte Windows→nuvem, hospeda a Function catch-all Axum (deployment
+READY, bundle do **harness** 680,26 KB) e entrega SSE hospedado —
+inclusive o handler `Sse` no formato da Solara, não só `stream_response`
+— na URL pública do domínio do projeto. Fecha o item "SSE hospedado não
+provado" de §2.4/§6 **para streams curtos** (frames em ~0,6s até fechar).
+
+O que continua **não provado**: stream longo de 55s com heartbeat de 25s
+e reconnect sob Fluid (as rotas do harness fecham após 3–5 frames; nenhum
+drip de 55s foi executado); reuso de instância e custo em GB-hrs com
+cliente conectado; pool sqlx ×N instâncias contra o pooler (§3.5); import
+de 16 MiB vs limite de 4,5 MB (§2.3 — inalterado); tamanho do release
+Linux do `solara-server` real (680 KB é o harness mínimo). Deployment
+Protection na URL única também passa a ser fato operacional: smoke tests
+externos precisam de `vercel curl`/bypass ou do alias público — em
+produção real com domínio próprio isso se resolve na configuração do
+projeto, mas não foi testado aqui.
+
+### Recomendação atualizada (2026-12-10)
+
+O ranking de §Resumo/§4 **não muda** com esta evidência — o que muda é o
+risco nº 1 do caminho Vercel: "SSE hospedado não provado" cai para
+streams curtos no formato exato, via alias público. Restam para a Vercel
+os riscos que já eram os demais: Beta, pool ×3 por instância vs backend
+15 do pooler, transaction mode sem prepared statements, import 16 MiB
+fora do limite e broker cross-instance em poll de 30s.
+
+- **Koyeb (#1 comportamental)** segue dependendo de aceite humano:
+  Mission A parou na verificação humana antes de qualquer senha/e-mail/
+  cartão — sem uma pessoa concluir o signup (e o downgrade p/ não-Pro de
+  §3.1), #1 continua teórico.
+- **Vercel (#3)** deixa de ser "só local provado" e vira "hospedado
+  provado no formato"; se o mesmo domínio + cron nativo pesarem mais,
+  a próxima prova obrigatória antes de qualquer corte é: (a) stream
+  ≥55s com heartbeat/reconnect medidos no Fluid, (b) pool lazy=1 contra
+  banco descartável via pooler, (c) decisão registrada sobre o import
+  de 16 MiB (§5.3 itens 10–12) — nada disso foi feito neste spike.
+- **Render (#2)** inalterado: sem cartão, mas dorme em 15 min e perde
+  SMTP 587 no free (§3.2).
+
+Nenhum projeto, env ou domínio de produção foi alterado; o projeto
+spike deixou de existir (verificação acima) e `solara-plural` foi só
+lido (`inspect`/`ls`) antes e depois.
