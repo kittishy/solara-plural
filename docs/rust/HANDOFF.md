@@ -2,6 +2,14 @@
 
 Branch `solara/rust-web`. Referência funcional e visual `022bbe6`, árvore Git idêntica a `9a8af63`. Leia este arquivo e a fase correspondente em MIGRATION_PLAN.md antes de editar.
 
+## Homologação Vercel com PostgreSQL descartável · 10 de dezembro
+
+- `7734cff`, [CI verde](https://github.com/kittishy/solara-plural/actions/runs/48590445484), deployment isolado `dpl_DeFWU3rV56MhuotEFBQAyRAs4Aya`. Banco temporário (TTL solicitado: 24 h); não reutilizar como banco de produção. O bootstrap de QA verificou RLS ativo e ACL apenas do dono nas duas tabelas Rust; não é prova de execução dos `REVOKE` no banco definitivo.
+- Servidor hospedado: cadastro JSON `201`, login `204`, perfil com cookie `200`. Chromium fez cadastro por formulário SSR com `303` e abriu a página de membros autenticada. Sem overflow horizontal nessa página a 360, 390, 768 e 1440 px.
+- O cliente SSR agora referencia o manifesto e registra o service worker. Chromium confirmou controle da página, quatro recursos no precache e navegação offline para membros servindo somente a página pública de contingência. Não equivale a instalar ou atualizar o APK.
+- SSE hospedado: `ready` em 879 ms; notificação de convite em 3.894 s; heartbeats em 28.894 e 53.898 s; EOF em 55.873 s; `ready` da reconexão em 720 ms. A sonda abortou após o segundo `ready`; não comprovou segunda entrega. Uma repetição encontrou `429` no cadastro sintético antes de abrir o stream.
+- `POST /api/import` com 16.777.216 bytes retornou `413 FUNCTION_PAYLOAD_TOO_LARGE` antes do handler. O corte continua bloqueado. Faltam transporte de importação de ponta a ponta, frente atual e visibilidade no hospedado, admin, APK/PWA instalada, push/SMTP/PluralKit reais e validação operacional do banco e rollback antes do domínio.
+
 ## Checkpoint de fundação · 9 de dezembro de 2026
 
 - Autorizada a implementação full-stack em Rust. Produção depende de autorização futura. A branch desabilita deploys Git da Vercel.
