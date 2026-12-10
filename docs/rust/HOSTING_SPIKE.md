@@ -603,3 +603,46 @@ fora do limite e broker cross-instance em poll de 30s.
 Nenhum projeto, env ou domínio de produção foi alterado; o projeto
 spike deixou de existir (verificação acima) e `solara-plural` foi só
 lido (`inspect`/`ls`) antes e depois.
+
+## Spike hospedado do código real (2026-12-10)
+
+Deploy do `solara-server` dual-mode **real** (worktree
+`rust-web\solara-plural` @ `a567d03`, raiz do projeto `rust/` com
+`vercel.json` — rewrite catch-all para `/api/index`, `maxDuration: 300`,
+região `gru1` — e `api/index.rs` usando
+`solara_server::serverless_app_from_env()` com pool lazy) num projeto
+descartável novo, **sem nenhuma env de banco** (modo health-only, o
+ponto do spike). `vercel whoami` → `kittishy`. O projeto de produção
+`solara-plural` nunca foi linkado nem deployado.
+
+| Etapa | Evidência medida |
+| --- | --- |
+| Projeto descartável | `vercel link --yes --project solara-server-spike-20261210` (em `rust/`) → exit 1 `missing_scope` com o comando exato sugerido; repetido com `--scope julia-santinis-projects` → exit 0, `projectName: solara-server-spike-20261210` em `.vercel/project.json` (≠ `solara-plural`) |
+| 1ª tentativa de deploy | `vercel deploy --yes` → exit 1 `Error: Request body too large. Limit: 10mb`. Causa medida: o CLI não aplicou o `/rust/target/` do `.gitignore` da raiz do repo quando a raiz do projeto é o subdir `rust/` (o `.dockerignore` também não é consultado) e tentou subir `rust/target/` local (**31.265 MB medidos**); o payload sem `target/` é só 117 arquivos / 1,9 MB. Contorno **temporário só deste spike**: `rust/.vercelignore` com `target/` + `.vercel`, apagado ao fim (ver abaixo) — deploy real a partir de `rust/` precisa de um `.vercelignore` permanente, decisão fora do escopo desta seção |
+| Deploy (2ª tentativa) | `vercel deploy --yes` → exit 0; upload 1,9 MB; deployment `dpl_CwDVZMuNbRV2qJRPnpAMgfv65M5o`, `readyState READY`, `target production` (semântica de 1º deploy aplicada só ao spike, já apagado); log de build (`vercel inspect <deployment> --logs`): build em iad1 (2 cores, 8 GB), 122 arquivos, `Build Completed in /vercel/output [7m]`, cache de build de 342,55 MB enviado; `vercel inspect` lista `λ api/index (8.91MB) [gru1]`; alias `https://solara-server-spike-20261210.vercel.app` atribuído em ~8 min |
+| Resolução do bin aninhado (§5.3(9)) | **Resolvido.** O builder partindo da raiz `rust/` encontrou `api/index.rs` e compilou o workspace (build de 7 min + cache cargo de 342,55 MB): a Function `api/index` de 8,91 MB (vs 680,26 KB do harness mínimo) só existe se o `[[bin]] name = "index", path = "../api/index.rs"` declarado em `rust/server/Cargo.toml` foi resolvido contra a lib `solara_server` do workspace — e o `/health` hospedado responde com os headers do app (cadeia completa abaixo). Ressalva honesta: as linhas verbosas do cargo foram elididas pelo builder no stdout do deploy; a prova é `inspect` (build listada) + build concluído + comportamento em runtime, não linhas de log do cargo |
+| Alias público `/health` | `GET https://solara-server-spike-20261210.vercel.app/health` (curl puro, sem bypass) → **200**, corpo `ok` (`Content-Length: 2`), `Content-Type: text/plain; charset=utf-8` — prova o modo health-only: nenhum env de banco e o pool lazy nunca abre |
+| Alias público `/en/login` | **404**, `Content-Length: 0`, corpo vazio (headers do app presentes — o router do `solara-server` foi atingido; a rota não foi servida neste modo sem banco). Registrado como observado; causa não isolada neste spike (nenhum env foi setado por desenho) |
+| Alias público `/manifest.json` | **404**, `Content-Length: 0`, corpo vazio, mesmos headers do app |
+| Headers observados (nas 3 respostas) | `Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` · `Strict-Transport-Security: max-age=31536000; includeSubDomains` · `X-Frame-Options: DENY` · `X-Content-Type-Options: nosniff` · `Cross-Origin-Opener-Policy: same-origin` · `Referrer-Policy: same-origin` · `Permissions-Policy: camera=(), microphone=(), geolocation=()` · `Cache-Control: private, no-store` · `Server: Vercel` · `X-Vercel-Cache: MISS` · `X-Vercel-Id: gru1::gru1::…` (execução em gru1, como configurado no `vercel.json`) |
+| Exclusão do spike | `'y' \| vercel project remove solara-server-spike-20261210 --scope julia-santinis-projects` → `Success! Project solara-server-spike-20261210 removed [738ms]`. Verificação: `vercel project inspect solara-server-spike-20261210` → `Error: There is no project for "solara-server-spike-20261210"` (exit 1); `vercel project ls` sem o spike e com `solara-plural` intacto (1ª linha, `https://solara-plural.vercel.app`, atualizado há 2d); alias: **404 imediato** pós-remoção → **404 `DEPLOYMENT_NOT_FOUND`** em +25s (body `The deployment could not be found on Vercel.` — HSTS de plataforma `max-age=63072000; includeSubDomains; preload`, distinto dos headers do app acima) |
+| Limpeza local | Removidos `rust/.vercel/`, o `.vercelignore` temporário e o `rust/.gitignore` criado pelo `vercel link`; `git status --short` no worktree limpo antes desta seção (única modificação posterior: este arquivo) |
+
+O que isto prova (e só isto): o código real dual-mode builda e roda
+hospedado como **uma** Function catch-all a partir da raiz `rust/` —
+incluindo a resolução do `[[bin]]` aninhado no workspace (§5.3(9),
+fechado) — e o modo health-only responde 200 sem env de banco, já com
+o conjunto completo de headers de segurança do app, na região gru1.
+
+O que continua **não provado**: rotas com banco hospedadas (nenhum env
+de DB foi exercitado — exige banco descartável via pooler,
+`SOLARA_PG_STATEMENT_CACHE=off` em transaction mode, e reabriria a
+pergunta do pool lazy=1); SSE longo hospedado no código real (este
+spike só curlou `/health`, `/en/login`, `/manifest.json` — a evidência
+de SSE segue sendo a do harness de streams curtos, §acima); pool
+sqlx ×N instâncias contra o pooler e custo GB-hrs/concorrência;
+import de 16 MiB vs limite de 4,5 MB do corpo da Function (inalterado;
+`maxDuration: 300` não muda o limite de payload); rotas de UI
+(`/en/login` e `/manifest.json` deram 404 neste modo); cold start (não
+medido — o primeiro curl foi pós-alias, `Age: 0`); e o `.vercelignore`
+permanente para `target/` num deploy real a partir de `rust/`.
