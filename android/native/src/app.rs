@@ -757,6 +757,20 @@ fn add_field(
     }
 }
 
+/// Adds a horizontal row inside a HorizontalScrollView so every action
+/// stays reachable by horizontal scrolling on narrow screens (320dp),
+/// where fixed-width rows overflow the viewport. No LinearLayout weight
+/// (weighted children measured zero in this JNI UI). Falls back to the
+/// bare row if the scroll view cannot be created.
+fn add_hscroll_row(env: JniEnv, parent: JObj, ctx: JObj, row: JObj) {
+    if let Some(hsv) = ui::horizontal_scroll_view(env, ctx) {
+        ui::add_view(env, hsv, row);
+        ui::add_view(env, parent, hsv);
+    } else {
+        ui::add_view(env, parent, row);
+    }
+}
+
 fn add_button_row(env: JniEnv, parent: JObj, ctx: JObj, buttons: &[(&str, i32)]) {
     if let Some(row) = ui::linear_layout(env, ctx) {
         ui::set_orientation_horizontal(env, row);
@@ -766,7 +780,7 @@ fn add_button_row(env: JniEnv, parent: JObj, ctx: JObj, buttons: &[(&str, i32)])
                 ui::add_view(env, row, btn);
             }
         }
-        ui::add_view(env, parent, row);
+        add_hscroll_row(env, parent, ctx, row);
     }
 }
 
@@ -1048,7 +1062,7 @@ fn render_front(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &Fo
             {
                 ui::add_view(env, row, btn);
             }
-            ui::add_view(env, body, row);
+            add_hscroll_row(env, body, ctx, row);
         }
     }
     if let Some(btn) = ui::button(env, ctx, "Salvar frente", CLICK_FRONT_SAVE) {
@@ -1178,7 +1192,7 @@ fn render_tab_bar(env: JniEnv, root: JObj, ctx: JObj) {
                 ui::add_view(env, bar, btn);
             }
         }
-        ui::add_view(env, root, bar);
+        add_hscroll_row(env, root, ctx, bar);
     }
 }
 

@@ -190,6 +190,16 @@ pub fn scroll_view(env: JniEnv, ctx: JObj) -> Option<JObj> {
     new_object_1(env, class, ctor, ctx)
 }
 
+/// Horizontal counterpart for wide action rows: fixed-width horizontal
+/// rows overflow the viewport on narrow screens (320dp), pushing buttons
+/// like Sair/Tier/Excluir completely off-screen. Wrapping the row makes
+/// every action reachable by horizontal scrolling instead.
+pub fn horizontal_scroll_view(env: JniEnv, ctx: JObj) -> Option<JObj> {
+    let class = find_class(env, "android/widget/HorizontalScrollView")?;
+    let ctor = get_method_id(env, class, "<init>", "(Landroid/content/Context;)V")?;
+    new_object_1(env, class, ctor, ctx)
+}
+
 pub fn set_content_view(env: JniEnv, activity: JObj, view: JObj) {
     if let Some(class) = get_object_class(env, activity) {
         if let Some(id) = method(env, class, "setContentView", "(Landroid/view/View;)V") {

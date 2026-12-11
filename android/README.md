@@ -155,6 +155,18 @@ clears → logout, radios off, relaunch shows only the login screen
 (session and cache both gone). Colored avatar initials render for every
 member, including one carrying an https `avatarUrl` + custom `color`.
 
+Small-screen layout fix (2026-12-11) validated at 320×640dp (@160dpi)
+on the same AVD: the tab bar and every horizontal action row (front
+tier toggle, note edit/pin/delete, member edit/delete) now sit inside
+a `HorizontalScrollView`, so buttons that used to overflow the viewport
+(Sair off-screen, Notas truncated, Tier and Excluir clipped) are all
+reachable by horizontal scrolling; tapping Tier after scrolling cycles
+it, and logout from the scrolled tab bar works. Normal-size regression
+(login → lists → tabs → logout → login) stayed clean, no FATAL in
+logcat. Note the scroll position resets on every re-render (the whole
+tree is rebuilt), so a row may need one horizontal scroll per screen
+visit at 320dp.
+
 ## Limitations / what is missing
 
 - `rustui` covers the core journeys but is not feature parity: avatars
