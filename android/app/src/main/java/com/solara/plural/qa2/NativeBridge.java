@@ -1,6 +1,8 @@
 package com.solara.plural.qa2;
 
+import android.app.Activity;
 import android.net.Uri;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 
 /**
@@ -32,7 +34,56 @@ public final class NativeBridge {
         LIBRARY_LOADED = loaded;
     }
 
+    /** Host activity for the Rust-rendered UI flavor (set before nativeStart). */
+    public static volatile Activity hostActivity;
+
     private NativeBridge() {
+    }
+
+    // --- Rust-rendered UI entry points (rustui flavor) ---
+
+    /** Called once from RustMainActivity; Rust builds and owns the view tree. */
+    public static native void nativeStart(Activity activity);
+
+    /** Button clicks from Rust-built views arrive here (main thread). */
+    private static native void nativeOnClick(int clickId);
+
+    /** Runs on a Java worker thread; Rust performs API/session work there. */
+    private static native void nativeRunTask(int taskCode);
+
+    /** Follow-up on the main thread after a worker task finishes. */
+    private static native void nativeOnUiResult();
+
+    /** Minimal threading bridge: Rust asks Java for a fresh worker thread. */
+    public static void runOffMain(int taskCode) {
+        new Thread(() -> nativeRunTask(taskCode), "solara-rust-worker").start();
+    }
+
+    /** Minimal threading bridge: post the Rust UI refresh to the main thread. */
+    public static void postToUi() {
+        Activity activity = hostActivity;
+        if (activity != null) {
+            activity.runOnUiThread(() -> nativeOnUiResult());
+        }
+    }
+
+    /** Diagnostics from Rust JNI code (logcat tag SolaraRustUI). */
+    public static void log(String tag, String message) {
+        android.util.Log.i(tag, message);
+    }
+
+    /** Click listener Rust attaches to the buttons it creates via JNI. */
+    public static final class RustClickListener implements View.OnClickListener {
+        private final int clickId;
+
+        public RustClickListener(int clickId) {
+            this.clickId = clickId;
+        }
+
+        @Override
+        public void onClick(View view) {
+            nativeOnClick(clickId);
+        }
     }
 
     private static native String nativeHealth();

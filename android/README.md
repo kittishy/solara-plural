@@ -1,118 +1,120 @@
-# Solara QA2 — homologation Android APK (Rust embedded)
+# Solara QA2 — homologation Android builds (Rust)
 
-Debug-signed, sideload-only APK that shells the **QA2 Rust deployment**
-(`https://solara-rust-db-qa2.vercel.app`) in a WebView, with the navigation
-policy and health string implemented in a Rust native library
-(`libsolara_native.so`) compiled into the APK. Built for homologation of
-the Rust web app on Android; it is **not** the production app.
+Two debug-signed, sideload-only flavors of the **QA2 Rust deployment**
+(`https://solara-rust-db-qa2.vercel.app`), built from this one Gradle
+module. Neither is the production app.
 
-## Identity
+| Flavor | applicationId | Shell | APK (gitignored) |
+|---|---|---|---|
+| `webview` | `com.solara.plural.qa2` | WebView loading the QA2 web app; Rust JNI navigation policy + health string | `Solara-QA2-homolog.apk` (preserved; do not overwrite) |
+| `rustui` | `com.solara.plural.qa2.rust` | **Native UI rendered by Rust**: Rust builds every view via JNI and owns login/members/front/notes screens, QA2 API calls and the secure session | `Solara-QA2-RustUI.apk` |
 
-| Field | Value | Why |
-|---|---|---|
-| applicationId | `com.solara.plural.qa2` | Derived from the production id `com.solara.plural` but distinct, so this debug-signed APK installs side-by-side with the signed production APK (same id + different signer would be rejected). |
-| versionName/code | `0.1.0-qa2` / `1` | Homologation lineage, independent of production `1.0.4`. |
-| Signature | Gradle debug key | No keystore, no public signature, no store submission. |
-| Target host | `solara-rust-db-qa2.vercel.app` | QA2 deployment of the Rust app (branch `solara/rust-web`). Never production. |
+Both ids derive from the production id `com.solara.plural` but are
+distinct, so the debug-signed homologation APKs install side-by-side with
+each other and with the signed production APK (same id + different signer
+would be rejected). Signature is Gradle's auto-generated debug key: no
+keystore, no public signature, no store submission.
 
 ## Reference implementation
 
 Ported from the real production project at `solara-plural-apk`
 (Capacitor 8, `android/`, `capacitor.config.json`, `build-apk.ps1` — read
-only; the existing release APK/AAB files there were not touched, and no
-release keystore or `google-services.json` was read or copied), plus the
-historical Expo shell in commit `3841355` (`mobile-app/`), which only
-informed the navigation/screen inventory. The TWA/Bubblewrap artifacts in
-the web repo's `build/twa` are a different distribution path and were not
-used as implementation evidence.
+only; its release APK/AAB files were never touched, and no release
+keystore or `google-services.json` was read or copied), plus the
+historical Expo shell in commit `3841355`, which only informed the
+screen inventory. The TWA/Bubblewrap artifacts in the web repo are a
+different distribution path and were not used as implementation evidence.
 
-| Production Capacitor shell | This homologation shell |
-|---|---|
-| `BridgeActivity` loading `https://solara-plural.vercel.app` | Framework `Activity` + WebView loading the QA2 host |
-| WebView tuning in `MainActivity.java` (hardware layer, DOM storage, autosizing, overscroll, scrollbar rules, no zoom controls, media without gesture, cookies on) | Ported 1:1 |
-| `solara:native-resume` event dispatched on `onResume` | Ported 1:1 (web `ServiceWorkerRuntime` depends on it) |
-| `POST_NOTIFICATIONS` requested at startup (code 1001) | Ported 1:1 (manifest + runtime request) |
-| Capacitor PushNotifications (FCM token → `/api/notifications/native-tokens`) | **Not available** — see Push below |
-| Capacitor file chooser / downloads | Native `onShowFileChooser` + `DownloadManager` (session cookie forwarded as a header, never logged) |
-| Deep links via Capacitor `server.hostname` | `VIEW`/`BROWSABLE` intent-filter for the QA2 host, routed through the Rust navigation policy; back button walks WebView history |
-| Splash screen plugin | Window background `#0e0b16` (PWA theme color); no splash plugin |
+Reference behaviors preserved in both flavors: WebView tuning from
+`MainActivity.java` (hardware layer, DOM storage, autosizing, overscroll,
+no zoom controls, cookies on), `solara:native-resume` event (webview),
+`POST_NOTIFICATIONS` requested at startup (code 1001), QA2 deep links
+(webview), file chooser and authenticated downloads (webview).
 
-Deliberate hardening deviations from the reference shell: mixed content
-`NEVER_ALLOW` (reference allows compatibility mode), third-party cookies
-off, `allowBackup=false` (reference: true), `usesCleartextTraffic=false`,
-WebView debugging explicitly off, SSL errors always cancel. The QA2
-session cookie is a first-party `__Host-` cookie, so none of this breaks
-login.
+Deliberate hardening deviations: mixed content `NEVER_ALLOW`,
+third-party cookies off (webview), `allowBackup=false`,
+`usesCleartextTraffic=false`, WebView debugging off, SSL errors always
+cancel. The QA2 session cookie is a first-party `__Host-` cookie, so
+login is unaffected.
 
-## Push notifications — honest limitation
+## Push notifications — honest limitation (both flavors)
 
-The production app registers an FCM token through
-`window.Capacitor.Plugins.PushNotifications` (see
-`lib/notifications/native-push.ts` in the web repo). This shell does not
-fake a Capacitor global: the web SSE gate disables the in-app realtime
-stream when `isCapacitorNative()` is true, so pretending to be Capacitor
-without a real FCM token would silently break foreground notifications.
-Instead the web app sees a plain browser/WebView context, keeps the SSE
-stream, and reports native push as unavailable. The
-`POST_NOTIFICATIONS` permission flow is preserved, but no token is
-registered. Wiring real FCM later requires the project's own
-`google-services.json` and Firebase dependencies — intentionally out of
-scope for this homologation build.
+Production registers an FCM token through
+`window.Capacitor.Plugins.PushNotifications`. Neither homologation shell
+fakes a Capacitor global (that would disable the web SSE gate and break
+foreground realtime) and neither registers a token: no
+`google-services.json` was read or copied, by instruction. The webview
+flavor keeps SSE; the rustui flavor has no push at all yet. The
+`POST_NOTIFICATIONS` permission flow is preserved in the manifest/startup
+request. Real FCM later requires the project's own Firebase config.
 
 ## Rust native module (`android/native`)
 
-Standalone crate (not a workspace member; zero dependencies, std-only
-hand-written JNI surface — function-table indexes verified against the
-NDK `jni.h`):
+Standalone crate (not a member of the `rust/` server workspace), built
+for `aarch64-linux-android` and `x86_64-linux-android` by Gradle tasks
+`buildRustNative_*` (NDK clang as linker/CC/CXX/AR) staged into
+`src/main/jniLibs` before `preBuild`.
 
-- `solara_native_health` / `Java_..._NativeBridge_nativeHealth` — build
-  health string shown in the shell status line and exposed read-only to
-  page JS as `window.SolaraNative.health()`.
-- `solara_native_decide_navigation` / `Java_..._nativeDecideNavigation` —
-  navigation policy: QA2 https → internal WebView; other https and
-  tel/mailto/sms/intent/market → external app; http, file, data,
-  javascript and anything malformed → blocked.
-- Host unit tests (`cargo test`) pin the policy, including lookalike-host
-  rejection.
-
-Gradle tasks `buildRustNative_*` compile the crate for
-`aarch64-linux-android` (arm64-v8a) and `x86_64-linux-android`
-(x86_64 emulator) with the NDK clang linker, and `copyRustNative` stages
-the `.so` files into `src/main/jniLibs` before `preBuild`. If the library
-fails to load on a device, `NativeBridge` falls back to a minimal Java
-mirror of the same policy and the status line says so.
-
-No database, credentials or secrets are stored on the device by this
-shell. The only persisted state is the WebView profile (cookies/DOM
-storage for the QA2 session), excluded from Android backup.
+- **Std-only JNI surface** (`jni.rs`): hand-written function-table calls;
+  indexes verified against the NDK `jni.h`. Java bridges are intentionally
+  tiny: host Activity, `RustClickListener`, `runOffMain`/`postToUi`
+  threading, and `SecureStore`.
+- **WebView policy** (`lib.rs`): same-host https internal, other https and
+  tel/mailto/sms/intent/market external, http/file/data/javascript blocked;
+  health string for the status line and `window.SolaraNative.health()`.
+- **Rust-rendered UI** (`app.rs`, `ui.rs`): screen state machine
+  (Login/Members/Front/Notes) building framework widgets via JNI. Typed
+  text is preserved across rebuilds; layouts avoid LinearLayout weight
+  (weighted children measured zero on device; tab bar sits above the
+  `MATCH_PARENT` scroll area instead).
+- **QA2 API client** (`api.rs`): ureq + rustls (`https://…qa2.vercel.app`),
+  `serde_json` parsing tolerant to camelCase/snake_case spellings.
+  Login = `POST /api/auth/login` (204 + `__Host-solara_session` cookie).
+- **Secure session** (`session.rs` + `SecureStore.java`): the cookie pair
+  is AES-256-GCM encrypted with an AndroidKeystore key; only ciphertext
+  lands in private SharedPreferences. Restored on launch, cleared on
+  logout or 401. No credentials are stored anywhere.
 
 ## Build
 
-Prerequisites (already present on the reference machine): JDK 17,
-Android SDK + NDK under `%LOCALAPPDATA%\Android\Sdk`, Rust stable with
-`rustup target add aarch64-linux-android x86_64-linux-android`.
+Prerequisites (present on the reference machine): JDK 17, Android SDK +
+NDK under `%LOCALAPPDATA%\Android\Sdk`, Rust stable with
+`rustup target add aarch64-linux-android x86_64-linux-android`. On this
+machine the host-target build scripts of TLS dependencies also need
+`dlltool` (MSYS2 mingw64 bin on PATH; `build-apk.ps1` adds it when found
+and uses `--no-daemon`).
 
 ```powershell
 cd android
-.\build-apk.ps1            # rust targets + cargo test + assembleDebug + verify
+.\build-apk.ps1 -Flavor rustui     # default: Rust UI shell
+.\build-apk.ps1 -Flavor webview    # WebView shell -> Solara-QA2-homolog.apk
 # or manually:
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleRustuiDebug --no-daemon
 ```
 
-Output: `android/app/build/outputs/apk/debug/app-debug.apk`, copied to
-`android/Solara-QA2-homolog.apk` (gitignored). Verify with
-`apksigner verify --print-certs`, `aapt dump badging` and
-`aapt list <apk> | findstr ^lib/`.
+Outputs land in `app/build/outputs/apk/<flavor>/debug/` and are copied to
+the flavor's `Solara-QA2-*.apk` name above (gitignored). Verify with
+`apksigner verify --print-certs`, `aapt dump badging`,
+`aapt list <apk> | findstr ^lib/`, and `llvm-nm -D` on the `.so` files.
 
-## Limitations
+## Validated (rustui, emulator AVD solara-qa-35, API 35 x86_64)
 
-- WebView shell, not a native UI rewrite: visual/behavior parity with a
-  hypothetical full-native app is **not** claimed. The QA2 web app is the
-  UI; the shell preserves navigation, session, uploads, downloads and
-  deep links.
-- No FCM push token registration (see above); foreground realtime works
-  over the page's SSE stream.
-- Downloads on API 24–28 fall back to the external browser (shared
-  Downloads would need a storage permission this shell does not request).
-- Debug signature: Android will not update the production app with this
-  APK (different package id and signer), which is intentional.
+Synthetic QA2 account + 2 members + 1 note seeded via the API, then the
+full journey driven over adb/uiautomator: Rust-rendered login → member
+list from the API → Front tab → set front → Notes tab → create note from
+the UI → force-stop + relaunch → session restored from secure store with
+members visible. No crash in logcat for the package.
+
+## Limitations / what is missing
+
+- `rustui` is a first journey, not feature parity: no member
+  create/edit/delete UI, no front note/tiers editing (sets primary only),
+  no note edit/delete/pin, no avatar rendering, no search. Notes/front
+  are list + one primary action each.
+- No push registration in either flavor (see above); no TWA/assetlinks
+  (deliberate: these are homologation shells, not the production TWA).
+- Webview downloads on API 24–28 fall back to the external browser.
+- arm64-v8a is compile/symbol-verified but was executed only on the
+  x86_64 emulator; a real arm64 device run is still pending.
+- Debug signature only; Android will not update the production app with
+  either APK (different package ids and signer), which is intentional.

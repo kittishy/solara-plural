@@ -1,20 +1,28 @@
-//! Native Rust bridge embedded in the Solara Plural QA2 homologation APK.
+//! Native Rust library embedded in the Solara Plural QA2 homologation APKs.
 //!
-//! Owns the small pieces of Android-shell logic ported from the Capacitor
-//! reference app (`solara-plural-apk`):
-//! - the navigation policy (same-host stays in the WebView, external hosts go
-//!   to the system browser, cleartext and non-web schemes are blocked), and
-//! - a health/version string the shell displays and exposes to page JS.
+//! Two shells consume it:
+//! - `webview` flavor: navigation policy + health string for the WebView
+//!   shell (the original QA APK, preserved as-is).
+//! - `rustui` flavor: the full Rust-rendered UI (`app.rs`) — login, member
+//!   list, front and notes against the QA2 API, with the session cookie
+//!   persisted through the AndroidKeystore bridge (`session.rs`).
 //!
-//! No database, credentials or user data ever reach this crate. The same
-//! decision functions are unit-tested on the host (`cargo test`).
+//! No database, credentials or user data beyond the encrypted session
+//! cookie ever reach this crate. The same policy/parsing functions are
+//! unit-tested on the host (`cargo test`).
 
-use std::ffi::{c_char, c_void, CString};
+pub mod api;
+pub mod app;
+pub mod jni;
+pub mod session;
+pub mod ui;
+
+use std::ffi::{c_char, CString};
 use std::sync::OnceLock;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// How the Android shell must treat a navigation request.
+/// How the WebView shell must treat a navigation request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     /// Load inside the app WebView (preserves the session/navigation stack).
@@ -119,83 +127,27 @@ pub extern "C" fn solara_native_decide_navigation(
     decide_navigation(&url, &host) as i32
 }
 
-// ---------------------------------------------------------------------------
-// Minimal hand-written JNI surface (std-only, no jni crate dependency).
-// Function-table indexes verified against the NDK sysroot jni.h:
-// NewStringUTF = 167, GetStringUTFLength = 168, GetStringUTFChars = 169,
-// ReleaseStringUTFChars = 170 (four reserved slots precede GetVersion).
-// ---------------------------------------------------------------------------
-
-type JniEnv = *const *const JniNativeInterface;
-type JString = *mut c_void;
-
-type NewStringUtfFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> JString;
-type GetStringUtfCharsFn = unsafe extern "C" fn(*mut c_void, JString, *mut u8) -> *const c_char;
-type ReleaseStringUtfCharsFn = unsafe extern "C" fn(*mut c_void, JString, *const c_char);
-
-#[repr(C)]
-#[allow(dead_code)]
-struct JniNativeInterface {
-    _pre_new_string_utf: [*const c_void; 167],
-    new_string_utf: Option<NewStringUtfFn>,
-    _get_string_utf_length: *const c_void,
-    get_string_utf_chars: Option<GetStringUtfCharsFn>,
-    release_string_utf_chars: Option<ReleaseStringUtfCharsFn>,
-}
-
-fn new_string_utf(env: JniEnv, value: &CString) -> JString {
-    if env.is_null() {
-        return std::ptr::null_mut();
-    }
-    match unsafe { (*(*env)).new_string_utf } {
-        Some(f) => unsafe { f(env as *mut c_void, value.as_ptr()) },
-        None => std::ptr::null_mut(),
-    }
-}
-
-fn jstring_to_string(env: JniEnv, value: JString) -> Option<String> {
-    if env.is_null() || value.is_null() {
-        return None;
-    }
-    let (get, release) = unsafe {
-        (
-            (*(*env)).get_string_utf_chars?,
-            (*(*env)).release_string_utf_chars?,
-        )
-    };
-    let ptr = unsafe { get(env as *mut c_void, value, std::ptr::null_mut()) };
-    if ptr.is_null() {
-        return None;
-    }
-    let text = unsafe { std::ffi::CStr::from_ptr(ptr) }
-        .to_string_lossy()
-        .into_owned();
-    unsafe { release(env as *mut c_void, value, ptr) };
-    Some(text)
-}
-
 /// `com.solara.plural.qa2.NativeBridge.nativeHealth`
 #[no_mangle]
 pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeHealth(
-    env: JniEnv,
-    _class: *mut c_void,
-) -> JString {
-    match CString::new(health_string()) {
-        Ok(text) => new_string_utf(env, &text),
-        Err(_) => std::ptr::null_mut(),
-    }
+    env: jni::JniEnv,
+    _class: jni::JObj,
+) -> jni::JString {
+    jni::string_to_jstring(env, &health_string())
 }
 
 /// `com.solara.plural.qa2.NativeBridge.nativeDecideNavigation(String, String)`
 #[no_mangle]
 pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeDecideNavigation(
-    env: JniEnv,
-    _class: *mut c_void,
-    url: JString,
-    allowed_host: JString,
+    env: jni::JniEnv,
+    _class: jni::JObj,
+    url: jni::JString,
+    allowed_host: jni::JString,
 ) -> i32 {
-    let (Some(url), Some(host)) = (jstring_to_string(env, url), jstring_to_string(env, allowed_host))
-    else {
+    let (Some(url), Some(host)) = (
+        jni::jstring_to_string(env, url),
+        jni::jstring_to_string(env, allowed_host),
+    ) else {
         return Route::Block as i32;
     };
     decide_navigation(&url, &host) as i32

@@ -1,5 +1,7 @@
 param(
-    [switch]$SkipRustTest
+    [switch]$SkipRustTest,
+    [ValidateSet("webview", "rustui")]
+    [string]$Flavor = "rustui"
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,6 +27,13 @@ if (-not $env:ANDROID_HOME) {
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
 $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$cargoBin;$env:PATH"
+# Host-target build scripts of TLS dependencies need dlltool on this machine
+# (MSYS2 mingw64); harmless elsewhere when absent. --no-daemon below keeps
+# the PATH that Exec tasks inherit.
+$mingwBin = "C:\msys64\mingw64\bin"
+if (Test-Path (Join-Path $mingwBin "dlltool.exe")) {
+    $env:PATH = "$mingwBin;$env:PATH"
+}
 
 function Invoke-Native([string]$Banner, [scriptblock]$Block) {
     Write-Host "=== $Banner ===" -ForegroundColor Cyan
@@ -52,15 +61,19 @@ if (-not $SkipRustTest) {
     }
 }
 
-Invoke-Native "Build homologation APK (Gradle assembleDebug)" {
-    .\gradlew.bat assembleDebug
+$gradleTask = if ($Flavor -eq "rustui") { "assembleRustuiDebug" } else { "assembleWebviewDebug" }
+Invoke-Native "Build homologation APK (Gradle $gradleTask)" {
+    .\gradlew.bat $gradleTask --no-daemon
 }
 
-$apk = Join-Path $root "app\build\outputs\apk\debug\app-debug.apk"
+$apk = Join-Path $root "app\build\outputs\apk\$Flavor\debug\app-$Flavor-debug.apk"
 if (-not (Test-Path $apk)) {
     throw "APK not found: $apk"
 }
-$dest = Join-Path $root "Solara-QA2-homolog.apk"
+# Separate destination per flavor: the webview QA APK already distributed
+# (Solara-QA2-homolog.apk) is never overwritten by a rustui build.
+$destName = if ($Flavor -eq "rustui") { "Solara-QA2-RustUI.apk" } else { "Solara-QA2-homolog.apk" }
+$dest = Join-Path $root $destName
 Copy-Item $apk $dest -Force
 
 Write-Host "OK APK generated: $dest ($([math]::Round((Get-Item $dest).Length / 1MB, 2)) MB)" -ForegroundColor Green

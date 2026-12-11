@@ -30,7 +30,7 @@ def resolveSdkDir = {
     return new File(System.getenv('LOCALAPPDATA') ?: '', 'Android/Sdk')
 }
 
-def findNdkClang = { String triple ->
+def findNdkBin = { String fileName ->
     File sdk = resolveSdkDir()
     File ndkRoot = new File(sdk, 'ndk')
     File ndkDir = null
@@ -42,13 +42,16 @@ def findNdkClang = { String triple ->
             'Set ANDROID_HOME to the local SDK (LOCALAPPDATA\\Android\\Sdk).')
     }
     String hostTag = isWindows ? 'windows-x86_64' : 'linux-x86_64'
-    String suffix = isWindows ? '.cmd' : ''
-    File clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/${triple}24-clang${suffix}")
-    if (!clang.exists()) {
-        throw new GradleException("NDK clang not found: ${clang}")
+    File tool = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/${fileName}")
+    if (!tool.exists()) {
+        throw new GradleException("NDK tool not found: ${tool}")
     }
-    return clang.absolutePath
+    return tool.absolutePath
 }
+
+def findNdkClang = { String triple -> findNdkBin("${triple}24-clang${isWindows ? '.cmd' : ''}") }
+def findNdkClangxx = { String triple -> findNdkBin("${triple}24-clang++${isWindows ? '.cmd' : ''}") }
+def findNdkAr = { -> findNdkBin(isWindows ? 'llvm-ar.exe' : 'llvm-ar') }
 
 def rustAbis = [
     'arm64-v8a': 'aarch64-linux-android',
@@ -62,7 +65,17 @@ rustAbis.each { abi, triple ->
         outputs.file(new File(rustTargetDir, "${triple}/release/libsolara_native.so"))
         workingDir nativeDir
         environment 'CARGO_TARGET_DIR', rustTargetDir.absolutePath
-        environment "CARGO_TARGET_${triple.toUpperCase().replace('-', '_')}_LINKER", findNdkClang(triple)
+        String tripleEnv = triple.toUpperCase().replace('-', '_')
+        String clang = findNdkClang(triple)
+        environment "CARGO_TARGET_${tripleEnv}_LINKER", clang
+        // C dependencies of the TLS stack (aws-lc via cc) cross-compile with
+        // the same NDK clang wrappers instead of any host compiler.
+        environment "CC_${tripleEnv}", clang
+        environment "CXX_${tripleEnv}", findNdkClangxx(triple)
+        environment "AR_${tripleEnv}", findNdkAr()
+        environment 'TARGET_CC', clang
+        environment 'TARGET_CXX', findNdkClangxx(triple)
+        environment 'TARGET_AR', findNdkAr()
         commandLine cargoCmd, 'build', '--release', '--target', triple,
             '--manifest-path', new File(nativeDir, 'Cargo.toml').absolutePath
     }
@@ -95,15 +108,31 @@ android {
     namespace = "com.solara.plural.qa2"
     compileSdk = rootProject.ext.compileSdkVersion
 
+    flavorDimensions += "shell"
+
     defaultConfig {
-        // Distinct from the production applicationId (com.solara.plural) so
-        // this debug-signed homologation APK installs side-by-side with the
-        // signed production app instead of conflicting with its signature.
-        applicationId "com.solara.plural.qa2"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
-        versionName "0.1.0-qa2"
+    }
+
+    productFlavors {
+        // Existing WebView shell (QA APK preserved untouched on disk).
+        // Distinct from the production applicationId (com.solara.plural) so
+        // this debug-signed homologation APK installs side-by-side with the
+        // signed production app instead of conflicting with its signature.
+        webview {
+            dimension "shell"
+            applicationId "com.solara.plural.qa2"
+            versionName "0.1.0-qa2"
+        }
+        // Native Rust-rendered UI shell (separate applicationId so both
+        // homologation shells can coexist on the same device for comparison).
+        rustui {
+            dimension "shell"
+            applicationIdSuffix ".rust"
+            versionName "0.2.0-qa2"
+        }
     }
 
     buildTypes {
