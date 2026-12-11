@@ -47,6 +47,63 @@ pub struct NoteItem {
     pub is_pinned: bool,
 }
 
+/// Typed failure kind. Routing decisions (session cleanup vs. offline
+/// display vs. plain error) must never be guessed from localized message
+/// text: 401 means the session is dead, 403 is an authorization refusal
+/// that leaves the session valid, transport failures may show the cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApiErrorKind {
+    Unauthorized,
+    Forbidden,
+    Network,
+    Http(u16),
+    Parse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    pub kind: ApiErrorKind,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(kind: ApiErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into() }
+    }
+
+    pub fn is_unauthorized(&self) -> bool {
+        self.kind == ApiErrorKind::Unauthorized
+    }
+
+    pub fn is_forbidden(&self) -> bool {
+        self.kind == ApiErrorKind::Forbidden
+    }
+
+    pub fn is_network(&self) -> bool {
+        self.kind == ApiErrorKind::Network
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+/// Maps a ureq transport/status failure onto the typed kind, preserving
+/// the user-facing (pt-BR) message shapes the UI already shows.
+fn from_ureq(err: &ureq::Error) -> ApiError {
+    match err {
+        ureq::Error::StatusCode(401) => ApiError::new(
+            ApiErrorKind::Unauthorized,
+            "Sessão expirada — entre novamente (401).",
+        ),
+        ureq::Error::StatusCode(403) => {
+            ApiError::new(ApiErrorKind::Forbidden, "O servidor respondeu 403.")
+        }
+        ureq::Error::StatusCode(code) => {
+            ApiError::new(ApiErrorKind::Http(*code), format!("O servidor respondeu {code}."))
+        }
+        other => ApiError::new(ApiErrorKind::Network, format!("Falha de rede: {other}")),
+    }
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(25)))
@@ -59,21 +116,16 @@ fn agent() -> ureq::Agent {
 
 /// Reads at most `MAX_RESPONSE_BYTES` from a response body reader
 /// (`Body::as_reader()`; ureq's own `read_to_string` is unbounded).
-fn read_capped<R: Read>(reader: R) -> Result<String, String> {
+fn read_capped<R: Read>(reader: R) -> ApiResult<String> {
     let mut buf = String::new();
     let mut limited = reader.take(MAX_RESPONSE_BYTES);
-    limited
-        .read_to_string(&mut buf)
-        .map_err(|e| format!("Falha ao ler a resposta: {e}"))?;
+    limited.read_to_string(&mut buf).map_err(|e| {
+        ApiError::new(
+            ApiErrorKind::Network,
+            format!("Falha ao ler a resposta: {e}"),
+        )
+    })?;
     Ok(buf)
-}
-
-fn err_text(err: &ureq::Error) -> String {
-    match err {
-        ureq::Error::StatusCode(401) => "Sessão expirada — entre novamente (401).".to_string(),
-        ureq::Error::StatusCode(code) => format!("O servidor respondeu {code}."),
-        other => format!("Falha de rede: {other}"),
-    }
 }
 
 fn str_field(obj: &Value, camel: &str, snake: &str) -> String {
@@ -86,14 +138,17 @@ fn str_field(obj: &Value, camel: &str, snake: &str) -> String {
 
 /// Login against QA2; on success returns the `name=value` cookie pair to
 /// persist (without attributes) and send back as the `Cookie` header.
-pub fn login(email: &str, password: &str) -> Result<String, String> {
+pub fn login(email: &str, password: &str) -> ApiResult<String> {
     let response = agent()
         .post(format!("{BASE_URL}/api/auth/login"))
         .content_type("application/json")
         .send_json(json!({ "email": email, "password": password }))
         .map_err(|e| match e {
-            ureq::Error::StatusCode(401) => "Credenciais inválidas (401).".to_string(),
-            other => err_text(&other),
+            ureq::Error::StatusCode(401) => ApiError::new(
+                ApiErrorKind::Unauthorized,
+                "Credenciais inválidas (401).",
+            ),
+            ref other => from_ureq(other),
         })?;
     let set_cookie = response
         .headers()
@@ -110,18 +165,26 @@ pub fn login(email: &str, password: &str) -> Result<String, String> {
     if pair.starts_with(COOKIE_NAME) && pair.len() > COOKIE_NAME.len() + 1 {
         Ok(pair)
     } else {
-        Err("O servidor não devolveu a sessão esperada.".to_string())
+        Err(ApiError::new(
+            ApiErrorKind::Parse,
+            "O servidor não devolveu a sessão esperada.",
+        ))
     }
 }
 
-fn get_json(cookie: &str, path: &str) -> Result<Value, String> {
+fn get_json(cookie: &str, path: &str) -> ApiResult<Value> {
     let mut response = agent()
         .get(format!("{BASE_URL}{path}"))
         .header("Cookie", cookie)
         .call()
-        .map_err(|e| err_text(&e))?;
+        .map_err(|e| from_ureq(&e))?;
     let text = read_capped(response.body_mut().as_reader())?;
-    serde_json::from_str(&text).map_err(|e| format!("Resposta inválida do servidor: {e}"))
+    serde_json::from_str(&text).map_err(|e| {
+        ApiError::new(
+            ApiErrorKind::Parse,
+            format!("Resposta inválida do servidor: {e}"),
+        )
+    })
 }
 
 fn send_json(
@@ -129,14 +192,14 @@ fn send_json(
     method: &str,
     path: &str,
     body: Value,
-) -> Result<Value, String> {
+) -> ApiResult<Value> {
     if method == "DELETE" {
         // The server's DELETE /api/front handler reads no body.
         let mut response = agent()
             .delete(format!("{BASE_URL}{path}"))
             .header("Cookie", cookie)
             .call()
-            .map_err(|e| err_text(&e))?;
+            .map_err(|e| from_ureq(&e))?;
         let _ = read_capped(response.body_mut().as_reader());
         return Ok(Value::Null);
     }
@@ -146,14 +209,14 @@ fn send_json(
             .header("Cookie", cookie)
             .content_type("application/json")
             .send_json(body)
-            .map_err(|e| err_text(&e))?
+            .map_err(|e| from_ureq(&e))?
     } else if method == "PUT" {
         agent()
             .put(format!("{BASE_URL}{path}"))
             .header("Cookie", cookie)
             .content_type("application/json")
             .send_json(body)
-            .map_err(|e| err_text(&e))?
+            .map_err(|e| from_ureq(&e))?
     } else {
         // Only POST/PUT (and DELETE above) are used; GETs go through get_json.
         let _ = body;
@@ -161,7 +224,7 @@ fn send_json(
             .get(format!("{BASE_URL}{path}"))
             .header("Cookie", cookie)
             .call()
-            .map_err(|e| err_text(&e))?
+            .map_err(|e| from_ureq(&e))?
     };
     let text = read_capped(response.body_mut().as_reader()).unwrap_or_default();
     if text.trim().is_empty() {
@@ -229,12 +292,12 @@ pub fn parse_members_total(body: &Value) -> usize {
 /// `GET /api/members?limit&offset` — the server supports real pagination
 /// (default 500, clamped 1..=500; stable order by name,id) and reports
 /// the total in the envelope, verified against the deployed QA2 API.
-pub fn members_page(cookie: &str, limit: usize, offset: usize) -> Result<(Vec<Member>, usize), String> {
+pub fn members_page(cookie: &str, limit: usize, offset: usize) -> ApiResult<(Vec<Member>, usize)> {
     let body = get_json(cookie, &format!("/api/members?limit={limit}&offset={offset}"))?;
     Ok((parse_members(&body), parse_members_total(&body)))
 }
 
-pub fn members(cookie: &str) -> Result<Vec<Member>, String> {
+pub fn members(cookie: &str) -> ApiResult<Vec<Member>> {
     Ok(members_page(cookie, 100, 0)?.0)
 }
 
@@ -272,7 +335,7 @@ fn member_payload(
 }
 
 /// `POST /api/members` — minimal create (name required by the server).
-pub fn create_member(cookie: &str, name: &str) -> Result<(), String> {
+pub fn create_member(cookie: &str, name: &str) -> ApiResult<()> {
     send_json(
         cookie,
         "POST",
@@ -294,7 +357,7 @@ pub fn update_member(
     role: &str,
     color: &str,
     avatar_url: &str,
-) -> Result<(), String> {
+) -> ApiResult<()> {
     send_json(
         cookie,
         "PUT",
@@ -305,7 +368,7 @@ pub fn update_member(
 }
 
 /// `DELETE /api/members/{id}`.
-pub fn delete_member(cookie: &str, id: &str) -> Result<(), String> {
+pub fn delete_member(cookie: &str, id: &str) -> ApiResult<()> {
     send_json(cookie, "DELETE", &format!("/api/members/{id}"), json!({}))?;
     Ok(())
 }
@@ -341,12 +404,12 @@ pub fn parse_front(body: &Value) -> Option<FrontInfo> {
     })
 }
 
-pub fn current_front(cookie: &str) -> Result<Option<FrontInfo>, String> {
+pub fn current_front(cookie: &str) -> ApiResult<Option<FrontInfo>> {
     let body = get_json(cookie, "/api/front")?;
     Ok(parse_front(&body))
 }
 
-pub fn set_front(cookie: &str, member_id: &str) -> Result<FrontInfo, String> {
+pub fn set_front(cookie: &str, member_id: &str) -> ApiResult<FrontInfo> {
     let mut tiers = BTreeMap::new();
     tiers.insert(member_id.to_string(), "primary".to_string());
     set_front_detailed(cookie, &[member_id.to_string()], &tiers, "")
@@ -359,7 +422,7 @@ pub fn set_front_detailed(
     member_ids: &[String],
     tiers: &BTreeMap<String, String>,
     note: &str,
-) -> Result<FrontInfo, String> {
+) -> ApiResult<FrontInfo> {
     let body = send_json(
         cookie,
         "POST",
@@ -370,10 +433,15 @@ pub fn set_front_detailed(
             "note": note,
         }),
     )?;
-    parse_front(&body).ok_or_else(|| "O servidor não devolveu a frente criada.".to_string())
+    parse_front(&body).ok_or_else(|| {
+        ApiError::new(
+            ApiErrorKind::Parse,
+            "O servidor não devolveu a frente criada.",
+        )
+    })
 }
 
-pub fn end_front(cookie: &str) -> Result<(), String> {
+pub fn end_front(cookie: &str) -> ApiResult<()> {
     send_json(cookie, "DELETE", "/api/front", json!({}))?;
     Ok(())
 }
@@ -403,16 +471,16 @@ pub fn parse_notes(body: &Value) -> Vec<NoteItem> {
 /// clamped 1..=500 for nonzero, offset >= 0; order updated_at DESC, id),
 /// but the response is a bare array with no total, verified against the
 /// deployed QA2 API. Callers infer "more pages" from a full page.
-pub fn notes_page(cookie: &str, limit: usize, offset: usize) -> Result<Vec<NoteItem>, String> {
+pub fn notes_page(cookie: &str, limit: usize, offset: usize) -> ApiResult<Vec<NoteItem>> {
     let body = get_json(cookie, &format!("/api/notes?limit={limit}&offset={offset}"))?;
     Ok(parse_notes(&body))
 }
 
-pub fn notes(cookie: &str) -> Result<Vec<NoteItem>, String> {
+pub fn notes(cookie: &str) -> ApiResult<Vec<NoteItem>> {
     notes_page(cookie, 100, 0)
 }
 
-pub fn create_note(cookie: &str, content: &str) -> Result<(), String> {
+pub fn create_note(cookie: &str, content: &str) -> ApiResult<()> {
     send_json(cookie, "POST", "/api/notes", json!({ "content": content }))?;
     Ok(())
 }
@@ -427,7 +495,7 @@ pub fn update_note(
     title: Option<&str>,
     category: Option<&str>,
     is_pinned: Option<bool>,
-) -> Result<(), String> {
+) -> ApiResult<()> {
     let mut payload = Map::new();
     payload.insert("content".to_string(), Value::String(content.to_string()));
     if let Some(title) = title.filter(|t| !t.is_empty()) {
@@ -447,14 +515,14 @@ pub fn update_note(
 }
 
 /// `DELETE /api/notes/{id}`.
-pub fn delete_note(cookie: &str, id: &str) -> Result<(), String> {
+pub fn delete_note(cookie: &str, id: &str) -> ApiResult<()> {
     send_json(cookie, "DELETE", &format!("/api/notes/{id}"), json!({}))?;
     Ok(())
 }
 
 /// `GET /api/notes/pinned` — the list payload carries no pin flag, so the
 /// single pinned note id comes from here (`data: {id, title} | null`).
-pub fn pinned_note_id(cookie: &str) -> Result<Option<String>, String> {
+pub fn pinned_note_id(cookie: &str) -> ApiResult<Option<String>> {
     let body = get_json(cookie, "/api/notes/pinned")?;
     let data = body.get("data").unwrap_or(&body);
     if data.is_null() {
@@ -542,6 +610,29 @@ mod tests {
 
         let empty = json!({"success": true, "data": null});
         assert!(parse_front(&empty).is_none());
+    }
+
+    #[test]
+    fn classifies_ureq_status_codes() {
+        // Error routing (session cleanup vs. offline vs. plain error) is
+        // decided from this kind, never from the localized message text.
+        assert_eq!(
+            from_ureq(&ureq::Error::StatusCode(401)).kind,
+            ApiErrorKind::Unauthorized
+        );
+        assert!(from_ureq(&ureq::Error::StatusCode(401)).is_unauthorized());
+        assert_eq!(
+            from_ureq(&ureq::Error::StatusCode(403)).kind,
+            ApiErrorKind::Forbidden
+        );
+        assert_eq!(
+            from_ureq(&ureq::Error::StatusCode(500)).kind,
+            ApiErrorKind::Http(500)
+        );
+        assert_eq!(
+            from_ureq(&ureq::Error::StatusCode(404)).kind,
+            ApiErrorKind::Http(404)
+        );
     }
 
     #[test]

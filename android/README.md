@@ -84,7 +84,18 @@ for `aarch64-linux-android` and `x86_64-linux-android` by Gradle tasks
 - **Secure session** (`session.rs` + `SecureStore.java`): the cookie pair
   is AES-256-GCM encrypted with an AndroidKeystore key; only ciphertext
   lands in private SharedPreferences. Restored on launch, cleared on
-  logout or 401. No credentials are stored anywhere.
+  logout or 401. No credentials are stored anywhere. API failures are a
+  typed enum (`Unauthorized`/`Forbidden`/`Network`/`Http`/`Parse`), never
+  sniffed from message text: only 401 tears the session down (in-memory
+  state, typed form globals including the password field, encrypted
+  session and snapshot — one shared cleanup used by logout and every
+  401). A 403 is an authorization refusal, not an invalid session: the
+  error is shown, the session and cache are kept, and the UI does not
+  fall into offline mode. Each dispatched task captures the session
+  generation + cookie; a generation counter bumped on login, logout,
+  restore and every 401 makes late results from a previous session
+  discard themselves instead of overwriting the current one (or writing
+  its snapshot under the new session's fingerprint).
 - **Offline snapshot cache** (`app.rs` `Snapshot` + `SecureStore.saveCache`):
   after every successful online load/write, members + current front +
   notes (+ pin and pagination cursors) are serialized to JSON and stored
@@ -159,6 +170,11 @@ member, including one carrying an https `avatarUrl` + custom `color`.
   the latest online state (first page after a fresh online restore until
   pages are loaded again); delete-note has no confirmation step
   (member delete does).
+- Offset pagination can skip (or re-see) an item when another client
+  mutates the list before the cursor between page loads — members order
+  by name, notes by updated_at, so an edit/insert/delete mid-pagination
+  shifts the window. Self-heals with Atualizar (refresh reloads the
+  first page); appends are deduped by id so nothing duplicates.
 - No push registration in either flavor (see above); no TWA/assetlinks
   (deliberate: these are homologation shells, not the production TWA).
 - Webview downloads on API 24–28 fall back to the external browser.

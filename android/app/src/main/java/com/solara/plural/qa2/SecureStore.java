@@ -47,8 +47,8 @@ public final class SecureStore {
         return loadEntry(context, PREFS, ENTRY, KEY_ALIAS);
     }
 
-    public static void clear(Context context) {
-        clearEntry(context, PREFS, ENTRY);
+    public static boolean clear(Context context) {
+        return clearEntry(context, PREFS, ENTRY);
     }
 
     /** Offline snapshot (JSON owned by Rust; never credentials). */
@@ -60,8 +60,8 @@ public final class SecureStore {
         return loadEntry(context, CACHE_PREFS, CACHE_ENTRY, CACHE_KEY_ALIAS);
     }
 
-    public static void clearCache(Context context) {
-        clearEntry(context, CACHE_PREFS, CACHE_ENTRY);
+    public static boolean clearCache(Context context) {
+        return clearEntry(context, CACHE_PREFS, CACHE_ENTRY);
     }
 
     private static boolean saveEntry(Context context, String prefsName, String entry,
@@ -105,8 +105,9 @@ public final class SecureStore {
         }
     }
 
-    private static void clearEntry(Context context, String prefsName, String entry) {
-        prefs(context, prefsName).edit().remove(entry).commit();
+    private static boolean clearEntry(Context context, String prefsName, String entry) {
+        // Synchronous commit: callers must know whether the entry is gone.
+        return prefs(context, prefsName).edit().remove(entry).commit();
     }
 
     private static SharedPreferences prefs(Context context, String prefsName) {

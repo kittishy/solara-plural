@@ -6,7 +6,7 @@
 //! bridge (`session.rs`). Java contributes only the host Activity, the
 //! click listener and the two threading bridges.
 
-use crate::api::{self, FrontInfo, Member, NoteItem};
+use crate::api::{self, ApiError, ApiErrorKind, ApiResult, FrontInfo, Member, NoteItem};
 use crate::jni::*;
 use crate::session;
 use crate::ui;
@@ -115,9 +115,25 @@ enum Task {
     Logout,
 }
 
+/// A dispatched task plus the session identity it was dispatched under.
+/// Every click spawns a new worker thread and the single `pending` slot
+/// does not serialize them, so a slow task from a previous session must
+/// never apply its result (or persist a snapshot) over the current one:
+/// workers re-check generation + cookie before applying anything.
+#[derive(Debug, Clone)]
+struct PendingTask {
+    task: Task,
+    generation: u64,
+    cookie: Option<String>,
+}
+
 #[derive(Default)]
 struct State {
     screen: Screen,
+    // Bumped on login, logout, restore and every full session clear
+    // (401). In-flight tasks captured under an older generation are
+    // discarded instead of applying stale results.
+    generation: u64,
     cookie: Option<String>,
     members: Vec<Member>,
     front: Option<FrontInfo>,
@@ -155,7 +171,7 @@ struct State {
     search_edit: usize,
     front_note_edit: usize,
     note_content_edit: usize,
-    pending: Option<Task>,
+    pending: Option<PendingTask>,
 }
 
 impl Default for Screen {
@@ -200,7 +216,9 @@ fn set_status(st: &mut State, msg: impl Into<String>, is_error: bool) {
 
 fn clear_global(env: JniEnv, slot: &mut usize) {
     if *slot != 0 {
-        delete_global_ref(env, as_obj(*slot));
+        if !env.is_null() {
+            delete_global_ref(env, as_obj(*slot));
+        }
         *slot = 0;
     }
 }
@@ -261,10 +279,59 @@ fn parse_tags_input(text: &str) -> Vec<String> {
 // Offline snapshot cache (encrypted by session.rs/SecureStore; JSON here)
 // ---------------------------------------------------------------------------
 
-/// 401 detection shared by the fail paths (api.rs error strings carry the
-/// status code or the "expirada" wording).
-fn is_auth_error(msg: &str) -> bool {
-    msg.contains("401") || msg.contains("expirada")
+/// Shown when a worker result arrives for a session that is no longer
+/// current (logout/login/401/restore happened in between) and is dropped.
+const DISCARD_MSG: &str = "Sessão trocada — resultado descartado.";
+
+/// True when the session that dispatched a task is still the current one.
+fn is_current(st: &State, generation: u64, cookie: &Option<String>) -> bool {
+    st.generation == generation && st.cookie == *cookie
+}
+
+/// Generation-only check for Login/Restore results, which establish the
+/// session cookie themselves (dispatched with none in state).
+fn is_current_gen(st: &State, generation: u64) -> bool {
+    st.generation == generation
+}
+
+/// The single full session teardown, shared by logout and every typed
+/// 401: bumps the generation (invalidating in-flight tasks of the dead
+/// session), wipes all in-memory user data and releases every form-field
+/// global — including the typed e-mail/password, which must never be
+/// pre-filled into the next session in the same process. Callers still
+/// clear the encrypted stores themselves (session + snapshot cache).
+fn clear_session_state(env: JniEnv, st: &mut State) {
+    st.generation += 1;
+    st.cookie = None;
+    st.members.clear();
+    st.front = None;
+    reset_front_draft(st);
+    st.notes.clear();
+    st.pinned_note_id = None;
+    st.search_query = String::new();
+    st.search_just_cleared = false;
+    st.editing_member_id = None;
+    st.editing_note_id = None;
+    st.pending_delete_member = None;
+    st.offline = false;
+    st.snapshot_at = String::new();
+    st.members_offset = 0;
+    st.members_total = 0;
+    st.notes_offset = 0;
+    st.notes_has_more = false;
+    st.clear_new_member = false;
+    st.clear_note_create = false;
+    clear_global(env, &mut st.email_edit);
+    clear_global(env, &mut st.password_edit);
+    clear_global(env, &mut st.note_edit);
+    clear_global(env, &mut st.new_member_edit);
+    clear_global(env, &mut st.member_edit_name);
+    clear_global(env, &mut st.member_edit_tags);
+    clear_global(env, &mut st.member_edit_pronouns);
+    clear_global(env, &mut st.member_edit_role);
+    clear_global(env, &mut st.search_edit);
+    clear_global(env, &mut st.front_note_edit);
+    clear_global(env, &mut st.note_content_edit);
 }
 
 /// FNV-1a fingerprint of the session cookie: binds a snapshot to its
@@ -320,10 +387,23 @@ struct Snapshot {
 /// Persists the current in-memory lists as the encrypted snapshot and
 /// clears the offline flag. Called only after a successful online task,
 /// so the capture time never advances while merely viewing cached data.
-/// No-ops without a session (nothing may be cached owner-less).
-fn persist_snapshot(env: JniEnv, activity: JObj) {
+/// No-ops without a session (nothing may be cached owner-less). The
+/// generation/cookie re-check is the last line of defense: a snapshot is
+/// only ever written for the still-current session that produced it.
+fn persist_snapshot(
+    env: JniEnv,
+    activity: JObj,
+    expected_generation: u64,
+    expected_cookie: &Option<String>,
+) {
     let prepared = {
         let mut st = state().lock().expect("state poisoned");
+        if st.generation != expected_generation {
+            return;
+        }
+        if expected_cookie.is_some() && st.cookie != *expected_cookie {
+            return;
+        }
         st.offline = false;
         let Some(cookie) = st.cookie.clone() else {
             return;
@@ -352,13 +432,22 @@ fn persist_snapshot(env: JniEnv, activity: JObj) {
     }
 }
 
-/// Loads the snapshot only when it belongs to this session cookie.
+/// Loads the snapshot only when it belongs to this session cookie. A
+/// fingerprint mismatch (or undecodable payload) is an orphan from some
+/// other session: delete it instead of leaving it behind.
 fn load_snapshot(env: JniEnv, activity: JObj, cookie: &str) -> Option<Snapshot> {
     let raw = session::cache_load(env, activity)?;
-    let snapshot: Snapshot = serde_json::from_str(&raw).ok()?;
+    let snapshot: Snapshot = match serde_json::from_str(&raw) {
+        Ok(snapshot) => snapshot,
+        Err(_) => {
+            let _ = session::cache_clear(env, activity);
+            return None;
+        }
+    };
     if snapshot.owner_fp == cookie_fp(cookie) {
         Some(snapshot)
     } else {
+        let _ = session::cache_clear(env, activity);
         None
     }
 }
@@ -1107,9 +1196,16 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeStart(
     {
         let mut st = state().lock().expect("state poisoned");
         st.activity = as_usize(global_ref(env, activity));
+        // A fresh activity instance invalidates tasks still in flight
+        // from the previous one (same process, slow worker threads).
+        st.generation += 1;
         st.screen = Screen::Loading;
         set_status(&mut st, "Restaurando sessão…", false);
-        st.pending = Some(Task::Restore);
+        st.pending = Some(PendingTask {
+            task: Task::Restore,
+            generation: st.generation,
+            cookie: st.cookie.clone(),
+        });
     }
     render(env);
     run_off_main(env, TASK_RESTORE);
@@ -1437,7 +1533,11 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeOnClick(
         }
         _ => return,
     };
-    st.pending = Some(task);
+    st.pending = Some(PendingTask {
+        task,
+        generation: st.generation,
+        cookie: st.cookie.clone(),
+    });
     drop(st);
     render(env);
     run_off_main(env, code);
@@ -1450,11 +1550,16 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
     _class: JObj,
     _task_code: i32,
 ) {
-    let task = {
+    let pending = {
         let mut st = state().lock().expect("state poisoned");
         st.pending.take()
     };
-    let Some(task) = task else {
+    let Some(PendingTask {
+        task,
+        generation,
+        cookie: dispatch_cookie,
+    }) = pending
+    else {
         post_to_ui(env);
         return;
     };
@@ -1467,69 +1572,116 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
     // Set by arms that completed a successful online call; drives the
     // encrypted snapshot refresh right before the UI re-render.
     let mut online_success = false;
+    // Generation the snapshot may be persisted under. Login/Restore bump
+    // the generation when they establish the session and update this.
+    let mut persist_gen = generation;
 
     match task {
         Task::Restore => {
             match session::load(env, activity) {
                 None => {
                     let mut st = state().lock().expect("state poisoned");
-                    st.cookie = None;
-                    st.screen = Screen::Login;
-                    set_status(&mut st, "Entre com sua conta de homologação.", false);
-                }
-                Some(cookie) => match api::members_page(&cookie, PAGE_SIZE, 0) {
-                    Ok((members, total)) => {
-                        let front = api::current_front(&cookie).ok().flatten();
-                        let (notes, pinned) = load_notes_pinned(&cookie);
-                        let mut st = state().lock().expect("state poisoned");
-                        st.cookie = Some(cookie);
-                        st.members_offset = members.len();
-                        st.members_total = total;
-                        st.members = members;
-                        st.front = front;
-                        reset_front_draft(&mut st);
-                        st.notes = notes;
-                        st.notes_offset = st.notes.len();
-                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
-                        st.pinned_note_id = pinned;
-                        st.screen = Screen::Members;
-                        online_success = true;
-                        set_status(&mut st, "Sessão restaurada.", false);
-                    }
-                    Err(msg) if is_auth_error(&msg) => {
-                        session::clear(env, activity);
-                        session::cache_clear(env, activity);
-                        let mut st = state().lock().expect("state poisoned");
+                    if is_current_gen(&st, generation) {
+                        st.generation += 1;
+                        persist_gen = st.generation;
                         st.cookie = None;
-                        st.offline = false;
-                        st.snapshot_at = String::new();
                         st.screen = Screen::Login;
-                        set_status(&mut st, msg, true);
+                        set_status(&mut st, "Entre com sua conta de homologação.", false);
+                    } else {
+                        set_status(&mut st, DISCARD_MSG, false);
                     }
-                    Err(msg) => {
-                        // Network/other failure: keep the session and show
-                        // this owner's encrypted snapshot when there is one.
-                        match load_snapshot(env, activity, &cookie) {
-                            Some(snapshot) => {
-                                let mut st = state().lock().expect("state poisoned");
+                }
+                Some(cookie) => {
+                    // Primary members fetch propagates every kind; the
+                    // secondary fetches only propagate a typed 401.
+                    let data_res = (|| -> ApiResult<(Vec<Member>, usize, Option<FrontInfo>, Vec<NoteItem>, Option<String>)> {
+                        let (members, total) = api::members_page(&cookie, PAGE_SIZE, 0)?;
+                        let front = secondary_front(&cookie)?;
+                        let (notes, pinned) = load_notes_pinned(&cookie)?;
+                        Ok((members, total, front, notes, pinned))
+                    })();
+                    match data_res {
+                        Ok((members, total, front, notes, pinned)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                                st.generation += 1;
+                                persist_gen = st.generation;
                                 st.cookie = Some(cookie);
-                                apply_snapshot(&mut st, snapshot);
+                                st.members_offset = members.len();
+                                st.members_total = total;
+                                st.members = members;
+                                st.front = front;
+                                reset_front_draft(&mut st);
+                                st.notes = notes;
+                                st.notes_offset = st.notes.len();
+                                st.notes_has_more = st.notes_offset == PAGE_SIZE;
+                                st.pinned_note_id = pinned;
                                 st.screen = Screen::Members;
-                                set_status(
-                                    &mut st,
-                                    "Você está offline — exibindo os dados salvos.",
-                                    false,
-                                );
+                                online_success = true;
+                                set_status(&mut st, "Sessão restaurada.", false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
                             }
-                            None => {
-                                let mut st = state().lock().expect("state poisoned");
+                        }
+                        Err(err) if err.is_unauthorized() => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                                clear_session_state(env, &mut st);
+                                let _ = session::clear(env, activity);
+                                let _ = session::cache_clear(env, activity);
+                                st.screen = Screen::Login;
+                                set_status(&mut st, err.message.clone(), true);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(err) if err.is_network() => {
+                            // Transport failure: keep the session and show
+                            // this owner's encrypted snapshot when there is one.
+                            match load_snapshot(env, activity, &cookie) {
+                                Some(snapshot) => {
+                                    let mut st = state().lock().expect("state poisoned");
+                                    if is_current(&st, generation, &dispatch_cookie) {
+                                        st.generation += 1;
+                                        persist_gen = st.generation;
+                                        st.cookie = Some(cookie);
+                                        apply_snapshot(&mut st, snapshot);
+                                        st.screen = Screen::Members;
+                                        set_status(
+                                            &mut st,
+                                            "Você está offline — exibindo os dados salvos.",
+                                            false,
+                                        );
+                                    } else {
+                                        set_status(&mut st, DISCARD_MSG, false);
+                                    }
+                                }
+                                None => {
+                                    let mut st = state().lock().expect("state poisoned");
+                                    if is_current(&st, generation, &dispatch_cookie) {
+                                        st.cookie = Some(cookie);
+                                        st.screen = Screen::Login;
+                                        set_status(&mut st, err.message.clone(), true);
+                                    } else {
+                                        set_status(&mut st, DISCARD_MSG, false);
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            // Forbidden/Http/Parse on the primary fetch:
+                            // keep session + cache, show the error on Login.
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
                                 st.cookie = Some(cookie);
                                 st.screen = Screen::Login;
-                                set_status(&mut st, msg, true);
+                                set_status(&mut st, err.message.clone(), true);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
                             }
                         }
                     }
-                },
+                }
             }
         }
         Task::Login { email, password } => {
@@ -1538,29 +1690,85 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                     session::save(env, activity, &cookie);
                     // A new session never inherits the previous owner's
                     // cached snapshot (also enforced by the fingerprint).
-                    session::cache_clear(env, activity);
-                    let (members, total) = members_first_page(&cookie);
-                    let front = api::current_front(&cookie).ok().flatten();
-                    let (notes, pinned) = load_notes_pinned(&cookie);
-                    let mut st = state().lock().expect("state poisoned");
-                    st.cookie = Some(cookie);
-                    st.members_offset = members.len();
-                    st.members_total = total;
-                    st.members = members;
-                    st.front = front;
-                    reset_front_draft(&mut st);
-                    st.notes = notes;
-                    st.notes_offset = st.notes.len();
-                    st.notes_has_more = st.notes_offset == PAGE_SIZE;
-                    st.pinned_note_id = pinned;
-                    st.screen = Screen::Members;
-                    online_success = true;
-                    set_status(&mut st, "Bem-vindo(a) ao QA2!", false);
+                    let _ = session::cache_clear(env, activity);
+                    let data_res = (|| -> ApiResult<(Vec<Member>, usize, Option<FrontInfo>, Vec<NoteItem>, Option<String>)> {
+                        let (members, total) = api::members_page(&cookie, PAGE_SIZE, 0)?;
+                        let front = secondary_front(&cookie)?;
+                        let (notes, pinned) = load_notes_pinned(&cookie)?;
+                        Ok((members, total, front, notes, pinned))
+                    })();
+                    match data_res {
+                        Ok((members, total, front, notes, pinned)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current_gen(&st, generation) {
+                                st.generation += 1;
+                                persist_gen = st.generation;
+                                st.cookie = Some(cookie);
+                                st.members_offset = members.len();
+                                st.members_total = total;
+                                st.members = members;
+                                st.front = front;
+                                reset_front_draft(&mut st);
+                                st.notes = notes;
+                                st.notes_offset = st.notes.len();
+                                st.notes_has_more = st.notes_offset == PAGE_SIZE;
+                                st.pinned_note_id = pinned;
+                                st.screen = Screen::Members;
+                                online_success = true;
+                                set_status(&mut st, "Bem-vindo(a) ao QA2!", false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(err) if err.is_unauthorized() => {
+                            // The brand-new session already reads as dead:
+                            // tear everything down instead of welcoming
+                            // into an empty snapshot.
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current_gen(&st, generation) {
+                                clear_session_state(env, &mut st);
+                                let _ = session::clear(env, activity);
+                                let _ = session::cache_clear(env, activity);
+                                st.screen = Screen::Login;
+                                set_status(&mut st, err.message.clone(), true);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(_) => {
+                            // Transient secondary failure right after a
+                            // good login: enter with empty lists (previous
+                            // behavior), no snapshot persisted.
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current_gen(&st, generation) {
+                                st.generation += 1;
+                                persist_gen = st.generation;
+                                st.cookie = Some(cookie);
+                                st.members_offset = 0;
+                                st.members_total = 0;
+                                st.members = Vec::new();
+                                st.front = None;
+                                reset_front_draft(&mut st);
+                                st.notes = Vec::new();
+                                st.notes_offset = 0;
+                                st.notes_has_more = false;
+                                st.pinned_note_id = None;
+                                st.screen = Screen::Members;
+                                set_status(&mut st, "Bem-vindo(a) ao QA2!", false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                    }
                 }
-                Err(msg) => {
+                Err(err) => {
                     let mut st = state().lock().expect("state poisoned");
-                    st.screen = Screen::Login;
-                    set_status(&mut st, msg, true);
+                    if is_current_gen(&st, generation) {
+                        st.screen = Screen::Login;
+                        set_status(&mut st, err.message.clone(), true);
+                    } else {
+                        set_status(&mut st, DISCARD_MSG, false);
+                    }
                 }
             }
         }
@@ -1573,14 +1781,18 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                 match api::members_page(&cookie, PAGE_SIZE, 0) {
                     Ok((members, total)) => {
                         let mut st = state().lock().expect("state poisoned");
+                        if is_current(&st, generation, &dispatch_cookie) {
                         st.members_offset = members.len();
                         st.members_total = total;
                         st.members = members;
                         st.screen = Screen::Members;
                         online_success = true;
                         set_status(&mut st, "Membros atualizados.", false);
+                        } else {
+                            set_status(&mut st, DISCARD_MSG, false);
+                        }
                     }
-                    Err(msg) => fail_load(env, activity, Screen::Members, msg),
+                    Err(err) => fail_load(env, activity, Screen::Members, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1593,13 +1805,17 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                 match api::current_front(&cookie) {
                     Ok(front) => {
                         let mut st = state().lock().expect("state poisoned");
+                        if is_current(&st, generation, &dispatch_cookie) {
                         st.front = front;
                         reset_front_draft(&mut st);
                         st.screen = Screen::Front;
                         online_success = true;
                         set_status(&mut st, "Frente atualizada.", false);
+                        } else {
+                            set_status(&mut st, DISCARD_MSG, false);
+                        }
                     }
-                    Err(msg) => fail_load(env, activity, Screen::Front, msg),
+                    Err(err) => fail_load(env, activity, Screen::Front, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1610,18 +1826,24 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             };
             if let Some(cookie) = cookie {
                 match api::notes_page(&cookie, PAGE_SIZE, 0) {
-                    Ok(notes) => {
-                        let pinned = api::pinned_note_id(&cookie).ok().flatten();
-                        let mut st = state().lock().expect("state poisoned");
-                        st.notes = notes;
-                        st.notes_offset = st.notes.len();
-                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
-                        st.pinned_note_id = pinned;
-                        st.screen = Screen::Notes;
-                        online_success = true;
-                        set_status(&mut st, "Notas atualizadas.", false);
-                    }
-                    Err(msg) => fail_load(env, activity, Screen::Notes, msg),
+                    Ok(notes) => match secondary_pinned(&cookie) {
+                        Ok(pinned) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.notes = notes;
+                            st.notes_offset = st.notes.len();
+                            st.notes_has_more = st.notes_offset == PAGE_SIZE;
+                            st.pinned_note_id = pinned;
+                            st.screen = Screen::Notes;
+                            online_success = true;
+                            set_status(&mut st, "Notas atualizadas.", false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(err) => fail_load(env, activity, Screen::Notes, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_load(env, activity, Screen::Notes, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1638,13 +1860,17 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                             member_ids.iter().map(|id| member_name(&st, id)).collect()
                         };
                         let mut st = state().lock().expect("state poisoned");
+                        if is_current(&st, generation, &dispatch_cookie) {
                         st.front = Some(front);
                         reset_front_draft(&mut st);
                         st.screen = Screen::Front;
                         online_success = true;
                         set_status(&mut st, format!("Frente salva: {}", names.join(", ")), false);
+                        } else {
+                            set_status(&mut st, DISCARD_MSG, false);
+                        }
                     }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, msg),
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1655,16 +1881,22 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             };
             if let Some(cookie) = cookie {
                 match api::end_front(&cookie) {
-                    Ok(()) => {
-                        let front = api::current_front(&cookie).ok().flatten();
-                        let mut st = state().lock().expect("state poisoned");
-                        st.front = front;
-                        reset_front_draft(&mut st);
-                        st.screen = Screen::Front;
-                        online_success = true;
-                        set_status(&mut st, "Frente encerrada.", false);
-                    }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, msg),
+                    Ok(()) => match secondary_front(&cookie) {
+                        Ok(front) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.front = front;
+                            reset_front_draft(&mut st);
+                            st.screen = Screen::Front;
+                            online_success = true;
+                            set_status(&mut st, "Frente encerrada.", false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1675,19 +1907,25 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             };
             if let Some(cookie) = cookie {
                 match api::create_note(&cookie, &content) {
-                    Ok(()) => {
-                        let (notes, pinned) = load_notes_pinned(&cookie);
-                        let mut st = state().lock().expect("state poisoned");
-                        st.notes = notes;
-                        st.notes_offset = st.notes.len();
-                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
-                        st.pinned_note_id = pinned;
-                        st.clear_note_create = true;
-                        st.screen = Screen::Notes;
-                        online_success = true;
-                        set_status(&mut st, "Nota salva.", false);
-                    }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                    Ok(()) => match load_notes_pinned(&cookie) {
+                        Ok((notes, pinned)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.notes = notes;
+                            st.notes_offset = st.notes.len();
+                            st.notes_has_more = st.notes_offset == PAGE_SIZE;
+                            st.pinned_note_id = pinned;
+                            st.clear_note_create = true;
+                            st.screen = Screen::Notes;
+                            online_success = true;
+                            set_status(&mut st, "Nota salva.", false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1698,18 +1936,24 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             };
             if let Some(cookie) = cookie {
                 match api::create_member(&cookie, &name) {
-                    Ok(()) => {
-                        let (members, total) = members_first_page(&cookie);
-                        let mut st = state().lock().expect("state poisoned");
-                        st.members_offset = members.len();
-                        st.members_total = total;
-                        st.members = members;
-                        st.clear_new_member = true;
-                        st.screen = Screen::Members;
-                        online_success = true;
-                        set_status(&mut st, format!("Membro criado: {name}"), false);
-                    }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                    Ok(()) => match members_first_page(&cookie) {
+                        Ok((members, total)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.members_offset = members.len();
+                            st.members_total = total;
+                            st.members = members;
+                            st.clear_new_member = true;
+                            st.screen = Screen::Members;
+                            online_success = true;
+                            set_status(&mut st, format!("Membro criado: {name}"), false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1720,18 +1964,24 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             };
             if let Some(cookie) = cookie {
                 match api::update_member(&cookie, &id, &name, &tags, &pronouns, &role, &color, &avatar_url) {
-                    Ok(()) => {
-                        let (members, total) = members_first_page(&cookie);
-                        let mut st = state().lock().expect("state poisoned");
-                        st.members_offset = members.len();
-                        st.members_total = total;
-                        st.members = members;
-                        st.editing_member_id = None;
-                        st.screen = Screen::Members;
-                        online_success = true;
-                        set_status(&mut st, format!("Membro atualizado: {name}"), false);
-                    }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                    Ok(()) => match members_first_page(&cookie) {
+                        Ok((members, total)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.members_offset = members.len();
+                            st.members_total = total;
+                            st.members = members;
+                            st.editing_member_id = None;
+                            st.screen = Screen::Members;
+                            online_success = true;
+                            set_status(&mut st, format!("Membro atualizado: {name}"), false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
+                        }
+                        Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1746,21 +1996,27 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                     member_name(&st, &id)
                 };
                 match api::delete_member(&cookie, &id) {
-                    Ok(()) => {
-                        let (members, total) = members_first_page(&cookie);
-                        let mut st = state().lock().expect("state poisoned");
-                        st.members_offset = members.len();
-                        st.members_total = total;
-                        st.members = members;
-                        st.pending_delete_member = None;
-                        if st.editing_member_id.as_deref() == Some(id.as_str()) {
-                            st.editing_member_id = None;
+                    Ok(()) => match members_first_page(&cookie) {
+                        Ok((members, total)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.members_offset = members.len();
+                            st.members_total = total;
+                            st.members = members;
+                            st.pending_delete_member = None;
+                            if st.editing_member_id.as_deref() == Some(id.as_str()) {
+                                st.editing_member_id = None;
+                            }
+                            st.screen = Screen::Members;
+                            online_success = true;
+                            set_status(&mut st, format!("Membro excluído: {name}"), false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
                         }
-                        st.screen = Screen::Members;
-                        online_success = true;
-                        set_status(&mut st, format!("Membro excluído: {name}"), false);
-                    }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                        Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1778,26 +2034,32 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                     category.as_deref(),
                     is_pinned,
                 ) {
-                    Ok(()) => {
-                        let (notes, pinned) = load_notes_pinned(&cookie);
-                        let mut st = state().lock().expect("state poisoned");
-                        st.notes = notes;
-                        st.notes_offset = st.notes.len();
-                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
-                        st.pinned_note_id = pinned;
-                        if st.editing_note_id.as_deref() == Some(id.as_str()) {
-                            st.editing_note_id = None;
+                    Ok(()) => match load_notes_pinned(&cookie) {
+                        Ok((notes, pinned)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.notes = notes;
+                            st.notes_offset = st.notes.len();
+                            st.notes_has_more = st.notes_offset == PAGE_SIZE;
+                            st.pinned_note_id = pinned;
+                            if st.editing_note_id.as_deref() == Some(id.as_str()) {
+                                st.editing_note_id = None;
+                            }
+                            st.screen = Screen::Notes;
+                            let msg = match is_pinned {
+                                Some(true) => "Nota fixada.",
+                                Some(false) => "Nota desafixada.",
+                                None => "Nota atualizada.",
+                            };
+                            online_success = true;
+                            set_status(&mut st, msg, false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
                         }
-                        st.screen = Screen::Notes;
-                        let msg = match is_pinned {
-                            Some(true) => "Nota fixada.",
-                            Some(false) => "Nota desafixada.",
-                            None => "Nota atualizada.",
-                        };
-                        online_success = true;
-                        set_status(&mut st, msg, false);
-                    }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                        Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1808,21 +2070,27 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             };
             if let Some(cookie) = cookie {
                 match api::delete_note(&cookie, &id) {
-                    Ok(()) => {
-                        let (notes, pinned) = load_notes_pinned(&cookie);
-                        let mut st = state().lock().expect("state poisoned");
-                        st.notes = notes;
-                        st.notes_offset = st.notes.len();
-                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
-                        st.pinned_note_id = pinned;
-                        if st.editing_note_id.as_deref() == Some(id.as_str()) {
-                            st.editing_note_id = None;
+                    Ok(()) => match load_notes_pinned(&cookie) {
+                        Ok((notes, pinned)) => {
+                            let mut st = state().lock().expect("state poisoned");
+                            if is_current(&st, generation, &dispatch_cookie) {
+                            st.notes = notes;
+                            st.notes_offset = st.notes.len();
+                            st.notes_has_more = st.notes_offset == PAGE_SIZE;
+                            st.pinned_note_id = pinned;
+                            if st.editing_note_id.as_deref() == Some(id.as_str()) {
+                                st.editing_note_id = None;
+                            }
+                            st.screen = Screen::Notes;
+                            online_success = true;
+                            set_status(&mut st, "Nota excluída.", false);
+                            } else {
+                                set_status(&mut st, DISCARD_MSG, false);
+                            }
                         }
-                        st.screen = Screen::Notes;
-                        online_success = true;
-                        set_status(&mut st, "Nota excluída.", false);
-                    }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                        Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, &err, generation, &dispatch_cookie),
+                    },
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1836,6 +2104,7 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                     Ok((page, total)) => {
                         let fetched = page.len();
                         let mut st = state().lock().expect("state poisoned");
+                        if is_current(&st, generation, &dispatch_cookie) {
                         for member in page {
                             if !st.members.iter().any(|m| m.id == member.id) {
                                 st.members.push(member);
@@ -1846,8 +2115,11 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         st.screen = Screen::Members;
                         online_success = true;
                         set_status(&mut st, "Membros atualizados.", false);
+                        } else {
+                            set_status(&mut st, DISCARD_MSG, false);
+                        }
                     }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1861,6 +2133,7 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                     Ok(page) => {
                         let fetched = page.len();
                         let mut st = state().lock().expect("state poisoned");
+                        if is_current(&st, generation, &dispatch_cookie) {
                         for note in page {
                             if !st.notes.iter().any(|n| n.id == note.id) {
                                 st.notes.push(note);
@@ -1871,8 +2144,11 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         st.screen = Screen::Notes;
                         online_success = true;
                         set_status(&mut st, "Notas atualizadas.", false);
+                        } else {
+                            set_status(&mut st, DISCARD_MSG, false);
+                        }
                     }
-                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                    Err(err) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, &err, generation, &dispatch_cookie),
                 }
             }
         }
@@ -1884,79 +2160,115 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             if let Some(cookie) = cookie {
                 api::logout(&cookie);
             }
-            session::clear(env, activity);
-            session::cache_clear(env, activity);
+            let _ = session::clear(env, activity);
+            let _ = session::cache_clear(env, activity);
             let mut st = state().lock().expect("state poisoned");
-            st.cookie = None;
-            st.members.clear();
-            st.front = None;
-            reset_front_draft(&mut st);
-            st.notes.clear();
-            st.pinned_note_id = None;
-            st.offline = false;
-            st.snapshot_at = String::new();
-            st.members_offset = 0;
-            st.members_total = 0;
-            st.notes_offset = 0;
-            st.notes_has_more = false;
-            st.search_query = String::new();
-            st.editing_member_id = None;
-            st.editing_note_id = None;
-            st.pending_delete_member = None;
+            clear_session_state(env, &mut st);
             st.screen = Screen::Login;
             set_status(&mut st, "Você saiu.", false);
         }
     }
 
     if online_success {
-        persist_snapshot(env, activity);
+        persist_snapshot(env, activity, persist_gen, &dispatch_cookie);
     }
 
     post_to_ui(env);
 }
 
-fn members_first_page(cookie: &str) -> (Vec<Member>, usize) {
-    api::members_page(cookie, PAGE_SIZE, 0).unwrap_or_default()
+fn members_first_page(cookie: &str) -> ApiResult<(Vec<Member>, usize)> {
+    api::members_page(cookie, PAGE_SIZE, 0)
 }
 
-fn load_notes_pinned(cookie: &str) -> (Vec<NoteItem>, Option<String>) {
-    let notes = api::notes_page(cookie, PAGE_SIZE, 0).unwrap_or_default();
-    let pinned = api::pinned_note_id(cookie).ok().flatten();
-    (notes, pinned)
-}
-
-fn fail_show(env: JniEnv, activity: JObj, st: &mut State, screen: Screen, msg: String) {
-    if is_auth_error(&msg) {
-        st.screen = Screen::Login;
-        st.cookie = None;
-        st.offline = false;
-        st.snapshot_at = String::new();
-        session::clear(env, activity);
-        session::cache_clear(env, activity);
-    } else {
-        st.screen = screen;
-        st.offline = true;
+/// Secondary fetch used after a primary call already succeeded: only a
+/// typed 401 propagates (the session died mid-sequence and must be torn
+/// down); any other failure degrades to "unknown" as before.
+fn secondary_front(cookie: &str) -> ApiResult<Option<FrontInfo>> {
+    match api::current_front(cookie) {
+        Ok(front) => Ok(front),
+        Err(err) if err.is_unauthorized() => Err(err),
+        Err(_) => Ok(None),
     }
-    set_status(st, msg, true);
 }
 
-/// A failed tab load: auth errors still drop the session, but a network
-/// failure keeps the user on the target screen with whatever is already
-/// in memory (the cached snapshot when restored offline).
-fn fail_load(env: JniEnv, activity: JObj, screen: Screen, msg: String) {
+fn secondary_pinned(cookie: &str) -> ApiResult<Option<String>> {
+    match api::pinned_note_id(cookie) {
+        Ok(pinned) => Ok(pinned),
+        Err(err) if err.is_unauthorized() => Err(err),
+        Err(_) => Ok(None),
+    }
+}
+
+fn load_notes_pinned(cookie: &str) -> ApiResult<(Vec<NoteItem>, Option<String>)> {
+    let notes = match api::notes_page(cookie, PAGE_SIZE, 0) {
+        Ok(notes) => notes,
+        Err(err) if err.is_unauthorized() => return Err(err),
+        Err(_) => Vec::new(),
+    };
+    Ok((notes, secondary_pinned(cookie)?))
+}
+
+/// Routes a typed API failure (generation already verified by caller):
+/// 401 tears the whole session down (RAM + encrypted stores) and lands
+/// on Login; 403 is an authorization refusal — error shown, session kept,
+/// no offline flag; network failures keep the target screen flagged
+/// offline with whatever is already in memory; other HTTP/parse errors
+/// show on the target screen without touching the session.
+fn apply_error(env: JniEnv, activity: JObj, st: &mut State, screen: Screen, err: &ApiError) {
+    match err.kind {
+        ApiErrorKind::Unauthorized => {
+            clear_session_state(env, st);
+            let _ = session::clear(env, activity);
+            let _ = session::cache_clear(env, activity);
+            st.screen = Screen::Login;
+        }
+        ApiErrorKind::Forbidden => {
+            st.screen = screen;
+        }
+        ApiErrorKind::Network => {
+            st.screen = screen;
+            st.offline = true;
+        }
+        ApiErrorKind::Http(_) | ApiErrorKind::Parse => {
+            st.screen = screen;
+        }
+    }
+    set_status(st, err.message.clone(), true);
+}
+
+fn fail_show(
+    env: JniEnv,
+    activity: JObj,
+    st: &mut State,
+    screen: Screen,
+    err: &ApiError,
+    generation: u64,
+    cookie: &Option<String>,
+) {
+    if !is_current(st, generation, cookie) {
+        // Stale result from a previous session: never let its 401 (or any
+        // routing) touch the current session.
+        set_status(st, DISCARD_MSG, false);
+        return;
+    }
+    apply_error(env, activity, st, screen, err);
+}
+
+/// A failed tab load: same typed routing as `fail_show`, locking here.
+fn fail_load(
+    env: JniEnv,
+    activity: JObj,
+    screen: Screen,
+    err: &ApiError,
+    generation: u64,
+    cookie: &Option<String>,
+) {
     let mut st = state().lock().expect("state poisoned");
-    if is_auth_error(&msg) {
-        st.cookie = None;
-        st.offline = false;
-        st.snapshot_at = String::new();
-        session::clear(env, activity);
-        session::cache_clear(env, activity);
-        st.screen = Screen::Login;
-    } else {
-        st.screen = screen;
-        st.offline = true;
+    if !is_current(&st, generation, cookie) {
+        set_status(&mut st, DISCARD_MSG, false);
+        return;
     }
-    set_status(&mut st, msg, true);
+    apply_error(env, activity, &mut st, screen, err);
 }
 
 /// `NativeBridge.nativeOnUiResult()` — main thread; re-render from state.
@@ -1966,4 +2278,99 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeOnUiResult(
     _class: JObj,
 ) {
     render(env);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generation_and_cookie_guard_rejects_stale_tasks() {
+        let mut st = State::default();
+        let gen = st.generation;
+        let no_cookie: Option<String> = None;
+        assert!(is_current(&st, gen, &no_cookie));
+        // A login/logout/401-style generation bump invalidates tasks
+        // dispatched under the old generation, even with the same cookie.
+        st.generation += 1;
+        assert!(!is_current(&st, gen, &no_cookie));
+        assert!(is_current_gen(&st, st.generation));
+        // Same generation but a different session cookie also rejects.
+        let other = Some("cookie-b".to_string());
+        st.cookie = Some("cookie-a".to_string());
+        assert!(!is_current(&st, st.generation, &other));
+        assert!(is_current(&st, st.generation, &st.cookie.clone()));
+    }
+
+    #[test]
+    fn clear_session_state_wipes_ram_and_bumps_generation() {
+        let mut st = State::default();
+        st.cookie = Some("cookie-a".to_string());
+        st.members.push(Member {
+            id: "m1".to_string(),
+            name: "Al".to_string(),
+            ..Default::default()
+        });
+        st.front = Some(FrontInfo {
+            member_ids: vec!["m1".to_string()],
+            ..Default::default()
+        });
+        reset_front_draft(&mut st);
+        st.notes.push(NoteItem {
+            id: "n1".to_string(),
+            content: "secret note".to_string(),
+            ..Default::default()
+        });
+        st.pinned_note_id = Some("n1".to_string());
+        st.offline = true;
+        st.snapshot_at = "2026-01-01 00:00 UTC".to_string();
+        st.email_edit = 0x1234;
+        st.password_edit = 0x5678;
+        let gen_before = st.generation;
+
+        clear_session_state(std::ptr::null(), &mut st);
+
+        assert_eq!(st.generation, gen_before + 1);
+        assert!(st.cookie.is_none());
+        assert!(st.members.is_empty());
+        assert!(st.front.is_none());
+        assert!(st.notes.is_empty());
+        assert!(st.pinned_note_id.is_none());
+        assert!(!st.offline);
+        assert!(st.snapshot_at.is_empty());
+        assert!(st.front_draft_selected.is_empty());
+        assert_eq!(st.email_edit, 0);
+        assert_eq!(st.password_edit, 0);
+    }
+
+    #[test]
+    fn forbidden_keeps_session_and_network_goes_offline() {
+        // No JNI store calls on these kinds, so a null env is safe here.
+        let mut st = State::default();
+        st.cookie = Some("cookie-a".to_string());
+        st.screen = Screen::Members;
+
+        apply_error(
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut st,
+            Screen::Notes,
+            &ApiError::new(ApiErrorKind::Forbidden, "O servidor respondeu 403."),
+        );
+        assert_eq!(st.screen, Screen::Notes);
+        assert_eq!(st.cookie.as_deref(), Some("cookie-a"));
+        assert!(!st.offline, "403 must not flip the offline flag");
+        assert!(st.status_is_error);
+
+        apply_error(
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut st,
+            Screen::Front,
+            &ApiError::new(ApiErrorKind::Network, "Falha de rede: x"),
+        );
+        assert_eq!(st.screen, Screen::Front);
+        assert!(st.offline);
+        assert_eq!(st.cookie.as_deref(), Some("cookie-a"));
+    }
 }

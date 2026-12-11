@@ -384,6 +384,16 @@ pub fn call_static_bool_ctx_string(
     result != 0
 }
 
+pub fn call_static_bool_ctx(env: JniEnv, class: JClass, id: JMethodId, ctx: JObj) -> bool {
+    type F = unsafe extern "C" fn(*mut c_void, JClass, JMethodId, ...) -> u8;
+    let f: F = slot(env, IDX_CALL_STATIC_BOOLEAN_METHOD);
+    let result = unsafe { f(env as *mut c_void, class, id, ctx) };
+    if clear_exception(env) {
+        return false;
+    }
+    result != 0
+}
+
 pub fn call_static_string_ctx(
     env: JniEnv,
     class: JClass,

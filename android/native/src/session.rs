@@ -34,12 +34,15 @@ pub fn load(env: JniEnv, activity: JObj) -> Option<String> {
     }
 }
 
-pub fn clear(env: JniEnv, activity: JObj) {
-    if let Some(class) = find_class(env, STORE_CLASS) {
-        if let Some(id) = get_static_method_id(env, class, "clear", "(Landroid/content/Context;)V") {
-            call_static_void_ctx(env, class, id, activity);
-        }
-    }
+pub fn clear(env: JniEnv, activity: JObj) -> bool {
+    let Some(class) = find_class(env, STORE_CLASS) else {
+        return false;
+    };
+    let Some(id) = get_static_method_id(env, class, "clear", "(Landroid/content/Context;)Z") else {
+        return false;
+    };
+    // Propagates the synchronous commit result from Java.
+    call_static_bool_ctx(env, class, id, activity)
 }
 
 // --- Offline snapshot cache (separate prefs + keystore alias in Java) ---
@@ -75,10 +78,12 @@ pub fn cache_load(env: JniEnv, activity: JObj) -> Option<String> {
     }
 }
 
-pub fn cache_clear(env: JniEnv, activity: JObj) {
-    if let Some(class) = find_class(env, STORE_CLASS) {
-        if let Some(id) = get_static_method_id(env, class, "clearCache", "(Landroid/content/Context;)V") {
-            call_static_void_ctx(env, class, id, activity);
-        }
-    }
+pub fn cache_clear(env: JniEnv, activity: JObj) -> bool {
+    let Some(class) = find_class(env, STORE_CLASS) else {
+        return false;
+    };
+    let Some(id) = get_static_method_id(env, class, "clearCache", "(Landroid/content/Context;)Z") else {
+        return false;
+    };
+    call_static_bool_ctx(env, class, id, activity)
 }
