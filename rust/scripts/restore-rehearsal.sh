@@ -143,25 +143,49 @@ db_digests() { # $1 = database, $2 = output file: table|count|md5-of-ordered-row
 }
 
 db_schema_fingerprint() { # $1 = database; prints sha256 hex only
-  {
+  (
     PGDATABASE="$1" psql -X -At -F '|' -v ON_ERROR_STOP=1 -c \
       "SELECT table_name||'|'||column_name||'|'||ordinal_position||'|'||data_type||'|'||
               COALESCE(udt_name,'')||'|'||is_nullable||'|'||COALESCE(column_default,'')
          FROM information_schema.columns WHERE table_schema='public'
-        ORDER BY table_name, ordinal_position"
+        ORDER BY table_name, ordinal_position" || exit 1
     PGDATABASE="$1" psql -X -At -F '|' -v ON_ERROR_STOP=1 -c \
       "SELECT tablename||'|'||indexname||'|'||indexdef FROM pg_indexes
-        WHERE schemaname='public' ORDER BY tablename, indexname"
+        WHERE schemaname='public' ORDER BY tablename, indexname" || exit 1
     PGDATABASE="$1" psql -X -At -F '|' -v ON_ERROR_STOP=1 -c \
-      "SELECT c.conname||'|'||rel.relname||'|'||c.contype||'|'||pg_get_constraintdef(c.oid)
+      "SELECT c.conname||'|'||rel.relname||'|'||c.contype::text||'|'||pg_get_constraintdef(c.oid)
          FROM pg_constraint c
          JOIN pg_class rel ON rel.oid = c.conrelid
          JOIN pg_namespace n ON n.oid = rel.relnamespace
-        WHERE n.nspname='public' ORDER BY 1"
+        WHERE n.nspname='public' ORDER BY 1" || exit 1
     PGDATABASE="$1" psql -X -At -F '|' -v ON_ERROR_STOP=1 -c \
       "SELECT sequencename||'|'||data_type FROM pg_sequences
-        WHERE schemaname='public' ORDER BY 1"
-  } | sha256sum | cut -d" " -f1
+        WHERE schemaname='public' ORDER BY 1" || exit 1
+  ) | sha256sum | cut -d" " -f1
+}
+
+prefer_version_matched_client() {
+  # A pg_dump newer than the server can emit settings the older server
+  # rejects on restore (e.g. transaction_timeout, PG17+ GUC, against PG16).
+  # Prefer an explicitly installed client matching the service major (16).
+  if [ -x /usr/lib/postgresql/16/bin/pg_dump ] && [ -x /usr/lib/postgresql/16/bin/pg_restore ]; then
+    PATH="/usr/lib/postgresql/16/bin:$PATH"
+    export PATH
+  fi
+}
+
+check_client_major() {
+  local server_num client_major server_major
+  server_num="$(PGDATABASE=postgres psql -X -At -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')"
+  server_major=$((server_num / 10000))
+  client_major="$(pg_dump --version | sed -E 's/.*\(([0-9]+).*/\1/' | head -1)"
+  echo "server major=$server_major pg_dump major=$client_major"
+  if [ "$client_major" -gt "$server_major" ]; then
+    echo "FAIL pg_dump major ($client_major) is newer than server major ($server_major):" >&2
+    echo "its archive can carry settings (e.g. transaction_timeout) the server rejects." >&2
+    echo "Install the matching client major (CI: postgresql-client-16) and retry." >&2
+    return 1
+  fi
 }
 
 spot_counts() { # $1 = database; prints counts only for the seeded tables
@@ -176,6 +200,8 @@ spot_counts() { # $1 = database; prints counts only for the seeded tables
   printf '\n'
 }
 
+prefer_version_matched_client
+
 step "client tool versions"
 pg_dump --version | head -1
 pg_restore --version | head -1
@@ -184,6 +210,7 @@ psql --version | head -1
 step "wait for disposable PostgreSQL"
 wait_for_postgres
 echo "postgresql endpoint ready (host/port from PG* env)"
+check_client_major
 
 step "create source database and apply schema"
 reset_database "$SRC_DB"
