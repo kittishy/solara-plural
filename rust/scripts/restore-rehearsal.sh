@@ -199,16 +199,22 @@ client_path() { # $1 = host path under TMP_DIR
   fi
 }
 
-run_client() { # $1 = pg_dump|pg_restore, rest = args
+run_client() { # $1 = pg_dump|pg_restore, rest = args (connection opts at call sites)
   local tool="$1"
   shift
   if [ "$CLIENT_MODE" = "docker" ]; then
-    docker run --rm --network host -e PGPASSWORD \
-      -v "$TMP_DIR:/restore-work" "$CLIENT_IMAGE" \
-      "$tool" -h "$(client_host)" -p "$PGPORT" -U "$PGUSER" "$@"
+    # --entrypoint bypasses the image's docker-entrypoint.sh (which expects
+    # a postgres server command); host networking reaches the CI service.
+    docker run --rm --entrypoint "$tool" --network host -e PGPASSWORD \
+      -v "$TMP_DIR:/restore-work" "$CLIENT_IMAGE" "$@"
   else
     "$tool" "$@"
   fi
+}
+
+CLIENT_CONN_ARGS=()
+set_client_conn_args() { # connection options for dump/restore call sites
+  CLIENT_CONN_ARGS=(-h "$(client_host)" -p "$PGPORT" -U "$PGUSER")
 }
 
 decide_client_mode() {
@@ -220,7 +226,8 @@ decide_client_mode() {
   local server_num client_major server_major
   server_num="$(PGDATABASE=postgres psql -X -At -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')"
   server_major=$((server_num / 10000))
-  client_major="$(pg_dump --version | sed -E 's/.*\(([0-9]+).*/\1/' | head -1)"
+  client_major="$(pg_dump --version | grep -oE '[0-9]+' | head -1)"
+  [ -n "$client_major" ] || client_major=999
   echo "server major=$server_major host pg_dump major=$client_major"
   if [ "$client_major" -le "$server_major" ]; then
     CLIENT_MODE="host"
@@ -256,6 +263,7 @@ wait_for_postgres
 echo "postgresql endpoint ready (host/port from PG* env)"
 
 decide_client_mode
+set_client_conn_args
 
 step "client tool versions"
 run_client pg_dump --version | head -1
@@ -287,7 +295,7 @@ echo "source schema fingerprint: $SRC_FP"
 
 step "pg_dump source (custom format)"
 DUMP_FILE="$TMP_DIR/solara-restore.dump"
-run_client pg_dump -d "$SRC_DB" -Fc --no-owner --no-privileges -f "$(client_path "$DUMP_FILE")"
+run_client pg_dump -d "$SRC_DB" -Fc --no-owner --no-privileges "${CLIENT_CONN_ARGS[@]}" -f "$(client_path "$DUMP_FILE")"
 echo "dump bytes: $(wc -c <"$DUMP_FILE" | tr -d ' ')"
 echo "dump sha256: $(sha256sum "$DUMP_FILE" | cut -d" " -f1)"
 echo "dump toc entries: $(run_client pg_restore --list "$(client_path "$DUMP_FILE")" | wc -l | tr -d ' ')"
@@ -302,7 +310,7 @@ echo "PASS truncated dump rejected"
 
 step "create empty destination and pg_restore"
 reset_database "$DST_DB"
-run_client pg_restore --exit-on-error --no-owner --no-privileges \
+run_client pg_restore --exit-on-error --no-owner --no-privileges "${CLIENT_CONN_ARGS[@]}" \
   --dbname="$DST_DB" "$(client_path "$DUMP_FILE")"
 echo "restore completed into empty destination database"
 echo "seed spot counts (destination): $(spot_counts "$DST_DB")"
