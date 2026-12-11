@@ -8,7 +8,104 @@ exportação dos dados deste schema, a detecção de adulteração do artefato, 
 num banco recém-criado a partir do schema do repositório e a recuperação após uma
 perda simulada reproduzem as linhas de origem.
 
-## Ambiente (medido, não herdado)
+## Rodada nativa `pg_dump`/`pg_restore` na CI (2026-12-11) — estratégia vigente
+
+> **Não usar o JSON local da seção seguinte como estratégia de backup de produção.**
+> Aquela rodada foi um ensaio lógico local, sem binários de cliente disponíveis.
+> O caminho ensaiado como estratégia de backup é o dump custom-format nativo
+> (`pg_dump -Fc` / `pg_restore`), exercitado na CI existente abaixo. A seção
+> histórica local permanece apenas como registro do ensaio anterior.
+
+### Procedimento versionado
+
+Componentes no repositório (nenhum serviço novo ou pago):
+
+- `.github/workflows/rust.yml` — job `quality` existente, step
+  `Native pg_dump/pg_restore rehearsal + authenticated smoke` logo após
+  `Check private Rust tables`, reusando o service `postgres:16-alpine`
+  já declarado do workflow (linhas do service/env no próprio arquivo).
+- `rust/scripts/restore-rehearsal.sh` — orquestração completa (bash):
+  cria origem e destino descartáveis (`solara_restore_src`/`solara_restore_dst`, nomes
+  fixos literais), aplica o schema do repo na origem, compila o binário, semeia
+  **somente via API HTTP da aplicação**, captura digests de dados + fingerprint de
+  esquema da origem, `pg_dump -Fc --no-owner --no-privileges`, rejeita dump truncado,
+  `pg_restore --exit-on-error --no-owner --no-privileges` num destino **vazio**
+  (schema vem só do dump), compara digests/fingerprint, sobe o binário real contra
+  o destino restaurado para o smoke autenticado, e dropa os dois bancos ao sair
+  (`RESTORE_REHEARSAL_KEEP=1` preserva para debug local). Conexão só via
+  `PGHOST/PGPORT/PGUSER/PGPASSWORD`; **nenhum DSN é impresso** (mensagens usam nomes
+  de banco fixos, contagens, hashes e tamanhos).
+- `rust/scripts/restore-smoke.mjs` — smoke autenticado sem dependências (Node ≥19):
+  modo `seed` (401 sem cookie → register 201 → login → 2 members → front → nota
+  fixada → snapshot dos campos) e modo `check` (401 sem cookie → login com a mesma
+  conta sintética sobre o banco restaurado → compara membro/front/nota/pinned campo
+  a campo → escrita autenticada de um 3º membro + releitura). Nunca imprime senha,
+  cookie ou corpo completo.
+
+Compatibilidade de versão do cliente (armadilha medida): um `pg_dump` **mais novo**
+que o servidor pode emitir configurações que o servidor rejeita no restore
+(observado: client 18.7 emitindo `SET transaction_timeout`, GUC do PG17+, contra
+servidor PG16 → `unrecognized configuration parameter "transaction_timeout"`).
+O script compara o major do client com `server_version_num`; se o client do host
+for mais novo e Docker estiver disponível, executa `pg_dump`/`pg_restore` **da
+própria imagem do service** (`postgres:16-alpine`, `RESTORE_PG_CLIENT_IMAGE`)
+com `--entrypoint` explícito e rede do host — client e servidor sempre no mesmo
+major, sem instalar pacotes nem trocar a imagem do service. Localmente (Linux/macOS
+com PostgreSQL de teste acessível via `PG*` e client compatível ou Docker):
+
+```bash
+cd rust && PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGPASSWORD=<descartavel> \
+  bash scripts/restore-rehearsal.sh
+```
+
+### Execução e resultados na CI (medidos)
+
+Workflow `Rust`, branch `solara/rust-web`. Tentativas que falharam antes do verde,
+todas com a causa isolada no log do step (nenhuma mascarada):
+
+| Run | Resultado | Causa isolada no log |
+|---|---|---|
+| `48800592190` | failure | Sufixo `.exe` do binário resolvido antes do build existir (`No such file or directory …solara-server.exe`) |
+| `48801309643` | failure | Seed via API passou inteiro; restore falhou: client 18.7 × servidor PG16 (`transaction_timeout`); e `operator is not unique: text \|\| "char"` no fingerprint (`contype` sem cast) |
+| `48802036345` | failure | `apt-get install postgresql-client-16` → `Unable to locate package` (runner Ubuntu 26.04/PGDG não publica o client 16) |
+| `48802855956` | failure | Parse do major do client falhou (regex com `\(`, inteiro esperado) e `pg_dump -h … --version` via entrypoint da imagem foi rejeitado |
+| `48803868607` | **success** (ambos os jobs: `fmt, clippy & test` e `Build container image`) | Ver valores abaixo |
+
+Valores do run verde (`48803868607`, step nativo):
+
+- Dispatch de versão: `server major=16 host pg_dump major=18` →
+  `using postgres:16-alpine client tools via docker`; versões efetivas
+  `pg_dump (PostgreSQL) 16.16` / `pg_restore (PostgreSQL) 16.16`.
+- Seed somente via API: 13/13 `PASS` (401 sem cookie, register 201, login, members,
+  front, nota fixada, releituras); `SEED_OK` com IDs gerados pela aplicação.
+- Spot counts idênticos origem/destino:
+  `app_settings|1 front_entries|1 members|2 rust_sessions|1 system_notes|1 systems|1`.
+- Dump: **94.793 bytes**, SHA-256 `aceed4d7313dc979941f70aa40dfd7c2d6cbdc6fdef42d0916919f972fb8eb48`,
+  **252 entradas** de TOC (`pg_restore --list`); cópia truncada em 64 bytes rejeitada
+  pelo `pg_restore --list` (`PASS truncated dump rejected`).
+- Dados: `PASS all table digests identical (33 tables)` — contagem + MD5 das linhas
+  ordenadas por tabela, origem × destino restaurado vazio.
+- Esquema: fingerprint (colunas, índices, constraints via `pg_get_constraintdef`,
+  sequences) idêntico nos dois lados:
+  `e701bbd9343c932471d72f2fbf1a06a79ef84058f46d0721b8facdfca446a9f8`.
+- **Smoke autenticado sobre o banco restaurado**: login com a conta criada na origem
+  (o hash bcrypt viajou no dump) → 2 membros com nomes, front (`id`, `startedAt`,
+  `createdAt`, `endedAt`, `note`, `memberIds`, `memberTiers`), nota (`title`,
+  `content`, `category`, `memberId`, `isPrivate`, `isPinned`, `createdAt`,
+  `updatedAt`) e pinned idênticos ao snapshot pré-backup; escrita autenticada de um
+  3º membro aceita e relida (banco restaurado gravável pela aplicação).
+  Linha final: `RESTORE_REHEARSAL_PASS dump_sha256=aceed4d7… schema_fingerprint=e701bbd9…`.
+- Os demais steps do job seguiram verdes no mesmo run (fmt, clippy, testes unitários
+  e de integração PostgreSQL, container).
+
+Limitações que permanecem mesmo com a rodada nativa: dump/restore de **mesma versão**
+(16→16) — nada de upgrade PG16→17+ exercitado; escrita concorrente durante o
+`pg_dump` não exercitada (servidor parado entre seed e dump, como num backup
+descartável controlado); `pg_dumpall`/roles/globais fora de escopo (roles do
+destino são os do service). O artefato custom-format é autossuficiente em DDL+dados
+do banco — ao contrário do JSON local abaixo.
+
+## Ambiente (medido, não herdado) — [histórico: rodada local]
 
 | Item | Valor |
 |---|---|
@@ -90,8 +187,9 @@ IDs sintéticos semeados: system `11111111-…-111111111101`; membros `22222222-
 `app_settings`), o artefato adulterado é recusado antes de tocar o destino, e a
 recuperação após perda simulada restaura o estado pré-perda. O preço/lacuna
 conhecida: o método depende de reaplicar o schema do repositório e do driver `pg`
-local — não substitui um ensaio com `pg_dump`/`pg_restore` reais, que segue pendente
-por ausência da ferramenta nesta máquina (Docker também ausente).
+local — não substitui um ensaio com `pg_dump`/`pg_restore` reais (ausentes nesta
+máquina), **exercitado depois na CI** (ver “Rodada nativa” no topo deste documento).
+O JSON local **não** é a estratégia de backup: serve só como registro deste ensaio.
 
 Comandos centrais (saídas completas em `%TEMP%\solara-restore-qa\*.out.txt`):
 
