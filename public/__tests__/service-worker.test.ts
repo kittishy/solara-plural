@@ -20,8 +20,13 @@ describe('service worker privacy and offline policy', () => {
   it('uses only the public offline shell as navigation fallback', () => {
     expect(source).toContain("'/offline.html'");
     expect(source).toContain("caches.match('/offline.html')");
-    expect(
-      readFileSync(resolve(process.cwd(), 'public/offline.html'), 'utf8')
-    ).toContain('Seus dados privados não ficam salvos nesta tela.');
+    const offline = readFileSync(resolve(process.cwd(), 'public/offline.html'), 'utf8');
+    expect(offline).toContain('Seus dados privados não ficam salvos nesta tela.');
+    // Offline retry without inline script (CSP `script-src 'self'` in the
+    // Rust server): a native GET form to the current URL reloads the page.
+    // Keep rust/server/src/shell_http.rs OFFLINE_HTML in sync.
+    expect(offline).not.toContain('onclick');
+    expect(offline).toContain('<form method="get" action="">');
+    expect(offline).toContain('Tentar novamente');
   });
 });

@@ -63,16 +63,16 @@ use sqlx::{
 /// the TS `next.config.mjs` set and tightened to what the Leptos SSR shell
 /// actually emits.
 ///
-/// `'unsafe-inline'` in `script-src` is required by exactly one inline
-/// handler: the offline fallback page's retry button
-/// (`rust/server/src/shell_http.rs`, `onclick="location.reload()"`). No SSR
-/// page emits a `<script>` element (verified by grep over `rust/ui/src` and
-/// `rust/server/src` — hits are test fixtures asserting escaping only), so
-/// this is the only concession; remove it together with that `onclick`.
+/// No `'unsafe-inline'` in `script-src`: no SSR page emits inline script
+/// (the only `<script>` elements are external `'self'` files,
+/// `/pwa-register.js` and `/import-upload.js`), and the offline fallback's
+/// retry is a native GET form with no `onclick`
+/// (`rust/server/src/shell_http.rs`). Any new inline handler must ship as
+/// an external file or a nonce — do not re-add the concession.
 /// `style-src 'unsafe-inline'` is required by the inline `<style>` block in
 /// `rust/ui/src/lib.rs` (every SSR page) and `style=` attributes in the
 /// friend/home/social views.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000; includeSubDomains";
 const X_FRAME_OPTIONS: &str = "DENY";
 const REFERRER_POLICY: &str = "same-origin";
@@ -126,10 +126,12 @@ fn is_json_content_type(value: &str) -> bool {
 }
 
 /// BK-3: pure decision for the content-type gate — reject iff a mutating
-/// `/api/*` request carries a body whose declared `Content-Type` is present
-/// and not JSON. Bodyless mutations (admin password reset, read-all, cancel
-/// deletion) and requests without a `Content-Type` pass through untouched;
-/// the handlers remain responsible for parsing what they accept.
+/// `/api/*` request carries a body without a JSON `Content-Type` (missing
+/// or non-JSON). Every bodyful API handler parses JSON, and every shipped
+/// client sends `application/json`; a simple-request CSRF form can only
+/// send `text/plain`/`application/x-www-form-urlencoded`, never JSON
+/// without a CORS preflight. Bodyless mutations are not decided here —
+/// [`is_cross_origin_mutation`] covers them.
 fn should_reject_non_json_body(
     method: &Method,
     path: &str,
@@ -148,10 +150,64 @@ fn should_reject_non_json_body(
     if !has_body {
         return false;
     }
-    content_type.is_some_and(|value| !is_json_content_type(value))
+    content_type.is_none_or(|value| !is_json_content_type(value))
 }
 
-async fn json_content_type_gate(request: Request, next: Next) -> Response {
+/// Authority part of a serialized `Origin` (`scheme://authority`), or
+/// `None` for values without one (`null`, empty, scheme-less) — all of
+/// which fail the same-origin check rather than parsing leniently.
+fn origin_authority(origin: &str) -> Option<&str> {
+    let authority = origin.trim().split("://").nth(1)?;
+    let authority = authority.split(['/', '?', '#']).next()?;
+    (!authority.is_empty()).then_some(authority)
+}
+
+/// CSRF guard for mutating `/api/*` requests whose body check cannot help:
+/// bodyless mutations (admin password reset, read-all, DELETEs, logout)
+/// and JSON-bodied ones from a same-site subdomain. Browsers always send
+/// `Origin` on fetch/form POSTs and it is a forbidden header, so a present
+/// `Origin` whose authority differs from `Host` (or an unparseable one, or
+/// no `Host` to compare against) is rejected; a present `Sec-Fetch-Site`
+/// other than `same-origin` is rejected on its own. Absent both headers
+/// the request cannot be a browser-driven CSRF (a non-browser caller can
+/// forge `Origin` anyway, but holds no victim cookie to ride), so it
+/// passes — this keeps script/curl clients working.
+fn is_cross_origin_mutation(
+    method: &Method,
+    path: &str,
+    host: Option<&str>,
+    origin: Option<&str>,
+    sec_fetch_site: Option<&str>,
+) -> bool {
+    if !matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        return false;
+    }
+    if path != "/api" && !path.starts_with("/api/") {
+        return false;
+    }
+    if let Some(site) = sec_fetch_site
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        && !site.eq_ignore_ascii_case("same-origin")
+    {
+        return true;
+    }
+    let Some(origin) = origin.map(str::trim).filter(|value| !value.is_empty()) else {
+        return false;
+    };
+    match (
+        host.map(str::trim).filter(|value| !value.is_empty()),
+        origin_authority(origin),
+    ) {
+        (Some(host), Some(authority)) => !authority.eq_ignore_ascii_case(host),
+        _ => true,
+    }
+}
+
+async fn mutation_gate(request: Request, next: Next) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     let headers = request.headers();
@@ -165,6 +221,41 @@ async fn json_content_type_gate(request: Request, next: Next) -> Response {
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(ToOwned::to_owned);
+    // Duplicate `Origin` headers are malformed for a browser request;
+    // refuse rather than guess which value the handler would trust.
+    let origin_count = headers.get_all(header::ORIGIN).iter().count();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned)
+        .or_else(|| request.uri().authority().map(|a| a.as_str().to_owned()));
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    let sec_fetch_site = headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    let is_mutating_api = matches!(
+        method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) && (path == "/api" || path.starts_with("/api/"));
+    if (is_mutating_api && origin_count > 1)
+        || is_cross_origin_mutation(
+            &method,
+            &path,
+            host.as_deref(),
+            origin.as_deref(),
+            sec_fetch_site.as_deref(),
+        )
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"success":false,"error":"Forbidden"})),
+        )
+            .into_response();
+    }
     if should_reject_non_json_body(&method, &path, content_type.as_deref(), has_body) {
         return (
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -297,12 +388,13 @@ pub fn routes(pool: PgPool) -> Router {
 }
 
 /// Global layers, in the exact order the local binary applied them:
-/// body limit first, then the BK-3 gate inside `private_response` so its
-/// 415s also carry the BK-1 headers and nosniff.
+/// body limit first, then the mutation gate (BK-3 content-type plus the
+/// bodyless/same-site Origin guard) inside `private_response` so its
+/// 403/415s also carry the BK-1 headers and nosniff.
 fn with_global_layers(router: Router) -> Router {
     router
         .layer(DefaultBodyLimit::max(128 * 1024))
-        .layer(middleware::from_fn(json_content_type_gate))
+        .layer(middleware::from_fn(mutation_gate))
         .layer(middleware::from_fn(private_response))
 }
 
@@ -388,8 +480,9 @@ mod tests {
                 false,
                 false,
             ),
-            // No declared content type: handlers own the parse failure.
-            ("POST", "/api/members", None, true, false),
+            // Body present but no declared content type: rejected — a
+            // bodyful mutation must declare JSON (all shipped clients do).
+            ("POST", "/api/members", None, true, true),
             // Safe methods and non-API paths are untouched.
             ("GET", "/api/members", Some("text/plain"), true, false),
             ("HEAD", "/api/members", Some("text/plain"), true, false),
@@ -408,6 +501,296 @@ mod tests {
     }
 
     #[test]
+    fn cross_origin_mutation_table() {
+        // (method, path, host, origin, sec-fetch-site, reject?)
+        type OriginCase = (
+            &'static str,
+            &'static str,
+            Option<&'static str>,
+            Option<&'static str>,
+            Option<&'static str>,
+            bool,
+        );
+        let cases: &[OriginCase] = &[
+            // Bodyless same-site CSRF residual: a subdomain form POST
+            // carries the session cookie (SameSite=Lax allows same-site).
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("https://evil.example"),
+                None,
+                true,
+            ),
+            (
+                "POST",
+                "/api/admin/users/1/reset-password",
+                Some("app.example"),
+                Some("https://sub.app.example"),
+                None,
+                true,
+            ),
+            (
+                "DELETE",
+                "/api/members/1",
+                Some("app.example"),
+                Some("https://app.example:8443"),
+                None,
+                true,
+            ),
+            // Same-origin browser fetch/form: authority matches Host.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("https://app.example"),
+                Some("same-origin"),
+                false,
+            ),
+            (
+                "POST",
+                "/api/members",
+                Some("localhost:39180"),
+                Some("http://localhost:39180"),
+                None,
+                false,
+            ),
+            (
+                "POST",
+                "/api/members",
+                Some("app.example"),
+                Some("HTTPS://APP.EXAMPLE"),
+                None,
+                false,
+            ),
+            // No Origin and no Sec-Fetch-Site: non-browser client, cannot
+            // be a browser CSRF — passes (scripts/curl keep working).
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                None,
+                None,
+                false,
+            ),
+            (
+                "DELETE",
+                "/api/front",
+                Some("app.example"),
+                None,
+                None,
+                false,
+            ),
+            // Sec-Fetch-Site alone condemns cross/same-site initiators.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                None,
+                Some("cross-site"),
+                true,
+            ),
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                None,
+                Some("same-site"),
+                true,
+            ),
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("https://app.example"),
+                Some("same-site"),
+                true,
+            ),
+            // Unverifiable origins fail closed.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("null"),
+                None,
+                true,
+            ),
+            (
+                "POST",
+                "/api/notifications/read-all",
+                None,
+                Some("https://app.example"),
+                None,
+                true,
+            ),
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("app.example"),
+                None,
+                true,
+            ),
+            // Safe methods and non-API paths are untouched (SSR form
+            // routes keep their own check_origin).
+            (
+                "GET",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("https://evil.example"),
+                Some("cross-site"),
+                false,
+            ),
+            (
+                "POST",
+                "/en/login",
+                Some("app.example"),
+                Some("https://evil.example"),
+                None,
+                false,
+            ),
+        ];
+        for (method, path, host, origin, sec_fetch_site, reject) in cases {
+            let method = method.parse::<Method>().unwrap();
+            assert_eq!(
+                is_cross_origin_mutation(&method, path, *host, *origin, *sec_fetch_site),
+                *reject,
+                "{method} {path} host={host:?} origin={origin:?} sec-fetch-site={sec_fetch_site:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn mutation_gate_enforces_origin_and_json_content_type() {
+        use axum::routing::{delete, post, put};
+
+        let app = Router::new()
+            .route(
+                "/api/notifications/read-all",
+                post(|| async { "ok" }).get(|| async { "ok" }),
+            )
+            .route("/api/members", post(|| async { "ok" }))
+            .route("/api/members/{id}", delete(|| async { "ok" }))
+            .route("/api/import/uploads/{id}/{index}", put(|| async { "ok" }))
+            .layer(middleware::from_fn(mutation_gate));
+
+        // (method, uri, extra headers, body, expected status)
+        type GateCase = (
+            &'static str,
+            &'static str,
+            &'static [(&'static str, &'static str)],
+            Option<&'static str>,
+            StatusCode,
+        );
+        let cases: &[GateCase] = &[
+            // Bodyless cross-origin POST: 403 before the handler.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                &[("host", "app.example"), ("origin", "https://evil.example")],
+                None,
+                StatusCode::FORBIDDEN,
+            ),
+            // Bodyless same-origin POST: passes.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                &[("host", "app.example"), ("origin", "https://app.example")],
+                None,
+                StatusCode::OK,
+            ),
+            // Bodyless with no Origin (non-browser client): passes.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                &[("host", "app.example")],
+                None,
+                StatusCode::OK,
+            ),
+            // Sec-Fetch-Site: cross-site alone condemns.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                &[("host", "app.example"), ("sec-fetch-site", "cross-site")],
+                None,
+                StatusCode::FORBIDDEN,
+            ),
+            // Bodyless DELETE from another origin: 403.
+            (
+                "DELETE",
+                "/api/members/1",
+                &[("host", "app.example"), ("origin", "https://evil.example")],
+                None,
+                StatusCode::FORBIDDEN,
+            ),
+            // JSON body, same origin: passes.
+            (
+                "POST",
+                "/api/members",
+                &[
+                    ("host", "app.example"),
+                    ("origin", "https://app.example"),
+                    ("content-type", "application/json"),
+                ],
+                Some("{}"),
+                StatusCode::OK,
+            ),
+            // Moldable text/plain body (simple-request CSRF): 415.
+            (
+                "POST",
+                "/api/members",
+                &[
+                    ("host", "app.example"),
+                    ("origin", "https://app.example"),
+                    ("content-type", "text/plain"),
+                ],
+                Some("{}"),
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ),
+            // Body without any Content-Type: 415.
+            (
+                "POST",
+                "/api/members",
+                &[("host", "app.example"), ("origin", "https://app.example")],
+                Some("{}"),
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ),
+            // JSON body from a cross origin: 403 wins over the handler.
+            (
+                "PUT",
+                "/api/import/uploads/abc/0",
+                &[
+                    ("host", "app.example"),
+                    ("origin", "https://evil.example"),
+                    ("content-type", "application/json"),
+                ],
+                Some("{}"),
+                StatusCode::FORBIDDEN,
+            ),
+            // Safe method is untouched even cross-origin.
+            (
+                "GET",
+                "/api/notifications/read-all",
+                &[("host", "app.example"), ("origin", "https://evil.example")],
+                None,
+                StatusCode::OK,
+            ),
+        ];
+        for (method, uri, extra, body, expected) in cases {
+            let mut builder = axum::http::Request::builder().method(*method).uri(*uri);
+            for (name, value) in *extra {
+                builder = builder.header(*name, *value);
+            }
+            if let Some(body) = body {
+                builder = builder.header(header::CONTENT_LENGTH, body.len().to_string());
+            }
+            let request = builder.body(Body::from(body.unwrap_or_default())).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), *expected, "{method} {uri}");
+        }
+    }
+
+    #[test]
     fn csp_constant_sanity() {
         assert!(CONTENT_SECURITY_POLICY.contains("default-src 'self'"));
         assert!(CONTENT_SECURITY_POLICY.contains("frame-ancestors 'none'"));
@@ -420,9 +803,10 @@ mod tests {
         assert!(CONTENT_SECURITY_POLICY.contains("font-src 'self' data:"));
         // Styles: inline <style> (rust/ui/src/lib.rs) + style= attributes.
         assert!(CONTENT_SECURITY_POLICY.contains("style-src 'self' 'unsafe-inline'"));
-        // Scripts: 'unsafe-inline' only for the offline page's onclick
-        // (rust/server/src/shell_http.rs); no SSR <script> elements exist.
-        assert!(CONTENT_SECURITY_POLICY.contains("script-src 'self' 'unsafe-inline'"));
+        // Scripts: no inline concession — external 'self' files only; the
+        // offline retry is a native GET form (shell_http.rs, no onclick).
+        assert!(CONTENT_SECURITY_POLICY.contains("script-src 'self';"));
+        assert!(!CONTENT_SECURITY_POLICY.contains("script-src 'self' 'unsafe-inline'"));
         assert!(STRICT_TRANSPORT_SECURITY.contains("max-age=31536000"));
         assert!(STRICT_TRANSPORT_SECURITY.contains("includeSubDomains"));
         assert_eq!(X_FRAME_OPTIONS, "DENY");

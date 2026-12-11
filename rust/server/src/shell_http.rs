@@ -374,7 +374,11 @@ const SERVICE_WORKER_JS: &str = concat!(
     "  return;\r\n",
     "});\r\n",
 );
-// Exact bytes of `public/offline.html` at @821035d; same regeneration note.
+// Mirrors `public/offline.html` (keep the two in sync). One deliberate
+// divergence from the @821035d bytes: the retry is a native GET form
+// (`action=""` resubmits to the current URL, i.e. reloads) instead of an
+// inline `onclick`, so the page needs no script under the global CSP
+// `script-src 'self'` (see `crate::CONTENT_SECURITY_POLICY`).
 const OFFLINE_HTML: &str = concat!(
     "<!doctype html>\r\n",
     "<html lang=\"pt-BR\">\r\n",
@@ -398,7 +402,9 @@ const OFFLINE_HTML: &str = concat!(
     "      <div class=\"mark\" aria-hidden=\"true\"></div>\r\n",
     "      <h1>Você está sem conexão</h1>\r\n",
     "      <p>Seus dados privados não ficam salvos nesta tela. Reconecte-se para continuar na Solara.</p>\r\n",
-    "      <button type=\"button\" onclick=\"location.reload()\">Tentar novamente</button>\r\n",
+    "      <form method=\"get\" action=\"\">\r\n",
+    "        <button type=\"submit\">Tentar novamente</button>\r\n",
+    "      </form>\r\n",
     "    </main>\r\n",
     "  </body>\r\n",
     "</html>\r\n",
@@ -753,7 +759,8 @@ async fn import_upload_js() -> Response {
     )
 }
 
-/// GET /offline.html — exact `public/offline.html` bytes (SW fallback).
+/// GET /offline.html — mirrors `public/offline.html` (SW fallback); the
+/// retry is a native GET form, no inline script (see [`OFFLINE_HTML`]).
 async fn offline_html() -> Response {
     shell_response(OFFLINE_HTML, "text/html; charset=utf-8")
 }
@@ -1071,6 +1078,11 @@ mod tests {
         assert!(SERVICE_WORKER_JS.contains("url.searchParams.has('_rsc')"));
         assert!(!SERVICE_WORKER_JS.contains("RUNTIME_CACHE"));
         assert!(OFFLINE_HTML.contains("Seus dados privados não ficam salvos nesta tela."));
+        // Offline retry without inline script (CSP `script-src 'self'`):
+        // a native GET form to the current URL reloads the page.
+        assert!(!OFFLINE_HTML.contains("onclick"));
+        assert!(OFFLINE_HTML.contains("<form method=\"get\" action=\"\">"));
+        assert!(OFFLINE_HTML.contains("Tentar novamente"));
     }
 
     #[tokio::test]
