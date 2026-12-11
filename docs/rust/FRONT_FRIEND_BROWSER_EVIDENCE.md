@@ -157,17 +157,71 @@ edição sem mudar o horário em SP mostra 09:30 e mantém
 | `cargo clippy --locked -p solara-server -p solara-ui --all-targets -- -D warnings` | exit 0 |
 | `cargo fmt --all -- --check` | exit 0 (após `cargo fmt` só no assert novo) |
 
+## Rodada 3 (2026-12-11) — revisão defensiva do draft, rótulo "desde", en/es
+
+`front-gaps-browser.cjs` ampliada: **24/24 PASS** (banco fresco). Regressão
+`front-friend-browser.cjs` em outro banco fresco: **16/16 PASS**.
+
+### Vazamento entre contas na mesma aba — encontrado, corrigido
+
+Antes da correção a chave era só `solara.front-draft:<path>`, sem vínculo
+com a conta. Como `sessionStorage` sobrevive a logout/login na mesma aba,
+o cenário A (draft offline) → logout → B (mesma aba) restaurava nota e
+membros de A no editor de B:
+
+```
+FAIL vazamento: LEAK: B editor restored A note: "VAZAMENTO-A-31337 nota privada"
+FAIL vazamento back: storage=[["solara.front-draft:/pt-BR/front","{\"memberIds\":[\"69838501…\"],…\"note\":\"VAZAMENTO-A-31337…\"}"]]
+```
+
+Correção (servidor SSR + script): o form renderiza o hidden `draft_scope`
+(system id do dono da sessão — identificador público, aparece em URLs de
+amigo, não é credencial); a chave vira
+`solara.front-draft:<path>:<scope>`; sem escopo o script não persiste nem
+restaura (fail-closed); ao carregar, apaga chaves do mesmo path de outras
+contas e a legada sem escopo. Provado: B na mesma aba vê só o próprio
+editor (membro B presente, nota vazia), storage sem marcador nem id de A,
+e 2× back-navigation sem ressurreição. Helpers puros
+(`draftStorageKey`/`keysToClean`) cobertos em
+`rust/scripts/front-draft.test.cjs` e **incluídos no job existente**
+`.github/workflows/rust.yml` (passo único de node tests, junto de
+`import-upload`/`front-history-tz`).
+
+### Rótulo "desde" e labels do histórico em hora local
+
+Os instantes renderizados ganharam `data-utc-instant` (+ `data-instant-format`)
+e o `front-history-tz.js` os formata via `Intl` no fuso/locale do navegador
+(texto do servidor segue como fallback sem JS). Provado em contexto
+`America/Sao_Paulo`: página de frente mostra o "desde" local do `startedAt`
+da API; lista do histórico mostra 09:30 para a entrada semeada em 12:30Z.
+
+### Conflito 409 em en/es no navegador
+
+Duas abas em `/en/front` e `/es/front`: save vencedor 303, save obsoleto
+409 com as cópias "Your draft is still here…"/"Tu borrador sigue aquí…",
+rascunho preservado e servidor intacto (antes só unitários de render).
+
+### Gates da rodada 3
+
+| Comando | Resultado |
+|---|---|
+| `node docs/rust/scripts/front-gaps-browser.cjs` (banco fresco) | `TOTAL: 24/24 PASS`, exit 0 |
+| `node docs/rust/scripts/front-friend-browser.cjs` (banco fresco) | `TOTAL: 16/16 PASS`, exit 0 |
+| `cargo test --locked -p solara-server -p solara-ui` | server `125 passed`, ui `46+3 passed` |
+| `node --test` (import-upload + tz + draft) | `11 pass, 0 fail` |
+| `cargo clippy -p solara-server -p solara-ui -D warnings` / `cargo fmt --check` | exit 0 / exit 0 |
+
 ## O que esta evidência ainda NÃO fecha (PARITY segue Pendente nesses itens)
 
-- Frente: rótulo "desde HH:MM" da página de frente segue fatiado em UTC
-  (só display; os inputs de histórico já convertem). Sem JavaScript:
-  histórico em UTC e rascunho perdido no reload (degradações SSR acima).
+- Frente: sem JavaScript, labels em UTC e rascunho perdido no reload
+  (degradação SSR documentada nos dois scripts). Com JS, os cenários da
+  célula estão demonstrados em navegador.
 - Amizades: os cenários da célula estão demonstrados em navegador; o
   integral segue Pendente até revisão consolidada das demais superfícies.
   Convite/aceite/share foram via API nas duas matrizes (a revogação e o
   unblock, por form SSR real).
-- Locales en/es para o conflito em navegador (cobertos hoje só por unitários
-  de renderização).
+- Demais fluxos em en/es em navegador (o conflito de frente está provado;
+  o resto segue com unitários de renderização).
 
 ## Higiene
 

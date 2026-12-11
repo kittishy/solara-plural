@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { parseWall, utcWallToLocalWall, localWallToUtcWall } = require("../server/src/front-history-tz.js");
+const { parseWall, utcWallToLocalWall, localWallToUtcWall, formatInstant } = require("../server/src/front-history-tz.js");
 
 // Round-trip properties are timezone-independent: converting a UTC wall
 // value to local wall and back (and vice versa) must be the identity, and
@@ -24,6 +24,21 @@ test("conversion moves the wall time by the zone offset (Date-derived)", () => {
   // Difference is exactly the local offset at that instant (0 in UTC zones).
   const offsetMs = -new Date(Date.UTC(2026, 0, 2, 12, 30)).getTimezoneOffset() * 60000;
   assert.equal(asUtc - original, offsetMs);
+});
+
+test("formatInstant formats time/datetime in the requested locale and zone", () => {
+  const iso = "2026-01-02T12:30:45.000Z";
+  const expectedTime = new Intl.DateTimeFormat("pt-BR", {
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(iso));
+  assert.equal(formatInstant(iso, "time", "pt-BR"), expectedTime);
+  const expectedDateTime = new Intl.DateTimeFormat("pt-BR", {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(iso));
+  assert.equal(formatInstant(iso, "datetime", "pt-BR"), expectedDateTime);
+  assert.equal(formatInstant(iso, "anything", "en"), formatInstant(iso, "datetime", "en"));
+  assert.equal(formatInstant("not-a-date", "time", "pt-BR"), null);
+  assert.equal(formatInstant("", "datetime", "pt-BR"), null);
 });
 
 test("invalid wall values are rejected, empty stays empty upstream", () => {

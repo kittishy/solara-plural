@@ -57,8 +57,8 @@ jobs:
         run: bash scripts/restore-rehearsal.sh
       - name: Format
         run: cargo fmt --all -- --check
-      - name: Import transport byte fidelity
-        run: node --test scripts/import-upload.test.cjs
+      - name: Node script unit tests (import transport, front draft/tz helpers)
+        run: node --test scripts/import-upload.test.cjs scripts/front-history-tz.test.cjs scripts/front-draft.test.cjs
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test

@@ -13,8 +13,32 @@
 // overwriting the winning front. When the rendered server draft already
 // equals the stored one (successful save redirect, or the server's own
 // conflict re-render), the stored copy is cleared instead of restored.
+//
+// Account binding: sessionStorage survives logout/login in the same tab, so
+// the storage key embeds the hidden `draft_scope` (the session owner's
+// system id rendered by the server). A draft saved by account A is stored
+// under A's key only; account B loading the editor in the same tab finds
+// no B key, never restores A's values, and removes sibling keys for this
+// path (other accounts' leftovers and the pre-scope legacy key). An empty
+// scope fails closed: nothing is persisted or restored.
 
 const DRAFT_KEY_PREFIX = "solara.front-draft:";
+
+// Storage key for one account's draft on one path, or null without a scope.
+function draftStorageKey(pathname, scope) {
+  if (!scope) return null;
+  return DRAFT_KEY_PREFIX + pathname + ":" + scope;
+}
+
+// Keys for this path that are not `ownKey`: other accounts' scoped keys
+// and the unscoped legacy key. Used to clean up after account switches.
+function keysToClean(existingKeys, pathname, ownKey) {
+  const scopedPrefix = DRAFT_KEY_PREFIX + pathname + ":";
+  const legacyKey = DRAFT_KEY_PREFIX + pathname;
+  return existingKeys.filter(
+    (key) => key !== ownKey && (key === legacyKey || key.startsWith(scopedPrefix)),
+  );
+}
 
 function isStringArray(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -61,7 +85,14 @@ function decideRestore(stored, rendered) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { DRAFT_KEY_PREFIX, parseStoredDraft, sameDraftValues, decideRestore };
+  module.exports = {
+    DRAFT_KEY_PREFIX,
+    draftStorageKey,
+    keysToClean,
+    parseStoredDraft,
+    sameDraftValues,
+    decideRestore,
+  };
 }
 
 if (typeof document !== "undefined" && typeof sessionStorage !== "undefined") {
@@ -101,7 +132,16 @@ if (typeof document !== "undefined" && typeof sessionStorage !== "undefined") {
       byName("expected_front_id").value = draft.expectedFrontId || "";
       byName("expected_front_signature").value = draft.expectedFrontSignature || "";
     };
-    const key = DRAFT_KEY_PREFIX + location.pathname;
+    const key = draftStorageKey(location.pathname, byName("draft_scope")?.value || "");
+    // Fail closed without a scope: no persistence, no restore, no cleanup.
+    if (key) {
+    // Drop other accounts' (and legacy unscoped) drafts for this path so a
+    // previous account's values cannot linger in this tab's storage.
+    try {
+      keysToClean(Object.keys(sessionStorage), location.pathname, key).forEach((k) =>
+        sessionStorage.removeItem(k),
+      );
+    } catch { /* storage unavailable: nothing to clean */ }
     form.addEventListener("submit", () => {
       try {
         sessionStorage.setItem(key, JSON.stringify(collect()));
@@ -122,6 +162,7 @@ if (typeof document !== "undefined" && typeof sessionStorage !== "undefined") {
       } catch { /* ignore */ }
     } else if (action === "restore") {
       apply(stored);
+    }
     }
   }
 }

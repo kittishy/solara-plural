@@ -262,6 +262,8 @@ pub struct FrontCurrentView {
     pub note: Option<String>,
     /// `HH:MM` slice of the stored ISO start instant.
     pub started_label: String,
+    /// Stored ISO start instant, for the tz script's local-time label.
+    pub started_at: String,
     pub signature: String,
 }
 
@@ -324,6 +326,12 @@ pub struct FrontPageView {
     pub expected_front_id: Option<String>,
     pub expected_front_signature: Option<String>,
     pub error: Option<FrontErrorKind>,
+    /// Session owner's system id, rendered as the hidden `draft_scope` so
+    /// `/front-draft.js` binds its sessionStorage key to this account: a
+    /// draft typed by account A must never restore into account B's editor
+    /// when the same tab changes hands (logout/login). Empty fails closed
+    /// (the script persists/restores nothing).
+    pub draft_scope: String,
 }
 
 /// One checkbox + role-select row per member. The hidden `member_order`
@@ -386,6 +394,25 @@ fn member_rows(
         .into_any()
 }
 
+/// Started→ended labels for one history entry, each carrying its stored
+/// ISO instant in `data-utc-instant` so `/front-history-tz.js` can format
+/// it in the browser's local timezone (TS `toLocaleString`). Server text
+/// (UTC slices) stays as the no-JavaScript fallback.
+fn entry_when_view(entry: &FrontHistoryEntryView) -> AnyView {
+    let started = view! {
+        <span data-utc-instant=entry.started_at.clone() data-instant-format="datetime">{entry.started_label.clone()}</span>
+    };
+    match (&entry.ended_at, &entry.ended_label) {
+        (Some(ended_at), Some(ended_label)) => {
+            let ended = view! {
+                <span data-utc-instant=ended_at.clone() data-instant-format="datetime">{ended_label.clone()}</span>
+            };
+            view! { <>{started}{" → "}{ended}</> }.into_any()
+        }
+        _ => started.into_any(),
+    }
+}
+
 pub fn render_front_page(locale: &str, view: &FrontPageView) -> String {
     let copy = labels(locale);
     let s = front_labels(copy);
@@ -442,7 +469,7 @@ pub fn render_front_page(locale: &str, view: &FrontPageView) -> String {
                 .map(|text| view! { <p class="content">{text}</p> });
             view! {
                 <ul>{rows}</ul>
-                <p class="metadata"><span>{since}</span></p>
+                <p class="metadata"><span data-utc-instant=current.started_at.clone() data-instant-format="time">{since}</span></p>
                 {note}
             }
             .into_any()
@@ -509,14 +536,11 @@ pub fn render_front_page(locale: &str, view: &FrontPageView) -> String {
                     view! { <span>{member.name.clone()}{tier_chip}</span> }
                 })
                 .collect_view();
-            let when = match &entry.ended_label {
-                Some(ended) => format!("{} → {}", entry.started_label, ended),
-                None => entry.started_label.clone(),
-            };
+            let when = entry_when_view(entry);
             view! {
                 <li>
                     <span>{names}</span>
-                    <p class="metadata"><span>{when}</span></p>
+                    <p class="metadata">{when}</p>
                 </li>
             }
         })
@@ -534,6 +558,7 @@ pub fn render_front_page(locale: &str, view: &FrontPageView) -> String {
             {end_form}
             <h2>{heading}</h2>
             <form class="editor" method="post" action=path.clone()>
+                <input type="hidden" name="draft_scope" value=view.draft_scope.clone()/>
                 <input type="hidden" name="expected_front_id" value=expected_id/>
                 <input type="hidden" name="expected_front_signature" value=expected_signature/>
                 <fieldset>
@@ -552,6 +577,7 @@ pub fn render_front_page(locale: &str, view: &FrontPageView) -> String {
                 view! { <ul>{history_rows}</ul> }.into_any()
             }}
             <script defer src="/front-draft.js"></script>
+            <script defer src="/front-history-tz.js"></script>
         },
     )
 }
@@ -683,10 +709,7 @@ pub fn render_front_history_page(locale: &str, view: &FrontHistoryPageView) -> S
                     view! { <span>{member.name.clone()}{tier_chip}</span> }
                 })
                 .collect_view();
-            let when = match &entry.ended_label {
-                Some(ended) => format!("{} → {}", entry.started_label, ended),
-                None => entry.started_label.clone(),
-            };
+            let when = entry_when_view(entry);
             let duration = entry
                 .duration_label
                 .clone()
@@ -725,7 +748,7 @@ pub fn render_front_history_page(locale: &str, view: &FrontHistoryPageView) -> S
             view! {
                 <li>
                     <p><span>{chips}</span></p>
-                    <p class="metadata"><span>{when}</span>{duration}</p>
+                    <p class="metadata">{when}{duration}</p>
                     {note}
                     <details open=is_editing>
                         <summary>{s.edit_entry}</summary>
@@ -779,6 +802,7 @@ mod tests {
             member_tiers: BTreeMap::from([("m1".to_owned(), "primary".to_owned())]),
             note: Some("loud day".to_owned()),
             started_label: "09:30".to_owned(),
+            started_at: "2026-01-02T09:30:00.000Z".to_owned(),
             signature: "v1-0123456789abcdef0123456789abcdef".to_owned(),
         }
     }
@@ -795,6 +819,7 @@ mod tests {
             expected_front_id: Some("front1".to_owned()),
             expected_front_signature: Some("v1-0123456789abcdef0123456789abcdef".to_owned()),
             error: None,
+            draft_scope: "owner-1".to_owned(),
         };
         let html = render_front_page("en", &view);
         assert!(html.contains("Ada"), "{html}");
@@ -809,6 +834,19 @@ mod tests {
         assert!(html.contains("/en/front/end"), "{html}");
         assert!(
             html.contains("<script defer src=\"/front-draft.js\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<script defer src=\"/front-history-tz.js\">"),
+            "{html}"
+        );
+        // Draft storage is bound to the session owner (see draft_scope).
+        assert!(
+            html.contains("name=\"draft_scope\" value=\"owner-1\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-utc-instant=\"2026-01-02T09:30:00.000Z\""),
             "{html}"
         );
         assert!(html.contains("checked"), "{html}");
@@ -828,6 +866,7 @@ mod tests {
             expected_front_id: None,
             expected_front_signature: None,
             error: None,
+            draft_scope: "owner-1".to_owned(),
         };
         view.members[0].pronouns = Some("</label><script>alert(3)</script>".to_owned());
         let html = render_front_page("en", &view);
@@ -852,6 +891,7 @@ mod tests {
             expected_front_id: Some("front1".to_owned()),
             expected_front_signature: Some("stale".to_owned()),
             error: Some(FrontErrorKind::DraftConflict),
+            draft_scope: "owner-1".to_owned(),
         };
         let pt = render_front_page("pt-BR", &view);
         assert!(pt.contains("Frente"), "{pt}");
@@ -914,6 +954,15 @@ mod tests {
         assert!(html.contains("<details"), "{html}");
         assert!(
             html.contains("<script defer src=\"/front-history-tz.js\">"),
+            "{html}"
+        );
+        // List labels carry the stored instants for local-time formatting.
+        assert!(
+            html.contains("data-utc-instant=\"2026-01-02T03:04:05.000Z\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-utc-instant=\"2026-01-02T05:06:00.000Z\""),
             "{html}"
         );
     }

@@ -417,6 +417,7 @@ fn current_view(entry: Option<FrontEntry>, all: &[FrontMemberView]) -> Option<Fr
         member_tiers: entry.member_tiers,
         note: entry.note,
         started_label: time_label(&entry.started_at),
+        started_at: entry.started_at,
     })
 }
 
@@ -495,6 +496,9 @@ async fn load_front_view(
         expected_front_id: draft.expected_front_id,
         expected_front_signature: draft.expected_front_signature,
         error,
+        // Binds /front-draft.js sessionStorage to this account (system ids
+        // are identifiers, not secrets — they appear in friend URLs).
+        draft_scope: owner.to_owned(),
     })
 }
 

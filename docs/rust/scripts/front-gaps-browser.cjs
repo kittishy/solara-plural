@@ -23,6 +23,13 @@ const { Client } = require('../../../rust/target/browser-qa/node_modules/pg');
 //    a shared profile, settings shows "Singlet". TS singlet gates
 //    (requireSystemAuth/requireSystemAccount) are defined but unused, so no
 //    403 gate is expected anywhere (asserted, not assumed).
+// Round 3 additions: en/es two-tab 409 conflicts in the browser; the
+// front-page "since" label and history list labels formatted in local
+// time (data-utc-instant); and a cross-account leak check for the
+// sessionStorage draft — A types a draft and submits offline, logs out,
+// B logs in in the SAME tab: B's editor and storage must never contain
+// A's values, including after back-navigation (the draft key is bound
+// to the account scope rendered by the server).
 // Disposable PostgreSQL only (FRONT_FRIEND_DATABASE_URL), synthetic
 // accounts only, screenshots outside the repo. Fresh DB per run (durable
 // signup quota). Server from this worktree, e.g.:
@@ -152,7 +159,9 @@ async function main() {
   let cId;
   let m1;
   let m2;
+  let bMemberId;
   let seededEntryId;
+  const LEAK_MARKER = 'VAZAMENTO-A-31337 nota privada';
 
   const browser = await chromium.launch();
   try {
@@ -476,6 +485,166 @@ async function main() {
       const body = await pageC.locator('body').innerText();
       assert.ok(body.includes('Singlet'), `settings missing Singlet label: ${body.slice(0, 300)}`);
       return `POST /api/members as singlet=201 (no TS gate in force); settings shows Singlet (member id=${created.json.data.id})`;
+    });
+
+    // ---------------- en/es conflict in browser ----------------
+    await step('en: duas abas — save obsoleto -> 409 DraftConflict em inglês, rascunho preservado', async () => {
+      const tabStale = await ctxA.newPage();
+      tabStale.setDefaultTimeout(15000);
+      try {
+        await tab.goto(origin + '/en/front');
+        await tabStale.goto(origin + '/en/front');
+        await tab.locator('textarea[name="note"]').fill('en winner note');
+        const win = await probeBrowserForm(tab, async () => {
+          await tab.getByRole('button', { name: 'Save changes' }).click();
+        });
+        const evWin = assertBrowserPost(win, 303, 'en winner save');
+        await tabStale.locator('textarea[name="note"]').fill('en stale draft');
+        const stale = await probeBrowserForm(tabStale, async () => {
+          await tabStale.getByRole('button', { name: 'Save changes' }).click();
+        });
+        const evStale = assertBrowserPost(stale, 409, 'en stale save');
+        const alertText = await tabStale.getByRole('alert').innerText();
+        assert.ok(alertText.includes('Your draft is still here'), `en alert=${JSON.stringify(alertText)}`);
+        assert.equal(await tabStale.locator('textarea[name="note"]').inputValue(), 'en stale draft');
+        const front = await frontViaApi(tab);
+        assert.equal(front.note, 'en winner note', 'en stale write touched server');
+        const file = await shot(tabStale, 'front-conflict-en');
+        return `${evWin}; ${evStale}; alert="${alertText.trim()}"; server note=en winner; shot=${file}`;
+      } finally {
+        await tabStale.close();
+      }
+    });
+
+    await step('es: duas abas — save obsoleto -> 409 DraftConflict em espanhol, rascunho preservado', async () => {
+      const tabStale = await ctxA.newPage();
+      tabStale.setDefaultTimeout(15000);
+      try {
+        await tab.goto(origin + '/es/front');
+        await tabStale.goto(origin + '/es/front');
+        await tab.locator('textarea[name="note"]').fill('es winner note');
+        const win = await probeBrowserForm(tab, async () => {
+          await tab.getByRole('button', { name: 'Guardar cambios' }).click();
+        });
+        const evWin = assertBrowserPost(win, 303, 'es winner save');
+        await tabStale.locator('textarea[name="note"]').fill('es rascunho obsoleto');
+        const stale = await probeBrowserForm(tabStale, async () => {
+          await tabStale.getByRole('button', { name: 'Guardar cambios' }).click();
+        });
+        const evStale = assertBrowserPost(stale, 409, 'es stale save');
+        const alertText = await tabStale.getByRole('alert').innerText();
+        assert.ok(alertText.includes('Tu borrador sigue aquí'), `es alert=${JSON.stringify(alertText)}`);
+        assert.equal(await tabStale.locator('textarea[name="note"]').inputValue(), 'es rascunho obsoleto');
+        const front = await frontViaApi(tab);
+        assert.equal(front.note, 'es winner note', 'es stale write touched server');
+        const file = await shot(tabStale, 'front-conflict-es');
+        return `${evWin}; ${evStale}; alert="${alertText.trim()}"; server note=es winner; shot=${file}`;
+      } finally {
+        await tabStale.close();
+      }
+    });
+
+    // ---------------- "desde" label in local time ----------------
+    await step('desde: página de frente em fuso SP mostra o horário local do início', async () => {
+      const { ctx, page } = await tzContext('America/Sao_Paulo');
+      try {
+        const front = await frontViaApi(page).catch(async () => {
+          await page.goto(origin + '/pt-BR/front');
+          return frontViaApi(page);
+        });
+        await page.goto(origin + '/pt-BR/front');
+        const frontNow = await frontViaApi(page);
+        assert.ok(frontNow && frontNow.startedAt, `no current front: ${JSON.stringify(frontNow)}`);
+        const span = page.locator('[data-utc-instant]').first();
+        assert.equal(await span.count(), 1, 'since span without data-utc-instant');
+        assert.equal(await span.getAttribute('data-utc-instant'), frontNow.startedAt);
+        const expectedLocal = await page.evaluate(
+          (iso) => new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso)),
+          frontNow.startedAt,
+        );
+        const text = await span.innerText();
+        assert.ok(text.includes(expectedLocal), `since label ${JSON.stringify(text)} missing local ${expectedLocal} (startedAt=${frontNow.startedAt})`);
+        return `since label ${JSON.stringify(text)} shows local ${expectedLocal} for ${frontNow.startedAt}`;
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    await step('desde: lista do histórico em fuso SP formata os instantes em hora local', async () => {
+      const { ctx, page } = await tzContext('America/Sao_Paulo');
+      try {
+        await page.goto(origin + '/pt-BR/front/history');
+        const body = await page.locator('body').innerText();
+        assert.ok(body.includes('09:30'), `history list missing local 09:30 for 12:30Z entry: ${body.slice(0, 400)}`);
+        const file = await shot(page, 'history-local-labels-sp');
+        return `history list shows local times (09:30 for the 12:30Z seeded entry); shot=${file}`;
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    // ---------------- sessionStorage draft: cross-account leak ----------------
+    await step('vazamento setup: B tem membro próprio; A digita rascunho e salva offline na aba', async () => {
+      const created = await api(pageB, 'POST', '/api/members', { name: 'Beto B', tags: [] });
+      assert.equal(created.status, 201, `B member ${created.status}`);
+      bMemberId = created.json.data.id;
+      await tab.goto(origin + '/pt-BR/front');
+      await tab.locator(`input[name="member_id"][value="${m1}"]`).check();
+      await tab.locator('textarea[name="note"]').fill(LEAK_MARKER);
+      await ctxA.setOffline(true);
+      try {
+        await tab.locator('form.editor button[type="submit"]').click({ timeout: 5000 });
+        await tab.waitForTimeout(1200);
+      } catch { /* offline navigation failure is the point */ } finally {
+        await ctxA.setOffline(false);
+      }
+      await tab.goto(origin + '/pt-BR/front');
+      await tab.waitForTimeout(500);
+      assert.equal(await tab.locator('textarea[name="note"]').inputValue(), LEAK_MARKER, 'setup: draft not restored for A');
+      const stored = await tab.evaluate(() => JSON.stringify(Object.entries(sessionStorage)));
+      assert.ok(stored.includes(LEAK_MARKER), `setup: sessionStorage missing marker: ${stored.slice(0, 200)}`);
+      return `B member=${bMemberId}; A draft restored after re-entry; sessionStorage holds marker (setup ok)`;
+    });
+
+    await step('vazamento: logout A -> login B na MESMA aba -> frente de B sem nenhum valor de A', async () => {
+      await tab.evaluate(async () => {
+        await fetch('/pt-BR/logout', { method: 'POST', body: new URLSearchParams(), redirect: 'follow' });
+      });
+      await tab.goto(origin + '/pt-BR/login');
+      const login = await probeBrowserForm(tab, async () => {
+        await tab.getByLabel('E-mail').fill(accounts.b.email);
+        await tab.getByLabel('Senha').fill(accounts.b.password);
+        await tab.getByRole('button', { name: 'Entrar' }).click();
+      });
+      const ev = assertBrowserPost(login, 303, 'login B same tab');
+      await tab.goto(origin + '/pt-BR/front');
+      await tab.waitForTimeout(500);
+      const note = await tab.locator('textarea[name="note"]').inputValue().catch(() => '(no form)');
+      const body = await tab.locator('body').innerText();
+      const stored = await tab.evaluate(() => JSON.stringify(Object.entries(sessionStorage)));
+      const file = await shot(tab, 'front-b-after-a-logout');
+      assert.notEqual(note, LEAK_MARKER, `LEAK: B editor restored A note: ${JSON.stringify(note)}`);
+      assert.ok(!body.includes(LEAK_MARKER), 'LEAK: marker in B front page body');
+      assert.ok(!body.includes(M1), `LEAK: A member ${M1} in B editor`);
+      assert.ok(body.includes('Beto B'), 'B editor missing own member');
+      assert.ok(!stored.includes(LEAK_MARKER), `LEAK: sessionStorage still holds A draft: ${stored.slice(0, 300)}`);
+      assert.ok(!stored.includes(aId), `LEAK: sessionStorage holds A scope/id: ${stored.slice(0, 300)}`);
+      return `${ev}; B front clean (note=${JSON.stringify(note)}, own member present); sessionStorage free of A; shot=${file}`;
+    });
+
+    await step('vazamento: back-navigation após troca de conta não ressuscita o rascunho de A', async () => {
+      for (let i = 0; i < 2; i++) {
+        await tab.goBack().catch(() => {});
+        await tab.waitForTimeout(700);
+        const noteCount = await tab.locator('textarea[name="note"]').count();
+        if (noteCount) {
+          const note = await tab.locator('textarea[name="note"]').inputValue();
+          assert.notEqual(note, LEAK_MARKER, `LEAK on back #${i + 1}: note=${JSON.stringify(note)} url=${tab.url()}`);
+        }
+        const stored = await tab.evaluate(() => JSON.stringify(Object.entries(sessionStorage))).catch(() => '');
+        assert.ok(!stored.includes(LEAK_MARKER), `LEAK on back #${i + 1}: storage=${stored.slice(0, 200)}`);
+      }
+      return `2x goBack (final url=${tab.url()}): no A draft in form or sessionStorage`;
     });
   } finally {
     await browser.close().catch(() => {});

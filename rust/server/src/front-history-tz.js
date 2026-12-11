@@ -11,6 +11,11 @@
 // so the server's unchanged-value preservation (exact stored instant,
 // seconds included) still applies. Without JavaScript the forms keep the
 // server's UTC behaviour (documented SSR deviation).
+//
+// The same script formats stored-instant labels (`[data-utc-instant]`,
+// e.g. the front page "since HH:MM" and the history list) in the browser's
+// local timezone via Intl, matching the TS `toLocaleString` rendering; the
+// server-rendered UTC text remains the no-JavaScript fallback.
 
 function parseWall(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
@@ -43,8 +48,25 @@ function localWallToUtcWall(value) {
   return formatWall(new Date(p.y, p.mo - 1, p.d, p.h, p.mi, p.s), true, p.hasSeconds);
 }
 
+// Format a stored ISO instant for display: "time" -> HH:MM, anything else
+// -> day/month/year + time, both in the given locale (page language) and
+// the browser's timezone. Null for unparseable input.
+function formatInstant(iso, format, lang) {
+  const date = new Date(iso || "");
+  if (Number.isNaN(date.getTime())) return null;
+  const options =
+    format === "time"
+      ? { hour: "2-digit", minute: "2-digit", hour12: false }
+      : { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" };
+  try {
+    return new Intl.DateTimeFormat(lang || undefined, options).format(date);
+  } catch {
+    return null;
+  }
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { parseWall, utcWallToLocalWall, localWallToUtcWall };
+  module.exports = { parseWall, utcWallToLocalWall, localWallToUtcWall, formatInstant };
 }
 
 if (typeof document !== "undefined") {
@@ -62,5 +84,17 @@ if (typeof document !== "undefined") {
         convert(input, localWallToUtcWall),
       );
     });
+  });
+  // Stored-instant labels: "time" keeps any localized prefix (e.g.
+  // "desde HH:MM") and swaps only the trailing clock time.
+  const lang = document.documentElement.lang || undefined;
+  document.querySelectorAll("[data-utc-instant]").forEach((el) => {
+    const format = el.getAttribute("data-instant-format") || "datetime";
+    const formatted = formatInstant(el.getAttribute("data-utc-instant"), format, lang);
+    if (!formatted) return;
+    el.textContent =
+      format === "time"
+        ? el.textContent.replace(/\d{2}:\d{2}(?::\d{2})?$/, formatted)
+        : formatted;
   });
 }
