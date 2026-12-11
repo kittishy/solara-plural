@@ -162,12 +162,42 @@ fn origin_authority(origin: &str) -> Option<&str> {
     (!authority.is_empty()).then_some(authority)
 }
 
+/// Strip an explicit default port (`:443` for https, `:80` for http) from
+/// an authority. Browsers omit the default port when serializing `Origin`
+/// (RFC 6454 §7), but a `Host` header may carry it (clients that echo the
+/// URL port, proxies that append `$server_port`) and a non-browser may
+/// send it in `Origin` — both spellings name the same authority, so the
+/// same-origin comparison must not care which form arrived.
+fn strip_default_port<'a>(authority: &'a str, scheme: &str) -> &'a str {
+    let suffix = if scheme.eq_ignore_ascii_case("https") {
+        ":443"
+    } else if scheme.eq_ignore_ascii_case("http") {
+        ":80"
+    } else {
+        return authority;
+    };
+    if let Some(rest) = authority.strip_prefix('[') {
+        // IPv6 literal: a port can only follow the closing bracket, so an
+        // address ending in `:443` (`[::443]`, no port) is never truncated.
+        return match rest.find(']') {
+            Some(end) if &rest[end + 1..] == suffix => &authority[..authority.len() - suffix.len()],
+            _ => authority,
+        };
+    }
+    if authority.matches(':').count() != 1 {
+        return authority;
+    }
+    authority.strip_suffix(suffix).unwrap_or(authority)
+}
+
 /// CSRF guard for mutating `/api/*` requests whose body check cannot help:
 /// bodyless mutations (admin password reset, read-all, DELETEs, logout)
 /// and JSON-bodied ones from a same-site subdomain. Browsers always send
 /// `Origin` on fetch/form POSTs and it is a forbidden header, so a present
-/// `Origin` whose authority differs from `Host` (or an unparseable one, or
-/// no `Host` to compare against) is rejected; a present `Sec-Fetch-Site`
+/// `Origin` whose authority differs from `Host` (an explicit default port
+/// on either side is the same authority — see [`strip_default_port`]; or an
+/// unparseable one, or no `Host` to compare against) is rejected; a
+/// present `Sec-Fetch-Site`
 /// other than `same-origin` is rejected on its own. Absent both headers
 /// the request cannot be a browser-driven CSRF (a non-browser caller can
 /// forge `Origin` anyway, but holds no victim cookie to ride), so it
@@ -202,7 +232,11 @@ fn is_cross_origin_mutation(
         host.map(str::trim).filter(|value| !value.is_empty()),
         origin_authority(origin),
     ) {
-        (Some(host), Some(authority)) => !authority.eq_ignore_ascii_case(host),
+        (Some(host), Some(authority)) => {
+            let scheme = origin.split("://").next().unwrap_or_default();
+            !strip_default_port(authority, scheme)
+                .eq_ignore_ascii_case(strip_default_port(host, scheme))
+        }
         _ => true,
     }
 }
@@ -538,6 +572,84 @@ mod tests {
                 None,
                 true,
             ),
+            // Explicit default port is the same authority as the omitted
+            // form browsers serialize in Origin (either side may carry
+            // it: URL-echoing clients, proxies appending the port).
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example:443"),
+                Some("https://app.example"),
+                None,
+                false,
+            ),
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("https://app.example:443"),
+                None,
+                false,
+            ),
+            (
+                "POST",
+                "/api/members",
+                Some("app.example"),
+                Some("http://app.example:80"),
+                None,
+                false,
+            ),
+            (
+                "POST",
+                "/api/members",
+                Some("app.example:80"),
+                Some("http://app.example"),
+                None,
+                false,
+            ),
+            (
+                "POST",
+                "/api/members",
+                Some("[::1]:39180"),
+                Some("http://[::1]:39180"),
+                None,
+                false,
+            ),
+            (
+                "POST",
+                "/api/members",
+                Some("[::1]"),
+                Some("https://[::1]:443"),
+                None,
+                false,
+            ),
+            // A port that is only default for the *other* scheme is a
+            // different authority and stays rejected.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("https://app.example:80"),
+                None,
+                true,
+            ),
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example:80"),
+                Some("https://app.example"),
+                None,
+                true,
+            ),
+            // `:443` mid-authority is not a port suffix — never truncated.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                Some("app.example"),
+                Some("https://app.example:443.evil.example"),
+                None,
+                true,
+            ),
             // Same-origin browser fetch/form: authority matches Host.
             (
                 "POST",
@@ -696,6 +808,18 @@ mod tests {
                 "POST",
                 "/api/notifications/read-all",
                 &[("host", "app.example"), ("origin", "https://app.example")],
+                None,
+                StatusCode::OK,
+            ),
+            // Explicit default port on Host (proxy/client configs that
+            // append :443) is the same authority Origin serializes.
+            (
+                "POST",
+                "/api/notifications/read-all",
+                &[
+                    ("host", "app.example:443"),
+                    ("origin", "https://app.example"),
+                ],
                 None,
                 StatusCode::OK,
             ),
