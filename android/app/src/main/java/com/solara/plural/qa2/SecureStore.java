@@ -32,7 +32,7 @@ public final class SecureStore {
     private SecureStore() {
     }
 
-    public static void save(Context context, String value) {
+    public static boolean save(Context context, String value) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
@@ -40,9 +40,12 @@ public final class SecureStore {
             byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
             String stored = Base64.encodeToString(iv, Base64.NO_WRAP)
                     + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP);
-            prefs(context).edit().putString(ENTRY, stored).commit();
+            // Synchronous commit: Rust must not believe the session is
+            // persisted when the write actually failed.
+            return prefs(context).edit().putString(ENTRY, stored).commit();
         } catch (Exception ignored) {
             // Rust treats a missing stored value as "no saved session".
+            return false;
         }
     }
 

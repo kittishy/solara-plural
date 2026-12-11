@@ -10,6 +10,7 @@ use crate::api::{self, FrontInfo, Member, NoteItem};
 use crate::jni::*;
 use crate::session;
 use crate::ui;
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 const BRIDGE_CLASS: &str = "com/solara/plural/qa2/NativeBridge";
@@ -23,7 +24,25 @@ const CLICK_LOGOUT: i32 = 5;
 const CLICK_REFRESH: i32 = 6;
 const CLICK_END_FRONT: i32 = 7;
 const CLICK_NOTE_SAVE: i32 = 8;
-const CLICK_SET_FRONT_BASE: i32 = 1000;
+const CLICK_MEMBER_CREATE: i32 = 9;
+const CLICK_MEMBER_EDIT_SAVE: i32 = 10;
+const CLICK_MEMBER_EDIT_CANCEL: i32 = 11;
+const CLICK_SEARCH_APPLY: i32 = 12;
+const CLICK_SEARCH_CLEAR: i32 = 13;
+const CLICK_FRONT_SAVE: i32 = 14;
+const CLICK_NOTE_EDIT_SAVE: i32 = 15;
+const CLICK_NOTE_EDIT_CANCEL: i32 = 16;
+// Indexed ranges: CLICK_*_BASE + index into State::members / State::notes.
+// Bases are spaced 1000 apart (lists are capped at 100 by the API calls).
+const CLICK_FRONT_SELECT_BASE: i32 = 1000;
+const CLICK_FRONT_TIER_BASE: i32 = 2000;
+const CLICK_MEMBER_EDIT_BASE: i32 = 3000;
+const CLICK_MEMBER_DELETE_BASE: i32 = 4000;
+const CLICK_NOTE_EDIT_BASE: i32 = 5000;
+const CLICK_NOTE_PIN_BASE: i32 = 6000;
+const CLICK_NOTE_DELETE_BASE: i32 = 7000;
+/// Tier cycle order, mirroring the server's accepted tier values.
+const TIERS: [&str; 5] = ["primary", "cofront", "coconscious", "background", "guest"];
 
 // Task codes (nativeOnClick/nativeStart -> Java runOffMain -> nativeRunTask).
 const TASK_RESTORE: i32 = 1;
@@ -35,6 +54,11 @@ const TASK_SET_FRONT: i32 = 6;
 const TASK_END_FRONT: i32 = 7;
 const TASK_CREATE_NOTE: i32 = 8;
 const TASK_LOGOUT: i32 = 9;
+const TASK_CREATE_MEMBER: i32 = 10;
+const TASK_UPDATE_MEMBER: i32 = 11;
+const TASK_DELETE_MEMBER: i32 = 12;
+const TASK_UPDATE_NOTE: i32 = 13;
+const TASK_DELETE_NOTE: i32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Screen {
@@ -52,9 +76,30 @@ enum Task {
     LoadMembers,
     LoadFront,
     LoadNotes,
-    SetFront { member_id: String },
+    SetFrontDetailed {
+        member_ids: Vec<String>,
+        tiers: BTreeMap<String, String>,
+        note: String,
+    },
     EndFront,
     CreateNote { content: String },
+    CreateMember { name: String },
+    UpdateMember {
+        id: String,
+        name: String,
+        tags: Vec<String>,
+        pronouns: String,
+        role: String,
+    },
+    DeleteMember { id: String },
+    UpdateNote {
+        id: String,
+        content: String,
+        title: Option<String>,
+        category: Option<String>,
+        is_pinned: Option<bool>,
+    },
+    DeleteNote { id: String },
     Logout,
 }
 
@@ -68,9 +113,28 @@ struct State {
     status: String,
     status_is_error: bool,
     activity: usize,
+    // Applied local search text (client-side filter over `members`).
+    search_query: String,
+    search_just_cleared: bool,
+    pinned_note_id: Option<String>,
+    editing_member_id: Option<String>,
+    editing_note_id: Option<String>,
+    pending_delete_member: Option<String>,
+    front_draft_selected: Vec<String>,
+    front_draft_tiers: BTreeMap<String, String>,
+    clear_new_member: bool,
+    clear_note_create: bool,
     email_edit: usize,
     password_edit: usize,
     note_edit: usize,
+    new_member_edit: usize,
+    member_edit_name: usize,
+    member_edit_tags: usize,
+    member_edit_pronouns: usize,
+    member_edit_role: usize,
+    search_edit: usize,
+    front_note_edit: usize,
+    note_content_edit: usize,
     pending: Option<Task>,
 }
 
@@ -114,6 +178,65 @@ fn set_status(st: &mut State, msg: impl Into<String>, is_error: bool) {
     st.status_is_error = is_error;
 }
 
+fn clear_global(env: JniEnv, slot: &mut usize) {
+    if *slot != 0 {
+        delete_global_ref(env, as_obj(*slot));
+        *slot = 0;
+    }
+}
+
+/// Draft selection/tiers default to the current front whenever it (re)loads.
+fn reset_front_draft(st: &mut State) {
+    match &st.front {
+        Some(front) => {
+            st.front_draft_selected = front.member_ids.clone();
+            st.front_draft_tiers = front.tiers.clone();
+        }
+        None => {
+            st.front_draft_selected.clear();
+            st.front_draft_tiers.clear();
+        }
+    }
+}
+
+fn draft_tier(st: &State, member_id: &str) -> String {
+    st.front_draft_tiers
+        .get(member_id)
+        .cloned()
+        .unwrap_or_else(|| "primary".to_string())
+}
+
+fn next_tier(current: &str) -> String {
+    let idx = TIERS.iter().position(|t| *t == current).unwrap_or(0);
+    TIERS[(idx + 1) % TIERS.len()].to_string()
+}
+
+fn note_is_pinned(st: &State, note: &NoteItem) -> bool {
+    note.is_pinned || st.pinned_note_id.as_deref() == Some(note.id.as_str())
+}
+
+/// Client-side member filter: case-insensitive contains over name, pronouns,
+/// role and tags of the already-loaded list (no extra API call).
+fn matches_query(member: &Member, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    member.name.to_lowercase().contains(&q)
+        || member.pronouns.to_lowercase().contains(&q)
+        || member.role.to_lowercase().contains(&q)
+        || member.tags.iter().any(|t| t.to_lowercase().contains(&q))
+}
+
+/// Edit-form tags are a single comma-separated field.
+fn parse_tags_input(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Rendering (main thread only)
 // ---------------------------------------------------------------------------
@@ -127,6 +250,35 @@ fn replace_global(env: JniEnv, slot: &mut usize, obj: JObj) {
     } else {
         as_usize(global_ref(env, obj))
     };
+}
+
+/// Reads and releases a field global from the previous render. `None` means
+/// the field did not exist (edit forms then prefill from the stored record);
+/// `Some("")` means the user cleared it and that must be preserved.
+fn take_edit(env: JniEnv, slot: &mut usize) -> Option<String> {
+    let old = std::mem::take(slot);
+    if old == 0 {
+        None
+    } else {
+        let text = ui::get_edit_text(env, as_obj(old));
+        delete_global_ref(env, as_obj(old));
+        Some(text)
+    }
+}
+
+/// Text preserved across rebuilds for every form field on screen.
+struct FormPresets {
+    email: String,
+    password: String,
+    note_create: String,
+    search: String,
+    new_member: String,
+    member_name: Option<String>,
+    member_tags: Option<String>,
+    member_pronouns: Option<String>,
+    member_role: Option<String>,
+    front_note: Option<String>,
+    note_content: Option<String>,
 }
 
 fn add_text(env: JniEnv, parent: JObj, ctx: JObj, text: &str, size: f32, color: i32) {
@@ -173,42 +325,46 @@ fn render(env: JniEnv) {
     // Reset per-render field globals; render_* re-registers what it creates.
     // Typed text is preserved across rebuilds (a worker finishing can
     // re-render while the user is mid-typing).
-    let old_email = std::mem::take(&mut st.email_edit);
-    let old_password = std::mem::take(&mut st.password_edit);
-    let old_note = std::mem::take(&mut st.note_edit);
-    let email_preset = if old_email != 0 {
-        ui::get_edit_text(env, as_obj(old_email))
-    } else {
-        String::new()
+    let presets = FormPresets {
+        email: take_edit(env, &mut st.email_edit).unwrap_or_default(),
+        password: take_edit(env, &mut st.password_edit).unwrap_or_default(),
+        note_create: take_edit(env, &mut st.note_edit).unwrap_or_default(),
+        search: take_edit(env, &mut st.search_edit).unwrap_or_default(),
+        new_member: take_edit(env, &mut st.new_member_edit).unwrap_or_default(),
+        member_name: take_edit(env, &mut st.member_edit_name),
+        member_tags: take_edit(env, &mut st.member_edit_tags),
+        member_pronouns: take_edit(env, &mut st.member_edit_pronouns),
+        member_role: take_edit(env, &mut st.member_edit_role),
+        front_note: take_edit(env, &mut st.front_note_edit),
+        note_content: take_edit(env, &mut st.note_content_edit),
     };
-    let password_preset = if old_password != 0 {
-        ui::get_edit_text(env, as_obj(old_password))
+    let presets = if st.search_just_cleared {
+        st.search_just_cleared = false;
+        FormPresets { search: String::new(), ..presets }
     } else {
-        String::new()
+        presets
     };
-    let note_preset = if old_note != 0 {
-        ui::get_edit_text(env, as_obj(old_note))
+    let presets = if st.clear_new_member {
+        st.clear_new_member = false;
+        FormPresets { new_member: String::new(), ..presets }
     } else {
-        String::new()
+        presets
     };
-    if old_email != 0 {
-        delete_global_ref(env, as_obj(old_email));
-    }
-    if old_password != 0 {
-        delete_global_ref(env, as_obj(old_password));
-    }
-    if old_note != 0 {
-        delete_global_ref(env, as_obj(old_note));
-    }
+    let presets = if st.clear_note_create {
+        st.clear_note_create = false;
+        FormPresets { note_create: String::new(), ..presets }
+    } else {
+        presets
+    };
 
     match st.screen {
         Screen::Loading => {
             add_text(env, body, ctx, "Carregando…", 16.0, ui::TEXT);
         }
-        Screen::Login => render_login(env, &mut st, body, ctx, &email_preset, &password_preset),
-        Screen::Members => render_members(env, &mut st, body, ctx),
-        Screen::Front => render_front(env, &mut st, body, ctx),
-        Screen::Notes => render_notes(env, &mut st, body, ctx, &note_preset),
+        Screen::Login => render_login(env, &mut st, body, ctx, &presets.email, &presets.password),
+        Screen::Members => render_members(env, &mut st, body, ctx, &presets),
+        Screen::Front => render_front(env, &mut st, body, ctx, &presets),
+        Screen::Notes => render_notes(env, &mut st, body, ctx, &presets),
     }
 
     ui::add_view(env, scroll, body);
@@ -277,31 +433,176 @@ fn members_header(env: JniEnv, body: JObj, ctx: JObj, title: &str) {
     }
 }
 
-fn render_members(env: JniEnv, st: &mut State, body: JObj, ctx: JObj) {
-    members_header(env, body, ctx, &format!("Membros ({})", st.members.len()));
-    if st.members.is_empty() {
+fn add_field(
+    env: JniEnv,
+    parent: JObj,
+    ctx: JObj,
+    hint: &str,
+    input_type: i32,
+    preset: &str,
+    slot: &mut usize,
+) {
+    if let Some(edit) = ui::edit_text(env, ctx, hint, input_type) {
+        if !preset.is_empty() {
+            ui::set_text(env, edit, preset);
+        }
+        replace_global(env, slot, edit);
+        ui::add_view(env, parent, edit);
+    }
+}
+
+fn add_button_row(env: JniEnv, parent: JObj, ctx: JObj, buttons: &[(&str, i32)]) {
+    if let Some(row) = ui::linear_layout(env, ctx) {
+        ui::set_orientation_horizontal(env, row);
+        ui::set_padding(env, row, 0, 6, 0, 6);
+        for (label, id) in buttons {
+            if let Some(btn) = ui::button(env, ctx, label, *id) {
+                ui::add_view(env, row, btn);
+            }
+        }
+        ui::add_view(env, parent, row);
+    }
+}
+
+fn render_members(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &FormPresets) {
+    let query = st.search_query.clone();
+    let total = st.members.len();
+    let filtered_count = st
+        .members
+        .iter()
+        .filter(|m| matches_query(m, &query))
+        .count();
+    let title = if query.trim().is_empty() {
+        format!("Membros ({total})")
+    } else {
+        format!("Membros ({filtered_count} de {total})")
+    };
+    members_header(env, body, ctx, &title);
+
+    // Local search: filters the already-loaded list, no API call.
+    add_field(
+        env,
+        body,
+        ctx,
+        "Buscar por nome, tag ou papel…",
+        ui::INPUT_TEXT_MULTILINE,
+        &presets.search,
+        &mut st.search_edit,
+    );
+    add_button_row(
+        env,
+        body,
+        ctx,
+        &[
+            ("Buscar", CLICK_SEARCH_APPLY),
+            ("Limpar", CLICK_SEARCH_CLEAR),
+        ],
+    );
+
+    // Create (name only; the server defaults the remaining fields).
+    add_field(
+        env,
+        body,
+        ctx,
+        "Nome do novo membro",
+        ui::INPUT_TEXT_MULTILINE,
+        &presets.new_member,
+        &mut st.new_member_edit,
+    );
+    if let Some(btn) = ui::button(env, ctx, "Criar membro", CLICK_MEMBER_CREATE) {
+        ui::add_view(env, body, btn);
+    }
+
+    // Edit form for the member chosen with "Editar".
+    let editing = st
+        .editing_member_id
+        .as_ref()
+        .and_then(|id| st.members.iter().find(|m| &m.id == id).cloned());
+    if st.editing_member_id.is_some() && editing.is_none() {
+        st.editing_member_id = None;
+    }
+    if let Some(member) = &editing {
+        add_text(env, body, ctx, "Editar membro", 16.0, ui::TEXT);
+        let name_preset = presets
+            .member_name
+            .clone()
+            .unwrap_or_else(|| member.name.clone());
+        let tags_preset = presets
+            .member_tags
+            .clone()
+            .unwrap_or_else(|| member.tags.join(", "));
+        let pronouns_preset = presets
+            .member_pronouns
+            .clone()
+            .unwrap_or_else(|| member.pronouns.clone());
+        let role_preset = presets
+            .member_role
+            .clone()
+            .unwrap_or_else(|| member.role.clone());
+        add_field(env, body, ctx, "Nome", ui::INPUT_TEXT_MULTILINE, &name_preset, &mut st.member_edit_name);
+        add_field(env, body, ctx, "Tags (separadas por vírgula)", ui::INPUT_TEXT_MULTILINE, &tags_preset, &mut st.member_edit_tags);
+        add_field(env, body, ctx, "Pronomes", ui::INPUT_TEXT_MULTILINE, &pronouns_preset, &mut st.member_edit_pronouns);
+        add_field(env, body, ctx, "Papel", ui::INPUT_TEXT_MULTILINE, &role_preset, &mut st.member_edit_role);
+        add_button_row(
+            env,
+            body,
+            ctx,
+            &[
+                ("Salvar membro", CLICK_MEMBER_EDIT_SAVE),
+                ("Cancelar", CLICK_MEMBER_EDIT_CANCEL),
+            ],
+        );
+    }
+
+    if total == 0 {
         add_text(env, body, ctx, "Nenhum membro encontrado no QA2.", 14.0, ui::MUTED);
         return;
     }
-    for member in st.members.clone() {
+    if filtered_count == 0 {
+        add_text(env, body, ctx, "Nenhum membro corresponde à busca.", 14.0, ui::MUTED);
+        return;
+    }
+    for (idx, member) in st.members.clone().iter().enumerate() {
+        if !matches_query(member, &query) {
+            continue;
+        }
         if let Some(card) = ui::linear_layout(env, ctx) {
             ui::set_orientation_vertical(env, card);
             ui::set_padding(env, card, 0, 10, 0, 10);
             add_text(env, card, ctx, &member.name, 17.0, ui::TEXT);
             let mut sub = String::new();
-            if !member.pronouns.is_empty() {
-                sub.push_str(&member.pronouns);
+            for part in [member.pronouns.as_str(), member.role.as_str()] {
+                if !part.is_empty() {
+                    if !sub.is_empty() {
+                        sub.push_str(" · ");
+                    }
+                    sub.push_str(part);
+                }
             }
-            if !member.role.is_empty() {
+            if !member.tags.is_empty() {
                 if !sub.is_empty() {
                     sub.push_str(" · ");
                 }
-                sub.push_str(&member.role);
+                sub.push_str(&member.tags.join(", "));
             }
             if sub.is_empty() {
                 sub = format!("id {}", member.id);
             }
             add_text(env, card, ctx, &sub, 13.0, ui::MUTED);
+            let delete_label = if st.pending_delete_member.as_deref() == Some(member.id.as_str()) {
+                "Confirmar exclusão"
+            } else {
+                "Excluir"
+            };
+            add_button_row(
+                env,
+                card,
+                ctx,
+                &[
+                    ("Editar", CLICK_MEMBER_EDIT_BASE + idx as i32),
+                    (delete_label, CLICK_MEMBER_DELETE_BASE + idx as i32),
+                ],
+            );
             ui::add_view(env, body, card);
         }
     }
@@ -315,14 +616,22 @@ fn member_name(st: &State, id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-fn render_front(env: JniEnv, st: &mut State, body: JObj, ctx: JObj) {
+fn render_front(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &FormPresets) {
     members_header(env, body, ctx, "Frente atual");
-    match &st.front {
+    let front = st.front.clone();
+    match &front {
         Some(front) => {
             let names: Vec<String> = front
                 .member_ids
                 .iter()
-                .map(|id| member_name(st, id))
+                .map(|id| {
+                    let tier = front
+                        .tiers
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| "primary".to_string());
+                    format!("{} ({tier})", member_name(st, id))
+                })
                 .collect();
             add_text(env, body, ctx, &names.join(", "), 18.0, ui::ACCENT);
             if !front.note.is_empty() {
@@ -346,34 +655,78 @@ fn render_front(env: JniEnv, st: &mut State, body: JObj, ctx: JObj) {
             add_text(env, body, ctx, "Nenhuma frente ativa.", 14.0, ui::MUTED);
         }
     }
-    add_text(env, body, ctx, "Definir frente (primário):", 16.0, ui::TEXT);
+
+    add_text(env, body, ctx, "Nota da frente:", 16.0, ui::TEXT);
+    let note_fallback = front
+        .as_ref()
+        .map(|f| f.note.clone())
+        .unwrap_or_default();
+    let note_preset = presets.front_note.clone().unwrap_or(note_fallback);
+    if let Some(edit) = ui::edit_text(env, ctx, "Texto da frente (opcional)…", ui::INPUT_TEXT_MULTILINE) {
+        ui::edit_set_min_lines(env, edit, 2);
+        if !note_preset.is_empty() {
+            ui::set_text(env, edit, &note_preset);
+        }
+        let slot = &mut st.front_note_edit;
+        replace_global(env, slot, edit);
+        ui::add_view(env, body, edit);
+    }
+
+    add_text(env, body, ctx, "Membros da frente:", 16.0, ui::TEXT);
+    add_text(
+        env,
+        body,
+        ctx,
+        "Toque em ＋ Frente para incluir o membro; Tier alterna primário → cofront → coconscious → background → guest. Depois toque em Salvar frente.",
+        12.0,
+        ui::MUTED,
+    );
+    let selected = st.front_draft_selected.clone();
+    let draft_tiers = st.front_draft_tiers.clone();
     for (idx, member) in st.members.clone().iter().enumerate() {
         if let Some(row) = ui::linear_layout(env, ctx) {
             ui::set_orientation_horizontal(env, row);
             ui::set_padding(env, row, 0, 8, 0, 8);
             if let Some(label) = ui::text_view(env, ctx, &member.name, 15.0, ui::TEXT) {
-                ui::set_padding(env, label, 0, 0, 24, 0);
+                ui::set_padding(env, label, 0, 0, 16, 0);
                 ui::add_view(env, row, label);
             }
-            if let Some(btn) = ui::button(
-                env,
-                ctx,
-                "Frente",
-                CLICK_SET_FRONT_BASE + idx as i32,
-            ) {
+            let toggle_label = if selected.iter().any(|id| id == &member.id) {
+                "✓ Frente"
+            } else {
+                "＋ Frente"
+            };
+            if let Some(btn) =
+                ui::button(env, ctx, toggle_label, CLICK_FRONT_SELECT_BASE + idx as i32)
+            {
+                ui::add_view(env, row, btn);
+            }
+            let tier_label = format!(
+                "Tier: {}",
+                draft_tiers
+                    .get(&member.id)
+                    .map(String::as_str)
+                    .unwrap_or("primary")
+            );
+            if let Some(btn) =
+                ui::button(env, ctx, &tier_label, CLICK_FRONT_TIER_BASE + idx as i32)
+            {
                 ui::add_view(env, row, btn);
             }
             ui::add_view(env, body, row);
         }
     }
+    if let Some(btn) = ui::button(env, ctx, "Salvar frente", CLICK_FRONT_SAVE) {
+        ui::add_view(env, body, btn);
+    }
 }
 
-fn render_notes(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, note_preset: &str) {
+fn render_notes(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &FormPresets) {
     members_header(env, body, ctx, &format!("Notas ({})", st.notes.len()));
     if let Some(edit) = ui::edit_text(env, ctx, "Escreva uma nota…", ui::INPUT_TEXT_MULTILINE) {
         ui::edit_set_min_lines(env, edit, 3);
-        if !note_preset.is_empty() {
-            ui::set_text(env, edit, note_preset);
+        if !presets.note_create.is_empty() {
+            ui::set_text(env, edit, &presets.note_create);
         }
         let slot = &mut st.note_edit;
         replace_global(env, slot, edit);
@@ -382,14 +735,53 @@ fn render_notes(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, note_preset:
     if let Some(btn) = ui::button(env, ctx, "Salvar nota", CLICK_NOTE_SAVE) {
         ui::add_view(env, body, btn);
     }
+
+    // Inline editor for the note chosen with "Editar" (content only; the
+    // stored title/category are resent untouched on save).
+    let editing = st
+        .editing_note_id
+        .as_ref()
+        .and_then(|id| st.notes.iter().find(|n| &n.id == id).cloned());
+    if st.editing_note_id.is_some() && editing.is_none() {
+        st.editing_note_id = None;
+    }
+    if let Some(note) = &editing {
+        add_text(env, body, ctx, "Editar nota", 16.0, ui::TEXT);
+        let content_preset = presets
+            .note_content
+            .clone()
+            .unwrap_or_else(|| note.content.clone());
+        if let Some(edit) =
+            ui::edit_text(env, ctx, "Conteúdo da nota…", ui::INPUT_TEXT_MULTILINE)
+        {
+            ui::edit_set_min_lines(env, edit, 3);
+            if !content_preset.is_empty() {
+                ui::set_text(env, edit, &content_preset);
+            }
+            let slot = &mut st.note_content_edit;
+            replace_global(env, slot, edit);
+            ui::add_view(env, body, edit);
+        }
+        add_button_row(
+            env,
+            body,
+            ctx,
+            &[
+                ("Salvar edição", CLICK_NOTE_EDIT_SAVE),
+                ("Cancelar", CLICK_NOTE_EDIT_CANCEL),
+            ],
+        );
+    }
+
     if st.notes.is_empty() {
         add_text(env, body, ctx, "Nenhuma nota no QA2.", 14.0, ui::MUTED);
         return;
     }
-    for note in st.notes.clone() {
+    for (idx, note) in st.notes.clone().iter().enumerate() {
         if let Some(card) = ui::linear_layout(env, ctx) {
             ui::set_orientation_vertical(env, card);
             ui::set_padding(env, card, 0, 10, 0, 10);
+            let pinned = note_is_pinned(st, note);
             let heading = if !note.title.is_empty() {
                 note.title.clone()
             } else {
@@ -399,11 +791,34 @@ fn render_notes(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, note_preset:
                 }
                 snippet
             };
+            let heading = if pinned {
+                format!("Fixada · {heading}")
+            } else {
+                heading
+            };
             add_text(env, card, ctx, &heading, 15.0, ui::TEXT);
-            if !note.category.is_empty() || !note.created_at.is_empty() {
-                let sub = format!("{} {}", note.category, note.created_at).trim().to_string();
+            let date = if !note.updated_at.is_empty() {
+                &note.updated_at
+            } else {
+                &note.created_at
+            };
+            if !note.category.is_empty() || !date.is_empty() {
+                let sub = format!("{} {}", note.category, date).trim().to_string();
                 add_text(env, card, ctx, &sub, 12.0, ui::MUTED);
             }
+            add_button_row(
+                env,
+                card,
+                ctx,
+                &[
+                    ("Editar", CLICK_NOTE_EDIT_BASE + idx as i32),
+                    (
+                        if pinned { "Desafixar" } else { "Fixar" },
+                        CLICK_NOTE_PIN_BASE + idx as i32,
+                    ),
+                    ("Excluir", CLICK_NOTE_DELETE_BASE + idx as i32),
+                ],
+            );
             ui::add_view(env, body, card);
         }
     }
@@ -509,16 +924,245 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeOnClick(
             set_status(&mut st, "Salvando nota…", false);
             (Task::CreateNote { content }, TASK_CREATE_NOTE)
         }
-        id if id >= CLICK_SET_FRONT_BASE => {
-            let idx = (id - CLICK_SET_FRONT_BASE) as usize;
-            match st.members.get(idx) {
-                Some(member) => {
-                    let member_id = member.id.clone();
-                    set_status(&mut st, "Definindo frente…", false);
-                    (Task::SetFront { member_id }, TASK_SET_FRONT)
-                }
-                None => return,
+        CLICK_MEMBER_CREATE => {
+            let name = ui::get_edit_text(env, as_obj(st.new_member_edit)).trim().to_string();
+            if name.is_empty() {
+                set_status(&mut st, "Informe o nome do novo membro.", true);
+                drop(st);
+                render(env);
+                return;
             }
+            set_status(&mut st, "Criando membro…", false);
+            (Task::CreateMember { name }, TASK_CREATE_MEMBER)
+        }
+        CLICK_MEMBER_EDIT_SAVE => {
+            let Some(id) = st.editing_member_id.clone() else {
+                return;
+            };
+            let name = ui::get_edit_text(env, as_obj(st.member_edit_name)).trim().to_string();
+            if name.is_empty() {
+                set_status(&mut st, "Informe o nome do membro.", true);
+                drop(st);
+                render(env);
+                return;
+            }
+            let tags = parse_tags_input(&ui::get_edit_text(env, as_obj(st.member_edit_tags)));
+            let pronouns = ui::get_edit_text(env, as_obj(st.member_edit_pronouns)).trim().to_string();
+            let role = ui::get_edit_text(env, as_obj(st.member_edit_role)).trim().to_string();
+            set_status(&mut st, "Salvando membro…", false);
+            (
+                Task::UpdateMember { id, name, tags, pronouns, role },
+                TASK_UPDATE_MEMBER,
+            )
+        }
+        CLICK_MEMBER_EDIT_CANCEL => {
+            st.editing_member_id = None;
+            clear_global(env, &mut st.member_edit_name);
+            clear_global(env, &mut st.member_edit_tags);
+            clear_global(env, &mut st.member_edit_pronouns);
+            clear_global(env, &mut st.member_edit_role);
+            set_status(&mut st, "Edição cancelada.", false);
+            drop(st);
+            render(env);
+            return;
+        }
+        CLICK_SEARCH_APPLY => {
+            st.search_query = ui::get_edit_text(env, as_obj(st.search_edit)).trim().to_string();
+            drop(st);
+            render(env);
+            return;
+        }
+        CLICK_SEARCH_CLEAR => {
+            st.search_query = String::new();
+            st.search_just_cleared = true;
+            drop(st);
+            render(env);
+            return;
+        }
+        CLICK_FRONT_SAVE => {
+            if st.front_draft_selected.is_empty() {
+                set_status(&mut st, "Selecione ao menos um membro para a frente.", true);
+                drop(st);
+                render(env);
+                return;
+            }
+            let member_ids = st.front_draft_selected.clone();
+            let tiers: BTreeMap<String, String> = member_ids
+                .iter()
+                .map(|id| (id.clone(), draft_tier(&st, id)))
+                .collect();
+            let note = ui::get_edit_text(env, as_obj(st.front_note_edit));
+            set_status(&mut st, "Salvando frente…", false);
+            (
+                Task::SetFrontDetailed { member_ids, tiers, note },
+                TASK_SET_FRONT,
+            )
+        }
+        CLICK_NOTE_EDIT_SAVE => {
+            let Some(id) = st.editing_note_id.clone() else {
+                return;
+            };
+            let content = ui::get_edit_text(env, as_obj(st.note_content_edit)).trim().to_string();
+            if content.is_empty() {
+                set_status(&mut st, "Escreva o conteúdo da nota.", true);
+                drop(st);
+                render(env);
+                return;
+            }
+            let (title, category) = st
+                .notes
+                .iter()
+                .find(|n| n.id == id)
+                .map(|n| {
+                    (
+                        if n.title.is_empty() { None } else { Some(n.title.clone()) },
+                        if n.category.is_empty() { None } else { Some(n.category.clone()) },
+                    )
+                })
+                .unwrap_or((None, None));
+            set_status(&mut st, "Salvando nota…", false);
+            (
+                Task::UpdateNote { id, content, title, category, is_pinned: None },
+                TASK_UPDATE_NOTE,
+            )
+        }
+        CLICK_NOTE_EDIT_CANCEL => {
+            st.editing_note_id = None;
+            clear_global(env, &mut st.note_content_edit);
+            set_status(&mut st, "Edição cancelada.", false);
+            drop(st);
+            render(env);
+            return;
+        }
+        id if id >= CLICK_FRONT_SELECT_BASE && id < CLICK_FRONT_TIER_BASE => {
+            let idx = (id - CLICK_FRONT_SELECT_BASE) as usize;
+            let Some(member) = st.members.get(idx) else {
+                return;
+            };
+            let member_id = member.id.clone();
+            if let Some(pos) = st.front_draft_selected.iter().position(|m| m == &member_id) {
+                st.front_draft_selected.remove(pos);
+                st.front_draft_tiers.remove(&member_id);
+            } else {
+                // First pick leads as primary; later co-fronters start as cofront.
+                let tier = if st.front_draft_selected.is_empty() {
+                    "primary"
+                } else {
+                    "cofront"
+                };
+                st.front_draft_selected.push(member_id.clone());
+                st.front_draft_tiers.insert(member_id, tier.to_string());
+            }
+            drop(st);
+            render(env);
+            return;
+        }
+        id if id >= CLICK_FRONT_TIER_BASE && id < CLICK_MEMBER_EDIT_BASE => {
+            let idx = (id - CLICK_FRONT_TIER_BASE) as usize;
+            let Some(member) = st.members.get(idx) else {
+                return;
+            };
+            let member_id = member.id.clone();
+            let current = draft_tier(&st, &member_id);
+            st.front_draft_tiers.insert(member_id, next_tier(&current));
+            drop(st);
+            render(env);
+            return;
+        }
+        id if id >= CLICK_MEMBER_EDIT_BASE && id < CLICK_MEMBER_DELETE_BASE => {
+            let idx = (id - CLICK_MEMBER_EDIT_BASE) as usize;
+            let Some((member_id, name)) = st
+                .members
+                .get(idx)
+                .map(|m| (m.id.clone(), m.name.clone()))
+            else {
+                return;
+            };
+            st.editing_member_id = Some(member_id);
+            clear_global(env, &mut st.member_edit_name);
+            clear_global(env, &mut st.member_edit_tags);
+            clear_global(env, &mut st.member_edit_pronouns);
+            clear_global(env, &mut st.member_edit_role);
+            set_status(&mut st, format!("Editando {name}."), false);
+            drop(st);
+            render(env);
+            return;
+        }
+        id if id >= CLICK_MEMBER_DELETE_BASE && id < CLICK_NOTE_EDIT_BASE => {
+            let idx = (id - CLICK_MEMBER_DELETE_BASE) as usize;
+            let Some((member_id, name)) = st
+                .members
+                .get(idx)
+                .map(|m| (m.id.clone(), m.name.clone()))
+            else {
+                return;
+            };
+            if st.pending_delete_member.as_deref() == Some(member_id.as_str()) {
+                st.pending_delete_member = None;
+                set_status(&mut st, "Excluindo membro…", false);
+                (Task::DeleteMember { id: member_id }, TASK_DELETE_MEMBER)
+            } else {
+                st.pending_delete_member = Some(member_id);
+                set_status(
+                    &mut st,
+                    format!("Toque de novo em Confirmar exclusão para apagar {name}."),
+                    false,
+                );
+                drop(st);
+                render(env);
+                return;
+            }
+        }
+        id if id >= CLICK_NOTE_EDIT_BASE && id < CLICK_NOTE_PIN_BASE => {
+            let idx = (id - CLICK_NOTE_EDIT_BASE) as usize;
+            let Some(note) = st.notes.get(idx) else {
+                return;
+            };
+            st.editing_note_id = Some(note.id.clone());
+            clear_global(env, &mut st.note_content_edit);
+            set_status(&mut st, "Editando nota.", false);
+            drop(st);
+            render(env);
+            return;
+        }
+        id if id >= CLICK_NOTE_PIN_BASE && id < CLICK_NOTE_DELETE_BASE => {
+            let idx = (id - CLICK_NOTE_PIN_BASE) as usize;
+            let Some(note) = st.notes.get(idx).cloned() else {
+                return;
+            };
+            let pinned = note_is_pinned(&st, &note);
+            set_status(
+                &mut st,
+                if pinned { "Desafixando nota…" } else { "Fixando nota…" },
+                false,
+            );
+            (
+                Task::UpdateNote {
+                    id: note.id.clone(),
+                    content: note.content.clone(),
+                    title: if note.title.is_empty() {
+                        None
+                    } else {
+                        Some(note.title.clone())
+                    },
+                    category: if note.category.is_empty() {
+                        None
+                    } else {
+                        Some(note.category.clone())
+                    },
+                    is_pinned: Some(!pinned),
+                },
+                TASK_UPDATE_NOTE,
+            )
+        }
+        id if id >= CLICK_NOTE_DELETE_BASE => {
+            let idx = (id - CLICK_NOTE_DELETE_BASE) as usize;
+            let Some(note) = st.notes.get(idx) else {
+                return;
+            };
+            let note_id = note.id.clone();
+            set_status(&mut st, "Excluindo nota…", false);
+            (Task::DeleteNote { id: note_id }, TASK_DELETE_NOTE)
         }
         _ => return,
     };
@@ -555,17 +1199,19 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             match saved.and_then(|cookie| match api::members(&cookie) {
                 Ok(members) => {
                     let front = api::current_front(&cookie).ok().flatten();
-                    let notes = api::notes(&cookie).unwrap_or_default();
-                    Some((cookie, members, front, notes))
+                    let (notes, pinned) = load_notes_pinned(&cookie);
+                    Some((cookie, members, front, notes, pinned))
                 }
                 Err(_) => None,
             }) {
-                Some((cookie, members, front, notes)) => {
+                Some((cookie, members, front, notes, pinned)) => {
                     let mut st = state().lock().expect("state poisoned");
                     st.cookie = Some(cookie);
                     st.members = members;
                     st.front = front;
+                    reset_front_draft(&mut st);
                     st.notes = notes;
+                    st.pinned_note_id = pinned;
                     st.screen = Screen::Members;
                     set_status(&mut st, "Sessão restaurada.", false);
                 }
@@ -584,12 +1230,14 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                     session::save(env, activity, &cookie);
                     let members = api::members(&cookie).unwrap_or_default();
                     let front = api::current_front(&cookie).ok().flatten();
-                    let notes = api::notes(&cookie).unwrap_or_default();
+                    let (notes, pinned) = load_notes_pinned(&cookie);
                     let mut st = state().lock().expect("state poisoned");
                     st.cookie = Some(cookie);
                     st.members = members;
                     st.front = front;
+                    reset_front_draft(&mut st);
                     st.notes = notes;
+                    st.pinned_note_id = pinned;
                     st.screen = Screen::Members;
                     set_status(&mut st, "Bem-vindo(a) ao QA2!", false);
                 }
@@ -613,7 +1261,7 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         st.screen = Screen::Members;
                         set_status(&mut st, "Membros atualizados.", false);
                     }
-                    Err(msg) => fail_to_login(&mut state().lock().expect("state poisoned"), msg),
+                    Err(msg) => fail_to_login(env, activity, &mut state().lock().expect("state poisoned"), msg),
                 }
             }
         }
@@ -627,10 +1275,11 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                     Ok(front) => {
                         let mut st = state().lock().expect("state poisoned");
                         st.front = front;
+                        reset_front_draft(&mut st);
                         st.screen = Screen::Front;
                         set_status(&mut st, "Frente atualizada.", false);
                     }
-                    Err(msg) => fail_to_login(&mut state().lock().expect("state poisoned"), msg),
+                    Err(msg) => fail_to_login(env, activity, &mut state().lock().expect("state poisoned"), msg),
                 }
             }
         }
@@ -642,33 +1291,36 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             if let Some(cookie) = cookie {
                 match api::notes(&cookie) {
                     Ok(notes) => {
+                        let pinned = api::pinned_note_id(&cookie).ok().flatten();
                         let mut st = state().lock().expect("state poisoned");
                         st.notes = notes;
+                        st.pinned_note_id = pinned;
                         st.screen = Screen::Notes;
                         set_status(&mut st, "Notas atualizadas.", false);
                     }
-                    Err(msg) => fail_to_login(&mut state().lock().expect("state poisoned"), msg),
+                    Err(msg) => fail_to_login(env, activity, &mut state().lock().expect("state poisoned"), msg),
                 }
             }
         }
-        Task::SetFront { member_id } => {
+        Task::SetFrontDetailed { member_ids, tiers, note } => {
             let cookie = {
                 let st = state().lock().expect("state poisoned");
                 st.cookie.clone()
             };
             if let Some(cookie) = cookie {
-                match api::set_front(&cookie, &member_id) {
+                match api::set_front_detailed(&cookie, &member_ids, &tiers, &note) {
                     Ok(front) => {
-                        let name = {
+                        let names: Vec<String> = {
                             let st = state().lock().expect("state poisoned");
-                            member_name(&st, &member_id)
+                            member_ids.iter().map(|id| member_name(&st, id)).collect()
                         };
                         let mut st = state().lock().expect("state poisoned");
                         st.front = Some(front);
+                        reset_front_draft(&mut st);
                         st.screen = Screen::Front;
-                        set_status(&mut st, format!("Frente definida: {name}"), false);
+                        set_status(&mut st, format!("Frente salva: {}", names.join(", ")), false);
                     }
-                    Err(msg) => fail_show(&mut state().lock().expect("state poisoned"), Screen::Front, msg),
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, msg),
                 }
             }
         }
@@ -683,10 +1335,11 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         let front = api::current_front(&cookie).ok().flatten();
                         let mut st = state().lock().expect("state poisoned");
                         st.front = front;
+                        reset_front_draft(&mut st);
                         st.screen = Screen::Front;
                         set_status(&mut st, "Frente encerrada.", false);
                     }
-                    Err(msg) => fail_show(&mut state().lock().expect("state poisoned"), Screen::Front, msg),
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, msg),
                 }
             }
         }
@@ -698,13 +1351,135 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             if let Some(cookie) = cookie {
                 match api::create_note(&cookie, &content) {
                     Ok(()) => {
-                        let notes = api::notes(&cookie).unwrap_or_default();
+                        let (notes, pinned) = load_notes_pinned(&cookie);
                         let mut st = state().lock().expect("state poisoned");
                         st.notes = notes;
+                        st.pinned_note_id = pinned;
+                        st.clear_note_create = true;
                         st.screen = Screen::Notes;
                         set_status(&mut st, "Nota salva.", false);
                     }
-                    Err(msg) => fail_show(&mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                }
+            }
+        }
+        Task::CreateMember { name } => {
+            let cookie = {
+                let st = state().lock().expect("state poisoned");
+                st.cookie.clone()
+            };
+            if let Some(cookie) = cookie {
+                match api::create_member(&cookie, &name) {
+                    Ok(()) => {
+                        let members = api::members(&cookie).unwrap_or_default();
+                        let mut st = state().lock().expect("state poisoned");
+                        st.members = members;
+                        st.clear_new_member = true;
+                        st.screen = Screen::Members;
+                        set_status(&mut st, format!("Membro criado: {name}"), false);
+                    }
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                }
+            }
+        }
+        Task::UpdateMember { id, name, tags, pronouns, role } => {
+            let cookie = {
+                let st = state().lock().expect("state poisoned");
+                st.cookie.clone()
+            };
+            if let Some(cookie) = cookie {
+                match api::update_member(&cookie, &id, &name, &tags, &pronouns, &role) {
+                    Ok(()) => {
+                        let members = api::members(&cookie).unwrap_or_default();
+                        let mut st = state().lock().expect("state poisoned");
+                        st.members = members;
+                        st.editing_member_id = None;
+                        st.screen = Screen::Members;
+                        set_status(&mut st, format!("Membro atualizado: {name}"), false);
+                    }
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                }
+            }
+        }
+        Task::DeleteMember { id } => {
+            let cookie = {
+                let st = state().lock().expect("state poisoned");
+                st.cookie.clone()
+            };
+            if let Some(cookie) = cookie {
+                let name = {
+                    let st = state().lock().expect("state poisoned");
+                    member_name(&st, &id)
+                };
+                match api::delete_member(&cookie, &id) {
+                    Ok(()) => {
+                        let members = api::members(&cookie).unwrap_or_default();
+                        let mut st = state().lock().expect("state poisoned");
+                        st.members = members;
+                        st.pending_delete_member = None;
+                        if st.editing_member_id.as_deref() == Some(id.as_str()) {
+                            st.editing_member_id = None;
+                        }
+                        st.screen = Screen::Members;
+                        set_status(&mut st, format!("Membro excluído: {name}"), false);
+                    }
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                }
+            }
+        }
+        Task::UpdateNote { id, content, title, category, is_pinned } => {
+            let cookie = {
+                let st = state().lock().expect("state poisoned");
+                st.cookie.clone()
+            };
+            if let Some(cookie) = cookie {
+                match api::update_note(
+                    &cookie,
+                    &id,
+                    &content,
+                    title.as_deref(),
+                    category.as_deref(),
+                    is_pinned,
+                ) {
+                    Ok(()) => {
+                        let (notes, pinned) = load_notes_pinned(&cookie);
+                        let mut st = state().lock().expect("state poisoned");
+                        st.notes = notes;
+                        st.pinned_note_id = pinned;
+                        if st.editing_note_id.as_deref() == Some(id.as_str()) {
+                            st.editing_note_id = None;
+                        }
+                        st.screen = Screen::Notes;
+                        let msg = match is_pinned {
+                            Some(true) => "Nota fixada.",
+                            Some(false) => "Nota desafixada.",
+                            None => "Nota atualizada.",
+                        };
+                        set_status(&mut st, msg, false);
+                    }
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                }
+            }
+        }
+        Task::DeleteNote { id } => {
+            let cookie = {
+                let st = state().lock().expect("state poisoned");
+                st.cookie.clone()
+            };
+            if let Some(cookie) = cookie {
+                match api::delete_note(&cookie, &id) {
+                    Ok(()) => {
+                        let (notes, pinned) = load_notes_pinned(&cookie);
+                        let mut st = state().lock().expect("state poisoned");
+                        st.notes = notes;
+                        st.pinned_note_id = pinned;
+                        if st.editing_note_id.as_deref() == Some(id.as_str()) {
+                            st.editing_note_id = None;
+                        }
+                        st.screen = Screen::Notes;
+                        set_status(&mut st, "Nota excluída.", false);
+                    }
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
                 }
             }
         }
@@ -721,7 +1496,13 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             st.cookie = None;
             st.members.clear();
             st.front = None;
+            reset_front_draft(&mut st);
             st.notes.clear();
+            st.pinned_note_id = None;
+            st.search_query = String::new();
+            st.editing_member_id = None;
+            st.editing_note_id = None;
+            st.pending_delete_member = None;
             st.screen = Screen::Login;
             set_status(&mut st, "Você saiu.", false);
         }
@@ -730,18 +1511,28 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
     post_to_ui(env);
 }
 
-fn fail_to_login(st: &mut State, msg: String) {
+fn load_notes_pinned(cookie: &str) -> (Vec<NoteItem>, Option<String>) {
+    let notes = api::notes(cookie).unwrap_or_default();
+    let pinned = api::pinned_note_id(cookie).ok().flatten();
+    (notes, pinned)
+}
+
+fn fail_to_login(env: JniEnv, activity: JObj, st: &mut State, msg: String) {
     if msg.contains("401") || msg.contains("expirada") {
         st.cookie = None;
+        // A dead session must not survive in the secure store either,
+        // or the next launch would try to restore it again.
+        session::clear(env, activity);
     }
     st.screen = Screen::Login;
     set_status(st, msg, true);
 }
 
-fn fail_show(st: &mut State, screen: Screen, msg: String) {
+fn fail_show(env: JniEnv, activity: JObj, st: &mut State, screen: Screen, msg: String) {
     if msg.contains("401") || msg.contains("expirada") {
         st.screen = Screen::Login;
         st.cookie = None;
+        session::clear(env, activity);
     } else {
         st.screen = screen;
     }

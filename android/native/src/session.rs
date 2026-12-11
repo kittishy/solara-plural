@@ -10,15 +10,16 @@ pub fn save(env: JniEnv, activity: JObj, cookie_pair: &str) -> bool {
     let Some(class) = find_class(env, STORE_CLASS) else {
         return false;
     };
-    let Some(id) = get_static_method_id(env, class, "save", "(Landroid/content/Context;Ljava/lang/String;)V") else {
+    let Some(id) = get_static_method_id(env, class, "save", "(Landroid/content/Context;Ljava/lang/String;)Z") else {
         return false;
     };
     let value = string_to_jstring(env, cookie_pair);
     if value.is_null() {
         return false;
     }
-    call_static_void_ctx_string(env, class, id, activity, value);
-    true
+    // Include the synchronous commit result: a failed write must not be
+    // reported as a persisted session.
+    call_static_bool_ctx_string(env, class, id, activity, value)
 }
 
 pub fn load(env: JniEnv, activity: JObj) -> Option<String> {

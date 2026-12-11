@@ -4,8 +4,14 @@
 //! securely (see `session.rs`). Parsing is tolerant about the camelCase /
 //! snake_case field spellings the server emits across endpoints.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::io::Read;
 use std::time::Duration;
+
+/// Hard cap on any response body: list/detail payloads are far below this,
+/// and an unbounded read could OOM the process (release uses panic=abort).
+const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
 
 pub const BASE_URL: &str = "https://solara-rust-db-qa2.vercel.app";
 pub const COOKIE_NAME: &str = "__Host-solara_session";
@@ -16,11 +22,13 @@ pub struct Member {
     pub name: String,
     pub pronouns: String,
     pub role: String,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct FrontInfo {
     pub member_ids: Vec<String>,
+    pub tiers: BTreeMap<String, String>,
     pub note: String,
     pub started_at: String,
 }
@@ -32,13 +40,29 @@ pub struct NoteItem {
     pub content: String,
     pub category: String,
     pub created_at: String,
+    pub updated_at: String,
+    pub is_pinned: bool,
 }
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(25)))
+        // No legitimate plaintext endpoint exists; never follow a redirect
+        // from the HTTPS API down to cleartext.
+        .https_only(true)
         .build()
         .new_agent()
+}
+
+/// Reads at most `MAX_RESPONSE_BYTES` from a response body reader
+/// (`Body::as_reader()`; ureq's own `read_to_string` is unbounded).
+fn read_capped<R: Read>(reader: R) -> Result<String, String> {
+    let mut buf = String::new();
+    let mut limited = reader.take(MAX_RESPONSE_BYTES);
+    limited
+        .read_to_string(&mut buf)
+        .map_err(|e| format!("Falha ao ler a resposta: {e}"))?;
+    Ok(buf)
 }
 
 fn err_text(err: &ureq::Error) -> String {
@@ -93,10 +117,7 @@ fn get_json(cookie: &str, path: &str) -> Result<Value, String> {
         .header("Cookie", cookie)
         .call()
         .map_err(|e| err_text(&e))?;
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("Falha ao ler a resposta: {e}"))?;
+    let text = read_capped(response.body_mut().as_reader())?;
     serde_json::from_str(&text).map_err(|e| format!("Resposta inválida do servidor: {e}"))
 }
 
@@ -113,7 +134,7 @@ fn send_json(
             .header("Cookie", cookie)
             .call()
             .map_err(|e| err_text(&e))?;
-        let _ = response.body_mut().read_to_string();
+        let _ = read_capped(response.body_mut().as_reader());
         return Ok(Value::Null);
     }
     let mut response = if method == "POST" {
@@ -123,8 +144,15 @@ fn send_json(
             .content_type("application/json")
             .send_json(body)
             .map_err(|e| err_text(&e))?
+    } else if method == "PUT" {
+        agent()
+            .put(format!("{BASE_URL}{path}"))
+            .header("Cookie", cookie)
+            .content_type("application/json")
+            .send_json(body)
+            .map_err(|e| err_text(&e))?
     } else {
-        // Only POST (and DELETE above) are used; GETs go through get_json.
+        // Only POST/PUT (and DELETE above) are used; GETs go through get_json.
         let _ = body;
         agent()
             .get(format!("{BASE_URL}{path}"))
@@ -132,14 +160,30 @@ fn send_json(
             .call()
             .map_err(|e| err_text(&e))?
     };
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .unwrap_or_default();
+    let text = read_capped(response.body_mut().as_reader()).unwrap_or_default();
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+/// Member tags arrive as a JSON array (list/detail serializers), but the
+/// stored column is JSON text — tolerate both spellings.
+fn parse_tags(item: &Value) -> Vec<String> {
+    match item.get("tags") {
+        Some(Value::Array(values)) => values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        Some(Value::String(text)) => serde_json::from_str::<Vec<Value>>(text)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 pub fn parse_members(body: &Value) -> Vec<Member> {
@@ -163,6 +207,7 @@ pub fn parse_members(body: &Value) -> Vec<Member> {
                 name,
                 pronouns: str_field(item, "pronouns", "pronouns"),
                 role: str_field(item, "role", "role"),
+                tags: parse_tags(item),
             })
         })
         .collect()
@@ -171,6 +216,51 @@ pub fn parse_members(body: &Value) -> Vec<Member> {
 pub fn members(cookie: &str) -> Result<Vec<Member>, String> {
     let body = get_json(cookie, "/api/members?limit=100")?;
     Ok(parse_members(&body))
+}
+
+fn member_payload(name: &str, tags: &[String], pronouns: &str, role: &str) -> Value {
+    json!({
+        "name": name,
+        "tags": tags,
+        "pronouns": pronouns,
+        "role": role,
+    })
+}
+
+/// `POST /api/members` — minimal create (name required by the server).
+pub fn create_member(cookie: &str, name: &str) -> Result<(), String> {
+    send_json(
+        cookie,
+        "POST",
+        "/api/members",
+        json!({ "name": name, "tags": [] }),
+    )?;
+    Ok(())
+}
+
+/// `PUT /api/members/{id}` — the server validates the full record, so the
+/// caller sends pronouns/role/tags it already holds to avoid clearing them.
+pub fn update_member(
+    cookie: &str,
+    id: &str,
+    name: &str,
+    tags: &[String],
+    pronouns: &str,
+    role: &str,
+) -> Result<(), String> {
+    send_json(
+        cookie,
+        "PUT",
+        &format!("/api/members/{id}"),
+        member_payload(name, tags, pronouns, role),
+    )?;
+    Ok(())
+}
+
+/// `DELETE /api/members/{id}`.
+pub fn delete_member(cookie: &str, id: &str) -> Result<(), String> {
+    send_json(cookie, "DELETE", &format!("/api/members/{id}"), json!({}))?;
+    Ok(())
 }
 
 pub fn parse_front(body: &Value) -> Option<FrontInfo> {
@@ -186,8 +276,19 @@ pub fn parse_front(body: &Value) -> Option<FrontInfo> {
         .filter_map(Value::as_str)
         .map(str::to_string)
         .collect();
+    let tiers = data
+        .get("memberTiers")
+        .or_else(|| data.get("member_tiers"))
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .filter_map(|(id, tier)| tier.as_str().map(|t| (id.clone(), t.to_string())))
+                .collect::<BTreeMap<String, String>>()
+        })
+        .unwrap_or_default();
     Some(FrontInfo {
         member_ids: ids,
+        tiers,
         note: str_field(data, "note", "note"),
         started_at: str_field(data, "startedAt", "started_at"),
     })
@@ -199,13 +300,27 @@ pub fn current_front(cookie: &str) -> Result<Option<FrontInfo>, String> {
 }
 
 pub fn set_front(cookie: &str, member_id: &str) -> Result<FrontInfo, String> {
+    let mut tiers = BTreeMap::new();
+    tiers.insert(member_id.to_string(), "primary".to_string());
+    set_front_detailed(cookie, &[member_id.to_string()], &tiers, "")
+}
+
+/// `POST /api/front` with explicit members, tiers and note. The note is
+/// always sent: present-but-empty clears it on the server, text sets it.
+pub fn set_front_detailed(
+    cookie: &str,
+    member_ids: &[String],
+    tiers: &BTreeMap<String, String>,
+    note: &str,
+) -> Result<FrontInfo, String> {
     let body = send_json(
         cookie,
         "POST",
         "/api/front",
         json!({
-            "memberIds": [member_id],
-            "memberTiers": { member_id: "primary" },
+            "memberIds": member_ids,
+            "memberTiers": tiers,
+            "note": note,
         }),
     )?;
     parse_front(&body).ok_or_else(|| "O servidor não devolveu a frente criada.".to_string())
@@ -227,6 +342,12 @@ pub fn parse_notes(body: &Value) -> Vec<NoteItem> {
             content: str_field(item, "content", "content"),
             category: str_field(item, "category", "category"),
             created_at: str_field(item, "createdAt", "created_at"),
+            updated_at: str_field(item, "updatedAt", "updated_at"),
+            is_pinned: item
+                .get("isPinned")
+                .or_else(|| item.get("is_pinned"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         })
         .collect()
 }
@@ -239,6 +360,53 @@ pub fn notes(cookie: &str) -> Result<Vec<NoteItem>, String> {
 pub fn create_note(cookie: &str, content: &str) -> Result<(), String> {
     send_json(cookie, "POST", "/api/notes", json!({ "content": content }))?;
     Ok(())
+}
+
+/// `PUT /api/notes/{id}` — content is required by the server; title/category
+/// are overwritten from the payload, so the caller resends the stored values
+/// to preserve them. `is_pinned: None` leaves the pin untouched.
+pub fn update_note(
+    cookie: &str,
+    id: &str,
+    content: &str,
+    title: Option<&str>,
+    category: Option<&str>,
+    is_pinned: Option<bool>,
+) -> Result<(), String> {
+    let mut payload = Map::new();
+    payload.insert("content".to_string(), Value::String(content.to_string()));
+    if let Some(title) = title.filter(|t| !t.is_empty()) {
+        payload.insert("title".to_string(), Value::String(title.to_string()));
+    }
+    if let Some(category) = category {
+        payload.insert(
+            "category".to_string(),
+            Value::String(category.to_string()),
+        );
+    }
+    if let Some(pinned) = is_pinned {
+        payload.insert("isPinned".to_string(), Value::Bool(pinned));
+    }
+    send_json(cookie, "PUT", &format!("/api/notes/{id}"), Value::Object(payload))?;
+    Ok(())
+}
+
+/// `DELETE /api/notes/{id}`.
+pub fn delete_note(cookie: &str, id: &str) -> Result<(), String> {
+    send_json(cookie, "DELETE", &format!("/api/notes/{id}"), json!({}))?;
+    Ok(())
+}
+
+/// `GET /api/notes/pinned` — the list payload carries no pin flag, so the
+/// single pinned note id comes from here (`data: {id, title} | null`).
+pub fn pinned_note_id(cookie: &str) -> Result<Option<String>, String> {
+    let body = get_json(cookie, "/api/notes/pinned")?;
+    let data = body.get("data").unwrap_or(&body);
+    if data.is_null() {
+        return Ok(None);
+    }
+    let id = str_field(data, "id", "id");
+    Ok(if id.is_empty() { None } else { Some(id) })
 }
 
 pub fn logout(cookie: &str) {
@@ -259,23 +427,28 @@ mod tests {
             "success": true,
             "data": {
                 "data": [
-                    {"id": "m1", "name": "Alpha", "pronouns": "she/her", "role": "host"},
+                    {"id": "m1", "name": "Alpha", "pronouns": "she/her", "role": "host", "tags": ["calm", "bright"]},
+                    {"id": "m2", "name": "Beta", "tags": "[\"stored\"]"},
                     {"id": "", "name": "skip-me"}
                 ],
                 "total": 1
             }
         });
         let members = parse_members(&body);
-        assert_eq!(members.len(), 1);
+        assert_eq!(members.len(), 2);
         assert_eq!(members[0].name, "Alpha");
         assert_eq!(members[0].pronouns, "she/her");
+        assert_eq!(members[0].tags, vec!["calm".to_string(), "bright".to_string()]);
+        assert_eq!(members[1].tags, vec!["stored".to_string()]);
     }
 
     #[test]
     fn parses_front_camel_and_snake() {
-        let camel = json!({"data": {"id": "f1", "memberIds": ["m1"], "note": "hi", "startedAt": "2026-01-01T00:00:00Z"}});
+        let camel = json!({"data": {"id": "f1", "memberIds": ["m1", "m2"], "memberTiers": {"m1": "primary", "m2": "cofront"}, "note": "hi", "startedAt": "2026-01-01T00:00:00Z"}});
         let front = parse_front(&camel).expect("front");
-        assert_eq!(front.member_ids, vec!["m1".to_string()]);
+        assert_eq!(front.member_ids, vec!["m1".to_string(), "m2".to_string()]);
+        assert_eq!(front.tiers.get("m1").map(String::as_str), Some("primary"));
+        assert_eq!(front.tiers.get("m2").map(String::as_str), Some("cofront"));
         assert_eq!(front.note, "hi");
 
         let empty = json!({"success": true, "data": null});
@@ -284,9 +457,10 @@ mod tests {
 
     #[test]
     fn parses_notes_list() {
-        let body = json!({"data": [{"id": "n1", "title": "T", "content": "hello", "category": "qa", "createdAt": "2026-01-01"}]});
+        let body = json!({"data": [{"id": "n1", "title": "T", "content": "hello", "category": "qa", "createdAt": "2026-01-01", "isPinned": true}]});
         let notes = parse_notes(&body);
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].content, "hello");
+        assert!(notes[0].is_pinned);
     }
 }

@@ -67,11 +67,6 @@ public final class NativeBridge {
         }
     }
 
-    /** Diagnostics from Rust JNI code (logcat tag SolaraRustUI). */
-    public static void log(String tag, String message) {
-        android.util.Log.i(tag, message);
-    }
-
     /** Click listener Rust attaches to the buttons it creates via JNI. */
     public static final class RustClickListener implements View.OnClickListener {
         private final int clickId;

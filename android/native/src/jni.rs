@@ -27,6 +27,9 @@ const IDX_CALL_OBJECT_METHOD: usize = 34;
 const IDX_CALL_VOID_METHOD: usize = 61;
 const IDX_GET_STATIC_METHOD_ID: usize = 113;
 const IDX_CALL_STATIC_OBJECT_METHOD: usize = 114;
+// CallStaticBooleanMethod: NDK 27.1 jni.h field order (Object=110 + 4
+// reserved = 114 above; Boolean follows the A/V object variants at 113+4).
+const IDX_CALL_STATIC_BOOLEAN_METHOD: usize = 117;
 const IDX_CALL_STATIC_VOID_METHOD: usize = 141;
 const IDX_FIND_CLASS: usize = 6;
 const IDX_NEW_STRING_UTF: usize = 167;
@@ -62,27 +65,6 @@ pub fn clear_exception(env: JniEnv) -> bool {
         return true;
     }
     false
-}
-
-/// Log through the Java bridge (`NativeBridge.log`), for on-device diagnosis.
-pub fn log_i(env: JniEnv, message: &str) {
-    if env.is_null() {
-        return;
-    }
-    if let Some(class) = find_class(env, "com/solara/plural/qa2/NativeBridge") {
-        if let Some(id) =
-            get_static_method_id(env, class, "log", "(Ljava/lang/String;Ljava/lang/String;)V")
-        {
-            let tag = string_to_jstring(env, "SolaraRustUI");
-            let msg = string_to_jstring(env, message);
-            if !tag.is_null() && !msg.is_null() {
-                type F = unsafe extern "C" fn(*mut c_void, JClass, JMethodId, ...);
-                let f: F = slot(env, IDX_CALL_STATIC_VOID_METHOD);
-                unsafe { f(env as *mut c_void, class, id, tag, msg) };
-                clear_exception(env);
-            }
-        }
-    }
 }
 
 pub fn jstring_to_string(env: JniEnv, value: JString) -> Option<String> {
@@ -384,6 +366,22 @@ pub fn call_static_void_ctx_string(
     let f: F = slot(env, IDX_CALL_STATIC_VOID_METHOD);
     unsafe { f(env as *mut c_void, class, id, ctx, value) };
     clear_exception(env);
+}
+
+pub fn call_static_bool_ctx_string(
+    env: JniEnv,
+    class: JClass,
+    id: JMethodId,
+    ctx: JObj,
+    value: JString,
+) -> bool {
+    type F = unsafe extern "C" fn(*mut c_void, JClass, JMethodId, ...) -> u8;
+    let f: F = slot(env, IDX_CALL_STATIC_BOOLEAN_METHOD);
+    let result = unsafe { f(env as *mut c_void, class, id, ctx, value) };
+    if clear_exception(env) {
+        return false;
+    }
+    result != 0
 }
 
 pub fn call_static_string_ctx(

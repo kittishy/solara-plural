@@ -32,10 +32,11 @@ no zoom controls, cookies on), `solara:native-resume` event (webview),
 (webview), file chooser and authenticated downloads (webview).
 
 Deliberate hardening deviations: mixed content `NEVER_ALLOW`,
-third-party cookies off (webview), `allowBackup=false`,
-`usesCleartextTraffic=false`, WebView debugging off, SSL errors always
-cancel. The QA2 session cookie is a first-party `__Host-` cookie, so
-login is unaffected.
+third-party cookies off (webview), `allowBackup=false` plus
+`dataExtractionRules` excluding every domain from cloud backup and
+device-to-device transfer, `usesCleartextTraffic=false`, WebView
+debugging off, SSL errors always cancel. The QA2 session cookie is a
+first-party `__Host-` cookie, so login is unaffected.
 
 ## Push notifications — honest limitation (both flavors)
 
@@ -68,8 +69,14 @@ for `aarch64-linux-android` and `x86_64-linux-android` by Gradle tasks
   (weighted children measured zero on device; tab bar sits above the
   `MATCH_PARENT` scroll area instead).
 - **QA2 API client** (`api.rs`): ureq + rustls (`https://…qa2.vercel.app`),
-  `serde_json` parsing tolerant to camelCase/snake_case spellings.
+  HTTPS-only with cleartext redirects refused, response bodies capped at
+  2 MiB, `serde_json` parsing tolerant to camelCase/snake_case spellings.
   Login = `POST /api/auth/login` (204 + `__Host-solara_session` cookie).
+  Members/notes/front writes go through the same cookie session
+  (`POST/PUT/DELETE /api/members[/{id}]`, `/api/notes[/{id}]`,
+  `POST /api/front` with `memberIds`/`memberTiers`/`note`);
+  the pinned note id comes from `GET /api/notes/pinned` because the
+  notes list payload carries no pin flag.
 - **Secure session** (`session.rs` + `SecureStore.java`): the cookie pair
   is AES-256-GCM encrypted with an AndroidKeystore key; only ciphertext
   lands in private SharedPreferences. Restored on launch, cleared on
@@ -105,12 +112,23 @@ list from the API → Front tab → set front → Notes tab → create note from
 the UI → force-stop + relaunch → session restored from secure store with
 members visible. No crash in logcat for the package.
 
+Extended build (2026-12-11) revalidated end-to-end on the same AVD with a
+fresh synthetic QA2 account, every write confirmed against the QA2 API:
+member created/edited (name + tags)/deleted with two-tap confirmation
+from the Rust UI, local member search over the loaded list, note
+created/edited/pinned/deleted from the UI, and a front defined with note
+text and a non-primary tier (`cofront`). Force-stop + relaunch restored
+the encrypted session with the edited member visible.
+
 ## Limitations / what is missing
 
-- `rustui` is a first journey, not feature parity: no member
-  create/edit/delete UI, no front note/tiers editing (sets primary only),
-  no note edit/delete/pin, no avatar rendering, no search. Notes/front
-  are list + one primary action each.
+- `rustui` covers the core journeys but is not feature parity: no
+  avatar rendering; member editing covers name/tags/pronouns/role only
+  (no color/description/custom fields); note editing covers content and
+  pin only (title/category/member link are resent as stored, never
+  edited here); search is a client-side filter over the loaded list
+  (100-item load, no pagination UI); delete-note has no confirmation
+  step (member delete does).
 - No push registration in either flavor (see above); no TWA/assetlinks
   (deliberate: these are homologation shells, not the production TWA).
 - Webview downloads on API 24–28 fall back to the external browser.
