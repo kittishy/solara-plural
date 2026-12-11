@@ -6,7 +6,9 @@ O snapshot Rust de `1a35d9d` passou na importação pelo navegador na Vercel (`s
 
 O snapshot `97f2bf9` foi revalidado no [deployment isolado](https://vercel.com/julia-santinis-projects/solara-rust-db-qa2/HJbLWeHUZcfx7t7xfy3jcxHTC1ac): Chromium importou novamente 16 MiB sem duplicação, e seis rotas retornaram `script-src 'self'`. Com o service worker ativo, o botão “Tentar novamente” manteve a contingência enquanto offline e abriu a página de configurações após reconectar.
 
-O candidato seguinte, `062b9b8`, normaliza portas padrão explícitas no middleware de origem. Os testes locais passaram; a evidência hospedada acima pertence a `97f2bf9`. SMTP teve prova de transporte replicado em sink local; push e PluralKit tiveram testes locais de criptografia, contratos e clientes simulados. Entrega e sincronização reais continuam sem prova com contas externas de QA.
+O candidato `062b9b8` foi implantado no [QA2](https://vercel.com/julia-santinis-projects/solara-rust-db-qa2/5hgKU6goGpTLHHoMfijhHzP2tYGX). Pelo alias, a origem HTTPS com `:443` passou no login (`204`) e na marcação autenticada de notificações como lidas (`200`); a origem HTTPS com `:80` recebeu `403`, e a sessão continuou válida. A página de importação abriu em Chromium. O envio completo de 16 MiB e o retry offline foram medidos no snapshot anterior, `97f2bf9`.
+
+SMTP teve prova de transporte replicado em sink local; push e PluralKit tiveram testes locais de criptografia, contratos e clientes simulados. Entrega e sincronização reais continuam sem prova com contas externas de QA.
 
 ## Importação por partes — registro local anterior
 
