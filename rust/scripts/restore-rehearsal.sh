@@ -12,6 +12,12 @@
 # production endpoint is ever contacted (everything goes through PG* env), and
 # no DSN is printed. Both databases are dropped on exit unless
 # RESTORE_REHEARSAL_KEEP=1.
+#
+# Client/server version match: a pg_dump newer than the server can emit
+# settings the server rejects on restore (e.g. transaction_timeout against
+# PG16). If the host client major exceeds the server major and Docker is
+# available, the client tools run from the service image itself
+# (postgres:16-alpine, RESTORE_PG_CLIENT_IMAGE) on the host network.
 set -euo pipefail
 
 SRC_DB="solara_restore_src"
@@ -174,18 +180,61 @@ prefer_version_matched_client() {
   fi
 }
 
-check_client_major() {
+CLIENT_MODE="host"
+CLIENT_IMAGE="${RESTORE_PG_CLIENT_IMAGE:-postgres:16-alpine}"
+
+client_host() {
+  if [ "$CLIENT_MODE" = "docker" ] && [ "$PGHOST" = "localhost" ]; then
+    printf '127.0.0.1'
+  else
+    printf '%s' "$PGHOST"
+  fi
+}
+
+client_path() { # $1 = host path under TMP_DIR
+  if [ "$CLIENT_MODE" = "docker" ]; then
+    printf '/restore-work/%s' "$(basename -- "$1")"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+run_client() { # $1 = pg_dump|pg_restore, rest = args
+  local tool="$1"
+  shift
+  if [ "$CLIENT_MODE" = "docker" ]; then
+    docker run --rm --network host -e PGPASSWORD \
+      -v "$TMP_DIR:/restore-work" "$CLIENT_IMAGE" \
+      "$tool" -h "$(client_host)" -p "$PGPORT" -U "$PGUSER" "$@"
+  else
+    "$tool" "$@"
+  fi
+}
+
+decide_client_mode() {
+  # A pg_dump newer than the server can emit settings the older server
+  # rejects on restore (e.g. transaction_timeout, PG17+ GUC, against PG16).
+  # When the host client is newer than the server, run the client tools from
+  # the same image as the service (postgres:16-alpine by default) via Docker
+  # on the host network, so client and server majors always match.
   local server_num client_major server_major
   server_num="$(PGDATABASE=postgres psql -X -At -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')"
   server_major=$((server_num / 10000))
   client_major="$(pg_dump --version | sed -E 's/.*\(([0-9]+).*/\1/' | head -1)"
-  echo "server major=$server_major pg_dump major=$client_major"
-  if [ "$client_major" -gt "$server_major" ]; then
-    echo "FAIL pg_dump major ($client_major) is newer than server major ($server_major):" >&2
-    echo "its archive can carry settings (e.g. transaction_timeout) the server rejects." >&2
-    echo "Install the matching client major (CI: postgresql-client-16) and retry." >&2
-    return 1
+  echo "server major=$server_major host pg_dump major=$client_major"
+  if [ "$client_major" -le "$server_major" ]; then
+    CLIENT_MODE="host"
+    return 0
   fi
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    CLIENT_MODE="docker"
+    echo "host client newer than server; using $CLIENT_IMAGE client tools via docker"
+    return 0
+  fi
+  echo "FAIL pg_dump major ($client_major) is newer than server major ($server_major)" >&2
+  echo "and Docker is unavailable to run the version-matched client image." >&2
+  echo "Install a client with major <= $server_major (e.g. /usr/lib/postgresql/16/bin) and retry." >&2
+  return 1
 }
 
 spot_counts() { # $1 = database; prints counts only for the seeded tables
@@ -202,15 +251,16 @@ spot_counts() { # $1 = database; prints counts only for the seeded tables
 
 prefer_version_matched_client
 
-step "client tool versions"
-pg_dump --version | head -1
-pg_restore --version | head -1
-psql --version | head -1
-
 step "wait for disposable PostgreSQL"
 wait_for_postgres
 echo "postgresql endpoint ready (host/port from PG* env)"
-check_client_major
+
+decide_client_mode
+
+step "client tool versions"
+run_client pg_dump --version | head -1
+run_client pg_restore --version | head -1
+psql --version | head -1
 
 step "create source database and apply schema"
 reset_database "$SRC_DB"
@@ -237,14 +287,14 @@ echo "source schema fingerprint: $SRC_FP"
 
 step "pg_dump source (custom format)"
 DUMP_FILE="$TMP_DIR/solara-restore.dump"
-PGDATABASE="$SRC_DB" pg_dump -Fc --no-owner --no-privileges -f "$DUMP_FILE"
+run_client pg_dump -d "$SRC_DB" -Fc --no-owner --no-privileges -f "$(client_path "$DUMP_FILE")"
 echo "dump bytes: $(wc -c <"$DUMP_FILE" | tr -d ' ')"
 echo "dump sha256: $(sha256sum "$DUMP_FILE" | cut -d" " -f1)"
-echo "dump toc entries: $(pg_restore --list "$DUMP_FILE" | wc -l | tr -d ' ')"
+echo "dump toc entries: $(run_client pg_restore --list "$(client_path "$DUMP_FILE")" | wc -l | tr -d ' ')"
 
 step "negative check: truncated dump is rejected"
 head -c 64 "$DUMP_FILE" >"$TMP_DIR/truncated.dump"
-if pg_restore --list "$TMP_DIR/truncated.dump" >/dev/null 2>&1; then
+if run_client pg_restore --list "$(client_path "$TMP_DIR/truncated.dump")" >/dev/null 2>&1; then
   echo "FAIL truncated dump was accepted by pg_restore --list" >&2
   exit 1
 fi
@@ -252,8 +302,8 @@ echo "PASS truncated dump rejected"
 
 step "create empty destination and pg_restore"
 reset_database "$DST_DB"
-PGDATABASE="$DST_DB" pg_restore --exit-on-error --no-owner --no-privileges \
-  --dbname="$DST_DB" "$DUMP_FILE"
+run_client pg_restore --exit-on-error --no-owner --no-privileges \
+  --dbname="$DST_DB" "$(client_path "$DUMP_FILE")"
 echo "restore completed into empty destination database"
 echo "seed spot counts (destination): $(spot_counts "$DST_DB")"
 
