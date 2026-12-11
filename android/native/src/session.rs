@@ -41,3 +41,44 @@ pub fn clear(env: JniEnv, activity: JObj) {
         }
     }
 }
+
+// --- Offline snapshot cache (separate prefs + keystore alias in Java) ---
+
+pub fn cache_save(env: JniEnv, activity: JObj, snapshot_json: &str) -> bool {
+    let Some(class) = find_class(env, STORE_CLASS) else {
+        return false;
+    };
+    let Some(id) = get_static_method_id(
+        env,
+        class,
+        "saveCache",
+        "(Landroid/content/Context;Ljava/lang/String;)Z",
+    ) else {
+        return false;
+    };
+    let value = string_to_jstring(env, snapshot_json);
+    if value.is_null() {
+        return false;
+    }
+    call_static_bool_ctx_string(env, class, id, activity, value)
+}
+
+pub fn cache_load(env: JniEnv, activity: JObj) -> Option<String> {
+    let class = find_class(env, STORE_CLASS)?;
+    let id = get_static_method_id(env, class, "loadCache", "(Landroid/content/Context;)Ljava/lang/String;")?;
+    let value = call_static_string_ctx(env, class, id, activity)?;
+    let value = value.trim().to_string();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+pub fn cache_clear(env: JniEnv, activity: JObj) {
+    if let Some(class) = find_class(env, STORE_CLASS) {
+        if let Some(id) = get_static_method_id(env, class, "clearCache", "(Landroid/content/Context;)V") {
+            call_static_void_ctx(env, class, id, activity);
+        }
+    }
+}

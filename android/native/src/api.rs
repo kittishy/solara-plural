@@ -4,6 +4,7 @@
 //! securely (see `session.rs`). Parsing is tolerant about the camelCase /
 //! snake_case field spellings the server emits across endpoints.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -16,16 +17,18 @@ const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
 pub const BASE_URL: &str = "https://solara-rust-db-qa2.vercel.app";
 pub const COOKIE_NAME: &str = "__Host-solara_session";
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Member {
     pub id: String,
     pub name: String,
     pub pronouns: String,
     pub role: String,
     pub tags: Vec<String>,
+    pub color: String,
+    pub avatar_url: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FrontInfo {
     pub member_ids: Vec<String>,
     pub tiers: BTreeMap<String, String>,
@@ -33,7 +36,7 @@ pub struct FrontInfo {
     pub started_at: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NoteItem {
     pub id: String,
     pub title: String,
@@ -208,23 +211,64 @@ pub fn parse_members(body: &Value) -> Vec<Member> {
                 pronouns: str_field(item, "pronouns", "pronouns"),
                 role: str_field(item, "role", "role"),
                 tags: parse_tags(item),
+                color: str_field(item, "color", "color"),
+                avatar_url: str_field(item, "avatarUrl", "avatar_url"),
             })
         })
         .collect()
 }
 
-pub fn members(cookie: &str) -> Result<Vec<Member>, String> {
-    let body = get_json(cookie, "/api/members?limit=100")?;
-    Ok(parse_members(&body))
+/// Total from the members page envelope (`data.total`); 0 when absent.
+pub fn parse_members_total(body: &Value) -> usize {
+    let data = body.get("data").unwrap_or(body);
+    data.get("total")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize
 }
 
-fn member_payload(name: &str, tags: &[String], pronouns: &str, role: &str) -> Value {
-    json!({
-        "name": name,
-        "tags": tags,
-        "pronouns": pronouns,
-        "role": role,
-    })
+/// `GET /api/members?limit&offset` — the server supports real pagination
+/// (default 500, clamped 1..=500; stable order by name,id) and reports
+/// the total in the envelope, verified against the deployed QA2 API.
+pub fn members_page(cookie: &str, limit: usize, offset: usize) -> Result<(Vec<Member>, usize), String> {
+    let body = get_json(cookie, &format!("/api/members?limit={limit}&offset={offset}"))?;
+    Ok((parse_members(&body), parse_members_total(&body)))
+}
+
+pub fn members(cookie: &str) -> Result<Vec<Member>, String> {
+    Ok(members_page(cookie, 100, 0)?.0)
+}
+
+fn member_payload(
+    name: &str,
+    tags: &[String],
+    pronouns: &str,
+    role: &str,
+    color: &str,
+    avatar_url: &str,
+) -> Value {
+    let mut payload = Map::new();
+    payload.insert("name".to_string(), Value::String(name.to_string()));
+    payload.insert(
+        "tags".to_string(),
+        Value::Array(tags.iter().map(|t| Value::String(t.clone())).collect()),
+    );
+    payload.insert(
+        "pronouns".to_string(),
+        Value::String(pronouns.to_string()),
+    );
+    payload.insert("role".to_string(), Value::String(role.to_string()));
+    // Resend stored color/avatar when present: the server's PUT clears
+    // fields that are absent from the payload.
+    if !color.is_empty() {
+        payload.insert("color".to_string(), Value::String(color.to_string()));
+    }
+    if !avatar_url.is_empty() {
+        payload.insert(
+            "avatarUrl".to_string(),
+            Value::String(avatar_url.to_string()),
+        );
+    }
+    Value::Object(payload)
 }
 
 /// `POST /api/members` — minimal create (name required by the server).
@@ -239,7 +283,8 @@ pub fn create_member(cookie: &str, name: &str) -> Result<(), String> {
 }
 
 /// `PUT /api/members/{id}` — the server validates the full record, so the
-/// caller sends pronouns/role/tags it already holds to avoid clearing them.
+/// caller sends pronouns/role/tags/color/avatar it already holds to avoid
+/// clearing them.
 pub fn update_member(
     cookie: &str,
     id: &str,
@@ -247,12 +292,14 @@ pub fn update_member(
     tags: &[String],
     pronouns: &str,
     role: &str,
+    color: &str,
+    avatar_url: &str,
 ) -> Result<(), String> {
     send_json(
         cookie,
         "PUT",
         &format!("/api/members/{id}"),
-        member_payload(name, tags, pronouns, role),
+        member_payload(name, tags, pronouns, role, color, avatar_url),
     )?;
     Ok(())
 }
@@ -352,9 +399,17 @@ pub fn parse_notes(body: &Value) -> Vec<NoteItem> {
         .collect()
 }
 
-pub fn notes(cookie: &str) -> Result<Vec<NoteItem>, String> {
-    let body = get_json(cookie, "/api/notes?limit=100")?;
+/// `GET /api/notes?limit&offset` — real server pagination (default 200,
+/// clamped 1..=500 for nonzero, offset >= 0; order updated_at DESC, id),
+/// but the response is a bare array with no total, verified against the
+/// deployed QA2 API. Callers infer "more pages" from a full page.
+pub fn notes_page(cookie: &str, limit: usize, offset: usize) -> Result<Vec<NoteItem>, String> {
+    let body = get_json(cookie, &format!("/api/notes?limit={limit}&offset={offset}"))?;
     Ok(parse_notes(&body))
+}
+
+pub fn notes(cookie: &str) -> Result<Vec<NoteItem>, String> {
+    notes_page(cookie, 100, 0)
 }
 
 pub fn create_note(cookie: &str, content: &str) -> Result<(), String> {
@@ -427,11 +482,11 @@ mod tests {
             "success": true,
             "data": {
                 "data": [
-                    {"id": "m1", "name": "Alpha", "pronouns": "she/her", "role": "host", "tags": ["calm", "bright"]},
-                    {"id": "m2", "name": "Beta", "tags": "[\"stored\"]"},
+                    {"id": "m1", "name": "Alpha", "pronouns": "she/her", "role": "host", "tags": ["calm", "bright"], "color": "#7C5CBF", "avatarUrl": "https://example.test/a.png"},
+                    {"id": "m2", "name": "Beta", "tags": "[\"stored\"]", "color": null, "avatarUrl": null},
                     {"id": "", "name": "skip-me"}
                 ],
-                "total": 1
+                "total": 2
             }
         });
         let members = parse_members(&body);
@@ -439,7 +494,41 @@ mod tests {
         assert_eq!(members[0].name, "Alpha");
         assert_eq!(members[0].pronouns, "she/her");
         assert_eq!(members[0].tags, vec!["calm".to_string(), "bright".to_string()]);
+        assert_eq!(members[0].color, "#7C5CBF");
+        assert_eq!(members[0].avatar_url, "https://example.test/a.png");
         assert_eq!(members[1].tags, vec!["stored".to_string()]);
+        assert_eq!(members[1].color, "");
+        assert_eq!(parse_members_total(&body), 2);
+    }
+
+    #[test]
+    fn member_and_front_survive_snapshot_roundtrip() {
+        // The offline snapshot serializes these types as-is (JSON owned by
+        // the Rust side, encrypted by the Java bridge).
+        let member = Member {
+            id: "m1".to_string(),
+            name: "Al".to_string(),
+            pronouns: "she/her".to_string(),
+            role: "host".to_string(),
+            tags: vec!["calm".to_string()],
+            color: "#112233".to_string(),
+            avatar_url: "https://example.test/a.png".to_string(),
+        };
+        let json = serde_json::to_string(&member).expect("member serializes");
+        let back: Member = serde_json::from_str(&json).expect("member deserializes");
+        assert_eq!(back.id, "m1");
+        assert_eq!(back.tags, vec!["calm".to_string()]);
+        assert_eq!(back.avatar_url, "https://example.test/a.png");
+
+        let front = FrontInfo {
+            member_ids: vec!["m1".to_string()],
+            tiers: BTreeMap::from([("m1".to_string(), "cofront".to_string())]),
+            note: "hi".to_string(),
+            started_at: "2026-01-01T00:00:00Z".to_string(),
+        };
+        let json = serde_json::to_string(&front).expect("front serializes");
+        let back: FrontInfo = serde_json::from_str(&json).expect("front deserializes");
+        assert_eq!(back.tiers.get("m1").map(String::as_str), Some("cofront"));
     }
 
     #[test]

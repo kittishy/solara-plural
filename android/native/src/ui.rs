@@ -69,6 +69,15 @@ pub fn text_view(env: JniEnv, ctx: JObj, text: &str, size_sp: f32, color: i32) -
     Some(view)
 }
 
+/// Centers text in both axes (used by the fixed-size avatar initials).
+pub fn set_gravity_center(env: JniEnv, view: JObj) {
+    if let Some(class) = get_object_class(env, view) {
+        if let Some(id) = method(env, class, "setGravity", "(I)V") {
+            call_void_int(env, view, id, 17); // Gravity.CENTER
+        }
+    }
+}
+
 pub fn set_text(env: JniEnv, view: JObj, text: &str) {
     if let Some(class) = get_object_class(env, view) {
         if let Some(id) = method(env, class, "setText", "(Ljava/lang/CharSequence;)V") {

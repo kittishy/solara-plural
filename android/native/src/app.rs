@@ -10,6 +10,7 @@ use crate::api::{self, FrontInfo, Member, NoteItem};
 use crate::jni::*;
 use crate::session;
 use crate::ui;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -32,8 +33,13 @@ const CLICK_SEARCH_CLEAR: i32 = 13;
 const CLICK_FRONT_SAVE: i32 = 14;
 const CLICK_NOTE_EDIT_SAVE: i32 = 15;
 const CLICK_NOTE_EDIT_CANCEL: i32 = 16;
+const CLICK_LOAD_MORE_MEMBERS: i32 = 17;
+const CLICK_LOAD_MORE_NOTES: i32 = 18;
+/// List page size for the incremental "Carregar mais" loading (the server
+/// supports real limit/offset on both lists; see api.rs).
+const PAGE_SIZE: usize = 25;
 // Indexed ranges: CLICK_*_BASE + index into State::members / State::notes.
-// Bases are spaced 1000 apart (lists are capped at 100 by the API calls).
+// Bases are spaced 1000 apart (loaded pages stay well below that).
 const CLICK_FRONT_SELECT_BASE: i32 = 1000;
 const CLICK_FRONT_TIER_BASE: i32 = 2000;
 const CLICK_MEMBER_EDIT_BASE: i32 = 3000;
@@ -59,6 +65,8 @@ const TASK_UPDATE_MEMBER: i32 = 11;
 const TASK_DELETE_MEMBER: i32 = 12;
 const TASK_UPDATE_NOTE: i32 = 13;
 const TASK_DELETE_NOTE: i32 = 14;
+const TASK_LOAD_MORE_MEMBERS: i32 = 15;
+const TASK_LOAD_MORE_NOTES: i32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Screen {
@@ -90,7 +98,11 @@ enum Task {
         tags: Vec<String>,
         pronouns: String,
         role: String,
+        color: String,
+        avatar_url: String,
     },
+    LoadMoreMembers { offset: usize },
+    LoadMoreNotes { offset: usize },
     DeleteMember { id: String },
     UpdateNote {
         id: String,
@@ -122,6 +134,14 @@ struct State {
     pending_delete_member: Option<String>,
     front_draft_selected: Vec<String>,
     front_draft_tiers: BTreeMap<String, String>,
+    // Offline snapshot currently on screen (set from the encrypted cache).
+    offline: bool,
+    snapshot_at: String,
+    // Pagination cursors (items fetched so far + server-reported totals).
+    members_offset: usize,
+    members_total: usize,
+    notes_offset: usize,
+    notes_has_more: bool,
     clear_new_member: bool,
     clear_note_create: bool,
     email_edit: usize,
@@ -238,6 +258,194 @@ fn parse_tags_input(text: &str) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Offline snapshot cache (encrypted by session.rs/SecureStore; JSON here)
+// ---------------------------------------------------------------------------
+
+/// 401 detection shared by the fail paths (api.rs error strings carry the
+/// status code or the "expirada" wording).
+fn is_auth_error(msg: &str) -> bool {
+    msg.contains("401") || msg.contains("expirada")
+}
+
+/// FNV-1a fingerprint of the session cookie: binds a snapshot to its
+/// owner session without storing anything credential-like in the cache.
+fn cookie_fp(cookie: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in cookie.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// UTC "YYYY-MM-DD HH:MM" for a snapshot banner (civil-from-days, Hinnant).
+fn format_utc(epoch_secs: u64) -> String {
+    let days = (epoch_secs / 86_400) as i64;
+    let secs = epoch_secs % 86_400;
+    let (hh, mm) = (secs / 3_600, (secs % 3_600) / 60);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02} {hh:02}:{mm:02} UTC")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Snapshot {
+    owner_fp: String,
+    captured_at: String,
+    members: Vec<Member>,
+    front: Option<FrontInfo>,
+    notes: Vec<NoteItem>,
+    pinned_note_id: Option<String>,
+    members_offset: usize,
+    members_total: usize,
+    notes_offset: usize,
+    notes_has_more: bool,
+}
+
+/// Persists the current in-memory lists as the encrypted snapshot and
+/// clears the offline flag. Called only after a successful online task,
+/// so the capture time never advances while merely viewing cached data.
+/// No-ops without a session (nothing may be cached owner-less).
+fn persist_snapshot(env: JniEnv, activity: JObj) {
+    let prepared = {
+        let mut st = state().lock().expect("state poisoned");
+        st.offline = false;
+        let Some(cookie) = st.cookie.clone() else {
+            return;
+        };
+        let stamp = format_utc(now_epoch_secs());
+        let snapshot = Snapshot {
+            owner_fp: cookie_fp(&cookie),
+            captured_at: stamp.clone(),
+            members: st.members.clone(),
+            front: st.front.clone(),
+            notes: st.notes.clone(),
+            pinned_note_id: st.pinned_note_id.clone(),
+            members_offset: st.members_offset,
+            members_total: st.members_total,
+            notes_offset: st.notes_offset,
+            notes_has_more: st.notes_has_more,
+        };
+        match serde_json::to_string(&snapshot) {
+            Ok(json) => (json, stamp),
+            Err(_) => return,
+        }
+    };
+    if session::cache_save(env, activity, &prepared.0) {
+        let mut st = state().lock().expect("state poisoned");
+        st.snapshot_at = prepared.1;
+    }
+}
+
+/// Loads the snapshot only when it belongs to this session cookie.
+fn load_snapshot(env: JniEnv, activity: JObj, cookie: &str) -> Option<Snapshot> {
+    let raw = session::cache_load(env, activity)?;
+    let snapshot: Snapshot = serde_json::from_str(&raw).ok()?;
+    if snapshot.owner_fp == cookie_fp(cookie) {
+        Some(snapshot)
+    } else {
+        None
+    }
+}
+
+fn apply_snapshot(st: &mut State, snapshot: Snapshot) {
+    st.members = snapshot.members;
+    st.front = snapshot.front;
+    reset_front_draft(st);
+    st.notes = snapshot.notes;
+    st.pinned_note_id = snapshot.pinned_note_id;
+    st.members_offset = snapshot.members_offset;
+    st.members_total = snapshot.members_total;
+    st.notes_offset = snapshot.notes_offset;
+    st.notes_has_more = snapshot.notes_has_more;
+    st.offline = true;
+    st.snapshot_at = snapshot.captured_at;
+}
+
+// ---------------------------------------------------------------------------
+// Avatar initials (colored placeholder; https images need an async bitmap
+// bridge, which is not zero-cost in this JNI UI — see README)
+// ---------------------------------------------------------------------------
+
+const AVATAR_PALETTE: [i32; 8] = [
+    0xFF8A_6FE8u32 as i32,
+    0xFF2E_7D5Bu32 as i32,
+    0xFFC2_571Bu32 as i32,
+    0xFF2F_7FA8u32 as i32,
+    0xFFB0_3A5Bu32 as i32,
+    0xFF5B_7FA6u32 as i32,
+    0xFF8A_6D3Bu32 as i32,
+    0xFF3E_8E7Cu32 as i32,
+];
+
+fn initials_of(name: &str) -> String {
+    let mut initials = String::new();
+    for word in name.split_whitespace().take(2) {
+        if let Some(first) = word.chars().next() {
+            for ch in first.to_uppercase() {
+                initials.push(ch);
+            }
+        }
+    }
+    if initials.is_empty() {
+        "?".to_string()
+    } else {
+        initials
+    }
+}
+
+fn parse_hex_color(text: &str) -> Option<i32> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() == 6 {
+        i64::from_str_radix(hex, 16)
+            .ok()
+            .map(|v| (0xFF00_0000u32 | v as u32) as i32)
+    } else if hex.len() == 8 {
+        i64::from_str_radix(hex, 16).ok().map(|v| v as u32 as i32)
+    } else {
+        None
+    }
+}
+
+fn avatar_bg(member: &Member) -> i32 {
+    if let Some(color) = parse_hex_color(&member.color) {
+        return color;
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in member.id.bytes().chain(member.name.bytes()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    AVATAR_PALETTE[(hash as usize) % AVATAR_PALETTE.len()]
+}
+
+fn avatar_fg(bg: i32) -> i32 {
+    let r = ((bg >> 16) & 0xFF) as u32;
+    let g = ((bg >> 8) & 0xFF) as u32;
+    let b = (bg & 0xFF) as u32;
+    if 299 * r + 587 * g + 114 * b > 150_000 {
+        0xFF1A_1420u32 as i32
+    } else {
+        0xFFFF_FFFFu32 as i32
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Rendering (main thread only)
 // ---------------------------------------------------------------------------
 
@@ -312,6 +520,15 @@ fn render(env: JniEnv) {
     };
     let status_color = if st.status_is_error { ui::ERROR } else { ui::MUTED };
     add_text(env, root, ctx, &status_text, 14.0, status_color);
+
+    if st.offline {
+        let banner = if st.snapshot_at.is_empty() {
+            "Modo offline · exibindo os últimos dados salvos".to_string()
+        } else {
+            format!("Modo offline · dados de {}", st.snapshot_at)
+        };
+        add_text(env, root, ctx, &banner, 13.0, ui::ERROR);
+    }
 
     // Body lives in a scrollable container so lists work on small phones.
     let Some(scroll) = ui::scroll_view(env, ctx) else {
@@ -472,10 +689,13 @@ fn render_members(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &
         .iter()
         .filter(|m| matches_query(m, &query))
         .count();
-    let title = if query.trim().is_empty() {
-        format!("Membros ({total})")
+    let server_total = st.members_total;
+    let title = if !query.trim().is_empty() {
+        format!("Membros ({filtered_count} de {total} carregados)")
+    } else if server_total > total {
+        format!("Membros ({total} de {server_total})")
     } else {
-        format!("Membros ({filtered_count} de {total})")
+        format!("Membros ({total})")
     };
     members_header(env, body, ctx, &title);
 
@@ -569,26 +789,47 @@ fn render_members(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &
         if let Some(card) = ui::linear_layout(env, ctx) {
             ui::set_orientation_vertical(env, card);
             ui::set_padding(env, card, 0, 10, 0, 10);
-            add_text(env, card, ctx, &member.name, 17.0, ui::TEXT);
-            let mut sub = String::new();
-            for part in [member.pronouns.as_str(), member.role.as_str()] {
-                if !part.is_empty() {
-                    if !sub.is_empty() {
-                        sub.push_str(" · ");
+            if let Some(top) = ui::linear_layout(env, ctx) {
+                ui::set_orientation_horizontal(env, top);
+                // Colored initials avatar. An https avatar image would
+                // need an async bitmap bridge (not zero-cost here), so
+                // the initials are always shown — see README.
+                let bg = avatar_bg(member);
+                if let Some(avatar) =
+                    ui::text_view(env, ctx, &initials_of(&member.name), 17.0, avatar_fg(bg))
+                {
+                    ui::set_background_color(env, avatar, bg);
+                    ui::set_gravity_center(env, avatar);
+                    ui::set_layout_params(env, avatar, 120, 120);
+                    ui::add_view(env, top, avatar);
+                }
+                if let Some(texts) = ui::linear_layout(env, ctx) {
+                    ui::set_orientation_vertical(env, texts);
+                    ui::set_padding(env, texts, 16, 0, 0, 0);
+                    add_text(env, texts, ctx, &member.name, 17.0, ui::TEXT);
+                    let mut sub = String::new();
+                    for part in [member.pronouns.as_str(), member.role.as_str()] {
+                        if !part.is_empty() {
+                            if !sub.is_empty() {
+                                sub.push_str(" · ");
+                            }
+                            sub.push_str(part);
+                        }
                     }
-                    sub.push_str(part);
+                    if !member.tags.is_empty() {
+                        if !sub.is_empty() {
+                            sub.push_str(" · ");
+                        }
+                        sub.push_str(&member.tags.join(", "));
+                    }
+                    if sub.is_empty() {
+                        sub = format!("id {}", member.id);
+                    }
+                    add_text(env, texts, ctx, &sub, 13.0, ui::MUTED);
+                    ui::add_view(env, top, texts);
                 }
+                ui::add_view(env, card, top);
             }
-            if !member.tags.is_empty() {
-                if !sub.is_empty() {
-                    sub.push_str(" · ");
-                }
-                sub.push_str(&member.tags.join(", "));
-            }
-            if sub.is_empty() {
-                sub = format!("id {}", member.id);
-            }
-            add_text(env, card, ctx, &sub, 13.0, ui::MUTED);
             let delete_label = if st.pending_delete_member.as_deref() == Some(member.id.as_str()) {
                 "Confirmar exclusão"
             } else {
@@ -604,6 +845,11 @@ fn render_members(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &
                 ],
             );
             ui::add_view(env, body, card);
+        }
+    }
+    if st.members_total > st.members_offset {
+        if let Some(btn) = ui::button(env, ctx, "Carregar mais membros", CLICK_LOAD_MORE_MEMBERS) {
+            ui::add_view(env, body, btn);
         }
     }
 }
@@ -822,6 +1068,11 @@ fn render_notes(env: JniEnv, st: &mut State, body: JObj, ctx: JObj, presets: &Fo
             ui::add_view(env, body, card);
         }
     }
+    if st.notes_has_more {
+        if let Some(btn) = ui::button(env, ctx, "Carregar mais notas", CLICK_LOAD_MORE_NOTES) {
+            ui::add_view(env, body, btn);
+        }
+    }
 }
 
 fn render_tab_bar(env: JniEnv, root: JObj, ctx: JObj) {
@@ -949,9 +1200,15 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeOnClick(
             let tags = parse_tags_input(&ui::get_edit_text(env, as_obj(st.member_edit_tags)));
             let pronouns = ui::get_edit_text(env, as_obj(st.member_edit_pronouns)).trim().to_string();
             let role = ui::get_edit_text(env, as_obj(st.member_edit_role)).trim().to_string();
+            let (color, avatar_url) = st
+                .members
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| (m.color.clone(), m.avatar_url.clone()))
+                .unwrap_or_default();
             set_status(&mut st, "Salvando membro…", false);
             (
-                Task::UpdateMember { id, name, tags, pronouns, role },
+                Task::UpdateMember { id, name, tags, pronouns, role, color, avatar_url },
                 TASK_UPDATE_MEMBER,
             )
         }
@@ -1033,6 +1290,20 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeOnClick(
             drop(st);
             render(env);
             return;
+        }
+        CLICK_LOAD_MORE_MEMBERS => {
+            set_status(&mut st, "Carregando mais membros…", false);
+            (
+                Task::LoadMoreMembers { offset: st.members_offset },
+                TASK_LOAD_MORE_MEMBERS,
+            )
+        }
+        CLICK_LOAD_MORE_NOTES => {
+            set_status(&mut st, "Carregando mais notas…", false);
+            (
+                Task::LoadMoreNotes { offset: st.notes_offset },
+                TASK_LOAD_MORE_NOTES,
+            )
         }
         id if id >= CLICK_FRONT_SELECT_BASE && id < CLICK_FRONT_TIER_BASE => {
             let idx = (id - CLICK_FRONT_SELECT_BASE) as usize;
@@ -1193,52 +1464,97 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
         as_obj(st.activity)
     };
 
+    // Set by arms that completed a successful online call; drives the
+    // encrypted snapshot refresh right before the UI re-render.
+    let mut online_success = false;
+
     match task {
         Task::Restore => {
-            let saved = session::load(env, activity);
-            match saved.and_then(|cookie| match api::members(&cookie) {
-                Ok(members) => {
-                    let front = api::current_front(&cookie).ok().flatten();
-                    let (notes, pinned) = load_notes_pinned(&cookie);
-                    Some((cookie, members, front, notes, pinned))
-                }
-                Err(_) => None,
-            }) {
-                Some((cookie, members, front, notes, pinned)) => {
-                    let mut st = state().lock().expect("state poisoned");
-                    st.cookie = Some(cookie);
-                    st.members = members;
-                    st.front = front;
-                    reset_front_draft(&mut st);
-                    st.notes = notes;
-                    st.pinned_note_id = pinned;
-                    st.screen = Screen::Members;
-                    set_status(&mut st, "Sessão restaurada.", false);
-                }
+            match session::load(env, activity) {
                 None => {
-                    session::clear(env, activity);
                     let mut st = state().lock().expect("state poisoned");
                     st.cookie = None;
                     st.screen = Screen::Login;
                     set_status(&mut st, "Entre com sua conta de homologação.", false);
                 }
+                Some(cookie) => match api::members_page(&cookie, PAGE_SIZE, 0) {
+                    Ok((members, total)) => {
+                        let front = api::current_front(&cookie).ok().flatten();
+                        let (notes, pinned) = load_notes_pinned(&cookie);
+                        let mut st = state().lock().expect("state poisoned");
+                        st.cookie = Some(cookie);
+                        st.members_offset = members.len();
+                        st.members_total = total;
+                        st.members = members;
+                        st.front = front;
+                        reset_front_draft(&mut st);
+                        st.notes = notes;
+                        st.notes_offset = st.notes.len();
+                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
+                        st.pinned_note_id = pinned;
+                        st.screen = Screen::Members;
+                        online_success = true;
+                        set_status(&mut st, "Sessão restaurada.", false);
+                    }
+                    Err(msg) if is_auth_error(&msg) => {
+                        session::clear(env, activity);
+                        session::cache_clear(env, activity);
+                        let mut st = state().lock().expect("state poisoned");
+                        st.cookie = None;
+                        st.offline = false;
+                        st.snapshot_at = String::new();
+                        st.screen = Screen::Login;
+                        set_status(&mut st, msg, true);
+                    }
+                    Err(msg) => {
+                        // Network/other failure: keep the session and show
+                        // this owner's encrypted snapshot when there is one.
+                        match load_snapshot(env, activity, &cookie) {
+                            Some(snapshot) => {
+                                let mut st = state().lock().expect("state poisoned");
+                                st.cookie = Some(cookie);
+                                apply_snapshot(&mut st, snapshot);
+                                st.screen = Screen::Members;
+                                set_status(
+                                    &mut st,
+                                    "Você está offline — exibindo os dados salvos.",
+                                    false,
+                                );
+                            }
+                            None => {
+                                let mut st = state().lock().expect("state poisoned");
+                                st.cookie = Some(cookie);
+                                st.screen = Screen::Login;
+                                set_status(&mut st, msg, true);
+                            }
+                        }
+                    }
+                },
             }
         }
         Task::Login { email, password } => {
             match api::login(&email, &password) {
                 Ok(cookie) => {
                     session::save(env, activity, &cookie);
-                    let members = api::members(&cookie).unwrap_or_default();
+                    // A new session never inherits the previous owner's
+                    // cached snapshot (also enforced by the fingerprint).
+                    session::cache_clear(env, activity);
+                    let (members, total) = members_first_page(&cookie);
                     let front = api::current_front(&cookie).ok().flatten();
                     let (notes, pinned) = load_notes_pinned(&cookie);
                     let mut st = state().lock().expect("state poisoned");
                     st.cookie = Some(cookie);
+                    st.members_offset = members.len();
+                    st.members_total = total;
                     st.members = members;
                     st.front = front;
                     reset_front_draft(&mut st);
                     st.notes = notes;
+                    st.notes_offset = st.notes.len();
+                    st.notes_has_more = st.notes_offset == PAGE_SIZE;
                     st.pinned_note_id = pinned;
                     st.screen = Screen::Members;
+                    online_success = true;
                     set_status(&mut st, "Bem-vindo(a) ao QA2!", false);
                 }
                 Err(msg) => {
@@ -1254,14 +1570,17 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                 st.cookie.clone()
             };
             if let Some(cookie) = cookie {
-                match api::members(&cookie) {
-                    Ok(members) => {
+                match api::members_page(&cookie, PAGE_SIZE, 0) {
+                    Ok((members, total)) => {
                         let mut st = state().lock().expect("state poisoned");
+                        st.members_offset = members.len();
+                        st.members_total = total;
                         st.members = members;
                         st.screen = Screen::Members;
+                        online_success = true;
                         set_status(&mut st, "Membros atualizados.", false);
                     }
-                    Err(msg) => fail_to_login(env, activity, &mut state().lock().expect("state poisoned"), msg),
+                    Err(msg) => fail_load(env, activity, Screen::Members, msg),
                 }
             }
         }
@@ -1277,9 +1596,10 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         st.front = front;
                         reset_front_draft(&mut st);
                         st.screen = Screen::Front;
+                        online_success = true;
                         set_status(&mut st, "Frente atualizada.", false);
                     }
-                    Err(msg) => fail_to_login(env, activity, &mut state().lock().expect("state poisoned"), msg),
+                    Err(msg) => fail_load(env, activity, Screen::Front, msg),
                 }
             }
         }
@@ -1289,16 +1609,19 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                 st.cookie.clone()
             };
             if let Some(cookie) = cookie {
-                match api::notes(&cookie) {
+                match api::notes_page(&cookie, PAGE_SIZE, 0) {
                     Ok(notes) => {
                         let pinned = api::pinned_note_id(&cookie).ok().flatten();
                         let mut st = state().lock().expect("state poisoned");
                         st.notes = notes;
+                        st.notes_offset = st.notes.len();
+                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
                         st.pinned_note_id = pinned;
                         st.screen = Screen::Notes;
+                        online_success = true;
                         set_status(&mut st, "Notas atualizadas.", false);
                     }
-                    Err(msg) => fail_to_login(env, activity, &mut state().lock().expect("state poisoned"), msg),
+                    Err(msg) => fail_load(env, activity, Screen::Notes, msg),
                 }
             }
         }
@@ -1318,6 +1641,7 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         st.front = Some(front);
                         reset_front_draft(&mut st);
                         st.screen = Screen::Front;
+                        online_success = true;
                         set_status(&mut st, format!("Frente salva: {}", names.join(", ")), false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, msg),
@@ -1337,6 +1661,7 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         st.front = front;
                         reset_front_draft(&mut st);
                         st.screen = Screen::Front;
+                        online_success = true;
                         set_status(&mut st, "Frente encerrada.", false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Front, msg),
@@ -1354,9 +1679,12 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         let (notes, pinned) = load_notes_pinned(&cookie);
                         let mut st = state().lock().expect("state poisoned");
                         st.notes = notes;
+                        st.notes_offset = st.notes.len();
+                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
                         st.pinned_note_id = pinned;
                         st.clear_note_create = true;
                         st.screen = Screen::Notes;
+                        online_success = true;
                         set_status(&mut st, "Nota salva.", false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
@@ -1371,30 +1699,36 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             if let Some(cookie) = cookie {
                 match api::create_member(&cookie, &name) {
                     Ok(()) => {
-                        let members = api::members(&cookie).unwrap_or_default();
+                        let (members, total) = members_first_page(&cookie);
                         let mut st = state().lock().expect("state poisoned");
+                        st.members_offset = members.len();
+                        st.members_total = total;
                         st.members = members;
                         st.clear_new_member = true;
                         st.screen = Screen::Members;
+                        online_success = true;
                         set_status(&mut st, format!("Membro criado: {name}"), false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
                 }
             }
         }
-        Task::UpdateMember { id, name, tags, pronouns, role } => {
+        Task::UpdateMember { id, name, tags, pronouns, role, color, avatar_url } => {
             let cookie = {
                 let st = state().lock().expect("state poisoned");
                 st.cookie.clone()
             };
             if let Some(cookie) = cookie {
-                match api::update_member(&cookie, &id, &name, &tags, &pronouns, &role) {
+                match api::update_member(&cookie, &id, &name, &tags, &pronouns, &role, &color, &avatar_url) {
                     Ok(()) => {
-                        let members = api::members(&cookie).unwrap_or_default();
+                        let (members, total) = members_first_page(&cookie);
                         let mut st = state().lock().expect("state poisoned");
+                        st.members_offset = members.len();
+                        st.members_total = total;
                         st.members = members;
                         st.editing_member_id = None;
                         st.screen = Screen::Members;
+                        online_success = true;
                         set_status(&mut st, format!("Membro atualizado: {name}"), false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
@@ -1413,14 +1747,17 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                 };
                 match api::delete_member(&cookie, &id) {
                     Ok(()) => {
-                        let members = api::members(&cookie).unwrap_or_default();
+                        let (members, total) = members_first_page(&cookie);
                         let mut st = state().lock().expect("state poisoned");
+                        st.members_offset = members.len();
+                        st.members_total = total;
                         st.members = members;
                         st.pending_delete_member = None;
                         if st.editing_member_id.as_deref() == Some(id.as_str()) {
                             st.editing_member_id = None;
                         }
                         st.screen = Screen::Members;
+                        online_success = true;
                         set_status(&mut st, format!("Membro excluído: {name}"), false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
@@ -1445,6 +1782,8 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         let (notes, pinned) = load_notes_pinned(&cookie);
                         let mut st = state().lock().expect("state poisoned");
                         st.notes = notes;
+                        st.notes_offset = st.notes.len();
+                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
                         st.pinned_note_id = pinned;
                         if st.editing_note_id.as_deref() == Some(id.as_str()) {
                             st.editing_note_id = None;
@@ -1455,6 +1794,7 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                             Some(false) => "Nota desafixada.",
                             None => "Nota atualizada.",
                         };
+                        online_success = true;
                         set_status(&mut st, msg, false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
@@ -1472,12 +1812,65 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                         let (notes, pinned) = load_notes_pinned(&cookie);
                         let mut st = state().lock().expect("state poisoned");
                         st.notes = notes;
+                        st.notes_offset = st.notes.len();
+                        st.notes_has_more = st.notes_offset == PAGE_SIZE;
                         st.pinned_note_id = pinned;
                         if st.editing_note_id.as_deref() == Some(id.as_str()) {
                             st.editing_note_id = None;
                         }
                         st.screen = Screen::Notes;
+                        online_success = true;
                         set_status(&mut st, "Nota excluída.", false);
+                    }
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
+                }
+            }
+        }
+        Task::LoadMoreMembers { offset } => {
+            let cookie = {
+                let st = state().lock().expect("state poisoned");
+                st.cookie.clone()
+            };
+            if let Some(cookie) = cookie {
+                match api::members_page(&cookie, PAGE_SIZE, offset) {
+                    Ok((page, total)) => {
+                        let fetched = page.len();
+                        let mut st = state().lock().expect("state poisoned");
+                        for member in page {
+                            if !st.members.iter().any(|m| m.id == member.id) {
+                                st.members.push(member);
+                            }
+                        }
+                        st.members_offset = offset + fetched;
+                        st.members_total = total;
+                        st.screen = Screen::Members;
+                        online_success = true;
+                        set_status(&mut st, "Membros atualizados.", false);
+                    }
+                    Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Members, msg),
+                }
+            }
+        }
+        Task::LoadMoreNotes { offset } => {
+            let cookie = {
+                let st = state().lock().expect("state poisoned");
+                st.cookie.clone()
+            };
+            if let Some(cookie) = cookie {
+                match api::notes_page(&cookie, PAGE_SIZE, offset) {
+                    Ok(page) => {
+                        let fetched = page.len();
+                        let mut st = state().lock().expect("state poisoned");
+                        for note in page {
+                            if !st.notes.iter().any(|n| n.id == note.id) {
+                                st.notes.push(note);
+                            }
+                        }
+                        st.notes_offset = offset + fetched;
+                        st.notes_has_more = fetched == PAGE_SIZE;
+                        st.screen = Screen::Notes;
+                        online_success = true;
+                        set_status(&mut st, "Notas atualizadas.", false);
                     }
                     Err(msg) => fail_show(env, activity, &mut state().lock().expect("state poisoned"), Screen::Notes, msg),
                 }
@@ -1492,6 +1885,7 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
                 api::logout(&cookie);
             }
             session::clear(env, activity);
+            session::cache_clear(env, activity);
             let mut st = state().lock().expect("state poisoned");
             st.cookie = None;
             st.members.clear();
@@ -1499,6 +1893,12 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
             reset_front_draft(&mut st);
             st.notes.clear();
             st.pinned_note_id = None;
+            st.offline = false;
+            st.snapshot_at = String::new();
+            st.members_offset = 0;
+            st.members_total = 0;
+            st.notes_offset = 0;
+            st.notes_has_more = false;
             st.search_query = String::new();
             st.editing_member_id = None;
             st.editing_note_id = None;
@@ -1508,35 +1908,55 @@ pub extern "system" fn Java_com_solara_plural_qa2_NativeBridge_nativeRunTask(
         }
     }
 
+    if online_success {
+        persist_snapshot(env, activity);
+    }
+
     post_to_ui(env);
 }
 
+fn members_first_page(cookie: &str) -> (Vec<Member>, usize) {
+    api::members_page(cookie, PAGE_SIZE, 0).unwrap_or_default()
+}
+
 fn load_notes_pinned(cookie: &str) -> (Vec<NoteItem>, Option<String>) {
-    let notes = api::notes(cookie).unwrap_or_default();
+    let notes = api::notes_page(cookie, PAGE_SIZE, 0).unwrap_or_default();
     let pinned = api::pinned_note_id(cookie).ok().flatten();
     (notes, pinned)
 }
 
-fn fail_to_login(env: JniEnv, activity: JObj, st: &mut State, msg: String) {
-    if msg.contains("401") || msg.contains("expirada") {
+fn fail_show(env: JniEnv, activity: JObj, st: &mut State, screen: Screen, msg: String) {
+    if is_auth_error(&msg) {
+        st.screen = Screen::Login;
         st.cookie = None;
-        // A dead session must not survive in the secure store either,
-        // or the next launch would try to restore it again.
+        st.offline = false;
+        st.snapshot_at = String::new();
         session::clear(env, activity);
+        session::cache_clear(env, activity);
+    } else {
+        st.screen = screen;
+        st.offline = true;
     }
-    st.screen = Screen::Login;
     set_status(st, msg, true);
 }
 
-fn fail_show(env: JniEnv, activity: JObj, st: &mut State, screen: Screen, msg: String) {
-    if msg.contains("401") || msg.contains("expirada") {
-        st.screen = Screen::Login;
+/// A failed tab load: auth errors still drop the session, but a network
+/// failure keeps the user on the target screen with whatever is already
+/// in memory (the cached snapshot when restored offline).
+fn fail_load(env: JniEnv, activity: JObj, screen: Screen, msg: String) {
+    let mut st = state().lock().expect("state poisoned");
+    if is_auth_error(&msg) {
         st.cookie = None;
+        st.offline = false;
+        st.snapshot_at = String::new();
         session::clear(env, activity);
+        session::cache_clear(env, activity);
+        st.screen = Screen::Login;
     } else {
         st.screen = screen;
+        st.offline = true;
     }
-    set_status(st, msg, true);
+    set_status(&mut st, msg, true);
 }
 
 /// `NativeBridge.nativeOnUiResult()` — main thread; re-render from state.

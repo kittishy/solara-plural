@@ -15,43 +15,77 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Minimal secure storage bridge for the Rust session cookie.
+ * Minimal secure storage bridge for the Rust session cookie and the
+ * offline snapshot cache.
  *
- * The plaintext never touches disk: the AES-256 key lives in the Android
- * Keystore (hardware-backed where available) and only Base64 ciphertext+IV
- * is stored in private SharedPreferences. No androidx dependency, no
- * secrets in source.
+ * Plaintext never touches disk: AES-256 keys live in the Android
+ * Keystore (hardware-backed where available) and only Base64
+ * ciphertext+IV is stored in private SharedPreferences. Session and
+ * cache use separate prefs files and keystore aliases, so clearing one
+ * never disturbs the other. No androidx dependency, no secrets in source.
  */
 public final class SecureStore {
 
     private static final String KEY_ALIAS = "solara_qa2_session_v1";
     private static final String PREFS = "solara_qa2_secure";
     private static final String ENTRY = "session_cookie_v1";
+
+    private static final String CACHE_KEY_ALIAS = "solara_qa2_cache_v1";
+    private static final String CACHE_PREFS = "solara_qa2_cache";
+    private static final String CACHE_ENTRY = "snapshot_v1";
+
     private static final int GCM_TAG_BITS = 128;
 
     private SecureStore() {
     }
 
     public static boolean save(Context context, String value) {
+        return saveEntry(context, PREFS, ENTRY, KEY_ALIAS, value);
+    }
+
+    public static String load(Context context) {
+        return loadEntry(context, PREFS, ENTRY, KEY_ALIAS);
+    }
+
+    public static void clear(Context context) {
+        clearEntry(context, PREFS, ENTRY);
+    }
+
+    /** Offline snapshot (JSON owned by Rust; never credentials). */
+    public static boolean saveCache(Context context, String value) {
+        return saveEntry(context, CACHE_PREFS, CACHE_ENTRY, CACHE_KEY_ALIAS, value);
+    }
+
+    public static String loadCache(Context context) {
+        return loadEntry(context, CACHE_PREFS, CACHE_ENTRY, CACHE_KEY_ALIAS);
+    }
+
+    public static void clearCache(Context context) {
+        clearEntry(context, CACHE_PREFS, CACHE_ENTRY);
+    }
+
+    private static boolean saveEntry(Context context, String prefsName, String entry,
+                                     String alias, String value) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(alias));
             byte[] iv = cipher.getIV();
             byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
             String stored = Base64.encodeToString(iv, Base64.NO_WRAP)
                     + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP);
-            // Synchronous commit: Rust must not believe the session is
+            // Synchronous commit: Rust must not believe the value is
             // persisted when the write actually failed.
-            return prefs(context).edit().putString(ENTRY, stored).commit();
+            return prefs(context, prefsName).edit().putString(entry, stored).commit();
         } catch (Exception ignored) {
-            // Rust treats a missing stored value as "no saved session".
+            // Rust treats a missing stored value as "nothing saved".
             return false;
         }
     }
 
-    public static String load(Context context) {
+    private static String loadEntry(Context context, String prefsName, String entry,
+                                    String alias) {
         try {
-            String stored = prefs(context).getString(ENTRY, null);
+            String stored = prefs(context, prefsName).getString(entry, null);
             if (stored == null) {
                 return null;
             }
@@ -62,7 +96,8 @@ public final class SecureStore {
             byte[] iv = Base64.decode(parts[0], Base64.NO_WRAP);
             byte[] encrypted = Base64.decode(parts[1], Base64.NO_WRAP);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(alias),
+                    new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] plain = cipher.doFinal(encrypted);
             return new String(plain, StandardCharsets.UTF_8);
         } catch (Exception ignored) {
@@ -70,25 +105,25 @@ public final class SecureStore {
         }
     }
 
-    public static void clear(Context context) {
-        prefs(context).edit().remove(ENTRY).commit();
+    private static void clearEntry(Context context, String prefsName, String entry) {
+        prefs(context, prefsName).edit().remove(entry).commit();
     }
 
-    private static SharedPreferences prefs(Context context) {
+    private static SharedPreferences prefs(Context context, String prefsName) {
         return context.getApplicationContext()
-                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                .getSharedPreferences(prefsName, Context.MODE_PRIVATE);
     }
 
-    private static SecretKey getOrCreateKey() throws Exception {
+    private static SecretKey getOrCreateKey(String alias) throws Exception {
         KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
         keyStore.load(null);
-        if (keyStore.containsAlias(KEY_ALIAS)) {
-            return ((KeyStore.SecretKeyEntry) keyStore.getEntry(KEY_ALIAS, null)).getSecretKey();
+        if (keyStore.containsAlias(alias)) {
+            return ((KeyStore.SecretKeyEntry) keyStore.getEntry(alias, null)).getSecretKey();
         }
         KeyGenerator generator = KeyGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
         generator.init(new KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                alias,
                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

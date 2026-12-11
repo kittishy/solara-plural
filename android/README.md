@@ -76,11 +76,24 @@ for `aarch64-linux-android` and `x86_64-linux-android` by Gradle tasks
   (`POST/PUT/DELETE /api/members[/{id}]`, `/api/notes[/{id}]`,
   `POST /api/front` with `memberIds`/`memberTiers`/`note`);
   the pinned note id comes from `GET /api/notes/pinned` because the
-  notes list payload carries no pin flag.
+  notes list payload carries no pin flag. Lists paginate for real
+  (verified against the deployed QA2 API): members return
+  `data: {data, total}` with stable name,id order; notes return a bare
+  array (no total), so "more pages" there is inferred from a full page.
+  The UI loads 25 at a time and appends pages without duplicating ids.
 - **Secure session** (`session.rs` + `SecureStore.java`): the cookie pair
   is AES-256-GCM encrypted with an AndroidKeystore key; only ciphertext
   lands in private SharedPreferences. Restored on launch, cleared on
   logout or 401. No credentials are stored anywhere.
+- **Offline snapshot cache** (`app.rs` `Snapshot` + `SecureStore.saveCache`):
+  after every successful online load/write, members + current front +
+  notes (+ pin and pagination cursors) are serialized to JSON and stored
+  AES-GCM-encrypted in separate prefs under a separate keystore alias,
+  bound to the session by a cookie fingerprint (FNV-1a hash, no credential
+  material). With no network at restore, the snapshot is shown with a
+  visible "Modo offline · dados de …" banner instead of dropping the
+  session; failed tab loads stay on screen with in-memory data. Logout,
+  any 401, and login (new account) all clear the cache with the session.
 
 ## Build
 
@@ -120,15 +133,32 @@ created/edited/pinned/deleted from the UI, and a front defined with note
 text and a non-primary tier (`cofront`). Force-stop + relaunch restored
 the encrypted session with the edited member visible.
 
+Offline/pagination build (2026-12-11) revalidated on the same AVD:
+27 members / 27 notes seeded via the API → UI loads page 1 (25) with
+server total, "Carregar mais" appends the rest with no duplicates and
+the button disappears at the end (both lists) → radios off, force-stop,
+relaunch shows the encrypted snapshot with the offline banner and
+capture timestamp; offline tab switches and refresh keep the cached
+lists on screen → radios on, refresh returns online and the banner
+clears → logout, radios off, relaunch shows only the login screen
+(session and cache both gone). Colored avatar initials render for every
+member, including one carrying an https `avatarUrl` + custom `color`.
+
 ## Limitations / what is missing
 
-- `rustui` covers the core journeys but is not feature parity: no
-  avatar rendering; member editing covers name/tags/pronouns/role only
-  (no color/description/custom fields); note editing covers content and
-  pin only (title/category/member link are resent as stored, never
-  edited here); search is a client-side filter over the loaded list
-  (100-item load, no pagination UI); delete-note has no confirmation
-  step (member delete does).
+- `rustui` covers the core journeys but is not feature parity: avatars
+  are colored initials only (member `color` when set, otherwise a hashed
+  palette) — rendering an https avatar *image* needs an async bitmap
+  bridge (worker fetch → Bitmap global → ImageView), which is not
+  zero-cost in this JNI UI, so it is deliberately not done yet; member
+  editing covers name/tags/pronouns/role and resends stored
+  color/avatar (no color/description/custom-field editing); note editing
+  covers content and pin only (title/category/member link are resent as
+  stored, never edited here); search is a client-side filter over the
+  loaded pages; pagination loads 25 at a time and the snapshot mirrors
+  the latest online state (first page after a fresh online restore until
+  pages are loaded again); delete-note has no confirmation step
+  (member delete does).
 - No push registration in either flavor (see above); no TWA/assetlinks
   (deliberate: these are homologation shells, not the production TWA).
 - Webview downloads on API 24–28 fall back to the external browser.
