@@ -1,6 +1,12 @@
 # Retomada da reescrita Rust
 
-## Importação por partes — 11 de dezembro
+## Última homologação confirmada — 11 de dezembro
+
+O snapshot Rust de `1a35d9d` passou na importação pelo navegador na Vercel (`solara-rust-db-qa2`, deployment `dpl_G7iZvNmquqTMVPhcAQdvLiU6U3i3`). O teste confirmou 16 MiB em 16 partes e um único membro persistido. Frente e nota sobreviveram a novo login em homologação. Os números de concorrência e o escopo do ensaio de atualização da PWA estão em `PARITY.md`.
+
+`97f2bf9` alterou o middleware de mutações e a CSP depois dessa implantação. Revalidar o caminho autenticado e o botão de tentar novamente offline no candidato antes de liberá-lo. SMTP teve prova de transporte replicado em sink local; push e PluralKit tiveram testes locais de criptografia, contratos e clientes simulados. Entrega e sincronização reais continuam sem prova com contas externas de QA.
+
+## Importação por partes — registro local anterior
 
 `node docs/rust/scripts/import-browser.cjs` passou em Chromium no loopback com PostgreSQL descartável: o formulário importou 16.777.216 bytes em 16 partes; a maior requisição teve 1.398.138 bytes. Uma segunda finalização retornou o mesmo resultado (`imported: 1`) e a exportação confirmou um único membro. A prova hospedada deve usar o mesmo script com a URL de homologação. O endpoint de requisição única continua disponível para clientes existentes.
 

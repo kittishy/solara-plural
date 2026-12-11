@@ -1,6 +1,8 @@
 # Paridade da web e da PWA
 
-**Importação, 11/dez — Chromium local + PostgreSQL descartável:** `node docs/rust/scripts/import-browser.cjs` confirmou 16 MiB exatos pelo formulário e finalização repetida sem duplicação. Esta evidência não cobre a Function hospedada. `node --test rust/scripts/import-upload.test.cjs` verifica a fidelidade dos bytes de cada parte.
+**Importação, 11/dez — Chromium local e Vercel:** `docs/rust/scripts/import-browser.cjs` passou nos dois ambientes. Na homologação (`1a35d9d`, deployment `dpl_G7iZvNmquqTMVPhcAQdvLiU6U3i3`), o formulário enviou 16.777.216 bytes em 16 partes, a maior requisição teve 1.398.138 bytes e a exportação confirmou um único membro após repetir a finalização. Em PostgreSQL local, `docs/rust/scripts/import-resume.cjs` também comprovou retomada em nova sessão, isolamento entre contas, finalizações simultâneas, cotas e rejeição de linhas expiradas.
+
+**PWA:** Chromium local ativou `v12 → v13 → v12` no mesmo perfil, trocou o controlador, substituiu os caches e serviu a contingência offline. O proxy de teste alterou a versão do worker: a prova cobre o navegador, não uma troca entre deployments nem instalação em aparelho Android.
 
 Referência: commit `022bbe6`. O inventário abaixo identifica superfícies do produto Next.js. A presença de uma rota ou de um teste na referência não certifica o comportamento equivalente em Rust. Em cada linha, a aceitação exige evidência do binário Rust, do navegador e do banco isolado quando aplicável.
 
@@ -164,3 +166,5 @@ Rotas parametrizadas usam os nomes de pasta do App Router. Os métodos abaixo v�
 - `scripts/member-sync-core.test.cjs`
 - `scripts/pluralkit-api.test.cjs`
 - `scripts/pluralkit-front-sync.test.cjs`
+- **Homologação web (2026-12-11, `solara-rust-db-qa2`):** `docs/rust/scripts/qa2-front-notes.cjs` confirmou a frente (membro e texto) e a nota após logout e novo login. As APIs administrativas de usuários e métricas responderam `401` para anônimo e `403` para conta comum. Acesso positivo de administrador e SSR administrativo ainda não comprovados nesse ambiente.
+- **Concorrência observada na homologação:** 30 leituras autenticadas simultâneas de frente, notas e membros retornaram `200`; até os cabeçalhos, p50 de 2.006 ms, máximo de 8.271 ms e lote de 8.303 ms. A primeira resposta de saúde levou 213 ms no cliente; não houve identificação de instância fria.
