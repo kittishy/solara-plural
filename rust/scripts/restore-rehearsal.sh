@@ -23,8 +23,10 @@ mkdir -p "$TMP_DIR"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-SERVER_BIN="$RUST_DIR/target/debug/solara-server"
-[ -x "$SERVER_BIN" ] || SERVER_BIN="$SERVER_BIN.exe"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) SERVER_BIN="$RUST_DIR/target/debug/solara-server.exe" ;;
+  *) SERVER_BIN="$RUST_DIR/target/debug/solara-server" ;;
+esac
 
 : "${PGHOST:?PGHOST is required (disposable PostgreSQL host)}"
 : "${PGPORT:?PGPORT is required}"
