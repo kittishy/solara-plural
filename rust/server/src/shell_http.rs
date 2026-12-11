@@ -417,6 +417,7 @@ pub fn routes() -> Router<PgPool> {
         .route("/service-worker.js", get(service_worker_js))
         .route("/pwa-register.js", get(register_worker_js))
         .route("/import-upload.js", get(import_upload_js))
+        .route("/push-subscribe.js", get(push_subscribe_js))
         .route("/front-history-tz.js", get(front_history_tz_js))
         .route("/front-draft.js", get(front_draft_js))
         .route("/offline.html", get(offline_html))
@@ -757,6 +758,15 @@ async fn register_worker_js() -> Response {
 async fn import_upload_js() -> Response {
     shell_response(
         include_str!("import-upload.js"),
+        "text/javascript; charset=utf-8",
+    )
+}
+
+/// GET /push-subscribe.js — Web Push opt-in for the notification settings
+/// page (see the file header); external 'self' script like import-upload.js.
+async fn push_subscribe_js() -> Response {
+    shell_response(
+        include_str!("push-subscribe.js"),
         "text/javascript; charset=utf-8",
     )
 }
@@ -1104,6 +1114,14 @@ mod tests {
         assert!(!OFFLINE_HTML.contains("onclick"));
         assert!(OFFLINE_HTML.contains("<form method=\"get\" action=\"\">"));
         assert!(OFFLINE_HTML.contains("Tentar novamente"));
+        // Web Push opt-in script (served at /push-subscribe.js): same
+        // subscribe + token/test shapes as lib/notifications/browser.ts.
+        let push_js = include_str!("push-subscribe.js");
+        assert!(push_js.contains("pushManager.subscribe"));
+        assert!(push_js.contains("userVisibleOnly: true"));
+        assert!(push_js.contains("/api/notifications/tokens"));
+        assert!(push_js.contains("/api/notifications/test"));
+        assert!(push_js.contains("web_push_not_configured"));
     }
 
     #[tokio::test]
@@ -1153,6 +1171,13 @@ mod tests {
         assert_eq!(
             offline.headers()["content-type"],
             "text/html; charset=utf-8"
+        );
+
+        let push_script = push_subscribe_js().await;
+        assert_eq!(push_script.status(), StatusCode::OK);
+        assert_eq!(
+            push_script.headers()["content-type"],
+            "text/javascript; charset=utf-8"
         );
     }
 

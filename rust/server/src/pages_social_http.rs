@@ -21,9 +21,14 @@
 //!   store/API behind it; the SSR equivalent is a `solara.hide-previews`
 //!   cookie set by the toggle form below.
 //! - `settings/notifications` push permission/subscription and the test
-//!   notification are browser-only in TS; the SSR page shows the status
-//!   copy and the notification-type rows. The JSON push APIs stay the path
-//!   for enabling/sync/test.
+//!   notification are browser-only in TS; the SSR page renders the status
+//!   copy, the enable/test controls and the public VAPID key (from
+//!   `NEXT_PUBLIC_WEB_PUSH_VAPID_PUBLIC_KEY`, trimmed; empty renders the
+//!   not-configured state), and `/push-subscribe.js` drives the same
+//!   `pushManager.subscribe` + token/test JSON APIs as
+//!   `lib/notifications/browser.ts`. The TS page offers no
+//!   revoke/disable control, so none is rendered here either (the DELETE
+//!   token route exists for API/native clients).
 //! - `settings/theme` persists per-device client-side in TS
 //!   (`lib/theme.ts`); the SSR page displays the Solara defaults.
 //! - `settings/integrations` token save stores the PluralKit token
@@ -1082,13 +1087,22 @@ async fn save_privacy(
 // Settings: notifications / theme (display pages; see module docs)
 // ---------------------------------------------------------------------------
 
+/// Trimmed `NEXT_PUBLIC_WEB_PUSH_VAPID_PUBLIC_KEY` (a public key, exposed
+/// to the page exactly like the TS `NEXT_PUBLIC_` env); `None` when the
+/// value is unset or blank, which renders the not-configured state.
+fn web_push_public_key_from(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
 async fn notification_settings_page(
     State(pool): State<PgPool>,
     headers: HeaderMap,
     Path(locale): Path<String>,
 ) -> Result<Html<String>, PageError> {
     owner(&pool, &headers, &locale).await?;
-    Ok(Html(render_notification_settings_page(&locale)))
+    let env_key = std::env::var("NEXT_PUBLIC_WEB_PUSH_VAPID_PUBLIC_KEY").ok();
+    let public_key = web_push_public_key_from(env_key.as_deref());
+    Ok(Html(render_notification_settings_page(&locale, public_key)))
 }
 
 async fn theme_page(
@@ -1743,6 +1757,17 @@ mod tests {
     #[test]
     fn routes_construct_without_panic() {
         let _router = routes();
+    }
+
+    #[test]
+    fn web_push_public_key_trims_and_rejects_blank() {
+        assert_eq!(web_push_public_key_from(None), None);
+        assert_eq!(web_push_public_key_from(Some("")), None);
+        assert_eq!(web_push_public_key_from(Some("   ")), None);
+        assert_eq!(
+            web_push_public_key_from(Some(" BKey123-_ ")),
+            Some("BKey123-_")
+        );
     }
 
     #[tokio::test]

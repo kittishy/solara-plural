@@ -136,6 +136,32 @@ struct SocialLabels {
     hide_previews_desc: &'static str,
     push_disabled: &'static str,
     push_disabled_desc: &'static str,
+    push_enabled: &'static str,
+    push_enabled_desc: &'static str,
+    push_blocked: &'static str,
+    push_blocked_desc: &'static str,
+    denied_how_to: &'static str,
+    needs_sync: &'static str,
+    needs_sync_desc: &'static str,
+    push_unsupported: &'static str,
+    push_unsupported_desc: &'static str,
+    push_not_configured: &'static str,
+    push_not_configured_desc: &'static str,
+    enable_push: &'static str,
+    enabling: &'static str,
+    resync: &'static str,
+    send_test: &'static str,
+    sending_test: &'static str,
+    test_sent: &'static str,
+    test_failed: &'static str,
+    test_rate_limited: &'static str,
+    test_no_subs: &'static str,
+    err_unsupported: &'static str,
+    err_push_unsupported: &'static str,
+    err_denied: &'static str,
+    err_not_configured: &'static str,
+    err_save_failed: &'static str,
+    err_unknown: &'static str,
     notif_types: &'static str,
     front_changes: &'static str,
     friend_requests: &'static str,
@@ -313,6 +339,32 @@ fn social_labels(copy: Labels) -> SocialLabels {
             hide_previews_desc: "Recolhe a nota da frente no Início e os trechos na lista de Notas. Nomes e títulos continuam visíveis.",
             push_disabled: "Push desativado",
             push_disabled_desc: "Ative para receber alertas",
+            push_enabled: "Push ativado",
+            push_enabled_desc: "Você recebe alertas em tempo real",
+            push_blocked: "Push bloqueado",
+            push_blocked_desc: "Ative nas configurações do navegador",
+            denied_how_to: "Para reativar: nas configurações do site no navegador, libere as notificações e recarregue.",
+            needs_sync: "Sincronização pendente",
+            needs_sync_desc: "As notificações estão permitidas. Sincronize este aparelho para recebê-las.",
+            push_unsupported: "Não suportado",
+            push_unsupported_desc: "Seu navegador não suporta notificações push",
+            push_not_configured: "Push não configurado",
+            push_not_configured_desc: "Push ainda não está configurado no servidor",
+            enable_push: "Ativar push",
+            enabling: "Ativando...",
+            resync: "Resincronizar",
+            send_test: "Enviar notificação de teste",
+            sending_test: "Enviando...",
+            test_sent: "Enviado! Deve chegar neste aparelho num instante.",
+            test_failed: "Não foi possível enviar o teste a este aparelho. Sincronize o aparelho e tente de novo.",
+            test_rate_limited: "Muitos testes seguidos. Aguarde alguns minutos e tente de novo.",
+            test_no_subs: "Ative o push primeiro, depois envie um teste.",
+            err_unsupported: "Não suportado neste navegador",
+            err_push_unsupported: "Push não é suportado neste navegador",
+            err_denied: "Permissão negada — ative nas configurações do navegador",
+            err_not_configured: "Push ainda não está configurado no servidor",
+            err_save_failed: "Falha ao salvar inscrição",
+            err_unknown: "Erro desconhecido",
             notif_types: "Tipos de notificação",
             front_changes: "Mudanças de frente",
             friend_requests: "Pedidos de amizade",
@@ -487,6 +539,32 @@ fn social_labels(copy: Labels) -> SocialLabels {
             hide_previews_desc: "Oculta la nota del front en Inicio y los fragmentos en la lista de Notas. Los nombres y títulos siguen visibles.",
             push_disabled: "Push desactivado",
             push_disabled_desc: "Activa para recibir alertas",
+            push_enabled: "Push activado",
+            push_enabled_desc: "Recibes alertas en tiempo real",
+            push_blocked: "Push bloqueado",
+            push_blocked_desc: "Activa en la configuración del navegador",
+            denied_how_to: "Para reactivar: en los ajustes del sitio en tu navegador, permite las notificaciones y recarga.",
+            needs_sync: "Sincronización pendiente",
+            needs_sync_desc: "Las notificaciones están permitidas. Sincroniza este dispositivo para recibirlas.",
+            push_unsupported: "No compatible",
+            push_unsupported_desc: "Tu navegador no admite notificaciones push",
+            push_not_configured: "Push no configurado",
+            push_not_configured_desc: "Push aún no está configurado en el servidor",
+            enable_push: "Activar push",
+            enabling: "Activando...",
+            resync: "Resincronizar",
+            send_test: "Enviar notificación de prueba",
+            sending_test: "Enviando...",
+            test_sent: "Enviado! Debería llegar a este dispositivo en un momento.",
+            test_failed: "No se pudo enviar la prueba a este dispositivo. Sincronízalo y vuelve a intentarlo.",
+            test_rate_limited: "Demasiadas pruebas seguidas. Espera unos minutos y vuelve a intentarlo.",
+            test_no_subs: "Activa push primero, luego envía una prueba.",
+            err_unsupported: "No compatible con este navegador",
+            err_push_unsupported: "Push no compatible en este navegador",
+            err_denied: "Permiso denegado — activa en la configuración del navegador",
+            err_not_configured: "Push aún no está configurado en el servidor",
+            err_save_failed: "Error al guardar suscripción",
+            err_unknown: "Error desconocido",
             notif_types: "Tipos de notificación",
             front_changes: "Cambios de frente",
             friend_requests: "Solicitudes de amistad",
@@ -661,6 +739,32 @@ fn social_labels(copy: Labels) -> SocialLabels {
             hide_previews_desc: "Hides the front note on Home and excerpts in Notes. Names and titles stay visible.",
             push_disabled: "Push disabled",
             push_disabled_desc: "Enable to receive alerts",
+            push_enabled: "Push enabled",
+            push_enabled_desc: "You receive real-time alerts",
+            push_blocked: "Push blocked",
+            push_blocked_desc: "Enable in browser settings",
+            denied_how_to: "To re-enable: in your browser/site settings, allow notifications for this site, then reload.",
+            needs_sync: "Device needs to sync",
+            needs_sync_desc: "Notifications are allowed. Sync this device to receive them.",
+            push_unsupported: "Not supported",
+            push_unsupported_desc: "Your browser does not support push notifications",
+            push_not_configured: "Push not configured",
+            push_not_configured_desc: "Push is not yet configured on the server",
+            enable_push: "Enable push",
+            enabling: "Enabling...",
+            resync: "Resync",
+            send_test: "Send a test notification",
+            sending_test: "Sending...",
+            test_sent: "Sent! It should arrive on this device in a moment.",
+            test_failed: "Couldn't send the test to this device. Sync the device and try again.",
+            test_rate_limited: "Too many tests. Wait a few minutes and try again.",
+            test_no_subs: "Turn on push first, then send a test.",
+            err_unsupported: "Not supported in this browser",
+            err_push_unsupported: "Push not supported in this browser",
+            err_denied: "Permission denied — enable in browser settings",
+            err_not_configured: "Push is not yet configured on the server",
+            err_save_failed: "Failed to save subscription",
+            err_unknown: "Unknown error",
             notif_types: "Notification types",
             front_changes: "Front changes",
             friend_requests: "Friend requests",
@@ -1284,19 +1388,70 @@ pub fn render_privacy_page(locale: &str, view: &PrivacyView) -> String {
 // Settings: notifications (push status)
 // ---------------------------------------------------------------------------
 
-pub fn render_notification_settings_page(locale: &str) -> String {
+pub fn render_notification_settings_page(locale: &str, vapid_public_key: Option<&str>) -> String {
     let copy = labels(locale);
     let s = social_labels(copy);
     let lang = copy.lang;
     let base = settings_path(lang);
+    let public_key = vapid_public_key
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
+    let configured = !public_key.is_empty();
+    let (status_title, status_desc) = if configured {
+        (s.push_disabled, s.push_disabled_desc)
+    } else {
+        (s.push_not_configured, s.push_not_configured_desc)
+    };
     document(
         copy,
         s.notifications_title,
         view! {
             {back_link(lang, &base, copy)}
             <h1>{s.notifications_title}</h1>
-            <h2>{s.push_disabled}</h2>
-            <p>{s.push_disabled_desc}</p>
+            <section id="push-settings"
+                     data-enabled=s.push_enabled
+                     data-enabled-desc=s.push_enabled_desc
+                     data-blocked=s.push_blocked
+                     data-blocked-desc=s.push_blocked_desc
+                     data-needs-sync=s.needs_sync
+                     data-needs-sync-desc=s.needs_sync_desc
+                     data-unsupported=s.push_unsupported
+                     data-unsupported-desc=s.push_unsupported_desc
+                     data-disabled=s.push_disabled
+                     data-disabled-desc=s.push_disabled_desc
+                     data-not-configured=s.push_not_configured
+                     data-not-configured-desc=s.push_not_configured_desc>
+                <h2 id="push-status-title">{status_title}</h2>
+                <p id="push-status-desc">{status_desc}</p>
+                <span id="push-messages" hidden=true
+                      data-error-unsupported=s.err_unsupported
+                      data-error-push-unsupported=s.err_push_unsupported
+                      data-error-denied=s.err_denied
+                      data-error-not-configured=s.err_not_configured
+                      data-error-save-failed=s.err_save_failed
+                      data-error-unknown=s.err_unknown
+                      data-test-sent=s.test_sent
+                      data-test-failed=s.test_failed
+                      data-test-rate-limited=s.test_rate_limited
+                      data-test-no-subs=s.test_no_subs
+                      data-enabling=s.enabling
+                      data-sending-test=s.sending_test
+                      data-enable-push=s.enable_push
+                      data-resync=s.resync></span>
+                <input id="push-vapid-key" type="hidden" value=public_key.to_owned()/>
+                <input id="push-device-id" type="hidden" value=""/>
+                <p>
+                    <button id="push-enable" type="button" disabled=!configured>{s.enable_push}</button>
+                </p>
+                <p id="push-denied-hint" hidden=true>{s.denied_how_to}</p>
+                <p id="push-error" role="alert"></p>
+                <p>
+                    <button id="push-test" type="button" hidden=true>{s.send_test}</button>
+                </p>
+                <p id="push-test-status" role="status"></p>
+            </section>
+            <script defer src="/push-subscribe.js"></script>
             <h2>{s.notif_types}</h2>
             <ul>
                 <li class="note-link"><span>{s.front_changes}: </span><span>{s.active_label}</span></li>
@@ -1879,6 +2034,87 @@ mod tests {
         assert!(html.contains("Seleção"));
         assert!(html.contains("Texto curto"));
         assert!(html.contains("/pt-BR/settings/custom-fields/cf1/delete"));
+    }
+
+    #[test]
+    fn notification_settings_render_push_controls_localized() {
+        let cases = [
+            (
+                "pt-BR",
+                "Ativar push",
+                "Enviar notificação de teste",
+                "Push não configurado",
+                "Push desativado",
+            ),
+            (
+                "es",
+                "Activar push",
+                "Enviar notificación de prueba",
+                "Push no configurado",
+                "Push desactivado",
+            ),
+            (
+                "en",
+                "Enable push",
+                "Send a test notification",
+                "Push not configured",
+                "Push disabled",
+            ),
+        ];
+        for (locale, enable, send_test, not_configured, disabled) in cases {
+            let configured = render_notification_settings_page(locale, Some("BKey123-_"));
+            assert!(configured.contains(enable), "{locale}: {configured}");
+            assert!(configured.contains(send_test), "{locale}: {configured}");
+            assert!(configured.contains("id=\"push-enable\""), "{configured}");
+            assert!(configured.contains("id=\"push-test\""), "{configured}");
+            assert!(configured.contains("id=\"push-error\""), "{configured}");
+            assert!(
+                configured.contains("id=\"push-test-status\""),
+                "{configured}"
+            );
+            assert!(
+                configured.contains("src=\"/push-subscribe.js\""),
+                "{configured}"
+            );
+            assert!(
+                configured.contains("id=\"push-vapid-key\" type=\"hidden\" value=\"BKey123-_\""),
+                "{locale}: {configured}"
+            );
+            assert!(
+                configured.contains("data-error-not-configured="),
+                "{locale}: {configured}"
+            );
+            // The not-configured copy still rides in the data attributes
+            // (JS error mapping), but the visible status is "disabled".
+            assert!(
+                configured.contains(&format!("id=\"push-status-title\">{disabled}")),
+                "{locale}: {configured}"
+            );
+
+            for missing in [None, Some(""), Some("   ")] {
+                let unconfigured = render_notification_settings_page(locale, missing);
+                assert!(
+                    unconfigured.contains(&format!("id=\"push-status-title\">{not_configured}")),
+                    "{locale}/{missing:?}: {unconfigured}"
+                );
+                assert!(
+                    unconfigured.contains("disabled"),
+                    "{locale}/{missing:?}: {unconfigured}"
+                );
+                assert!(
+                    unconfigured.contains("id=\"push-vapid-key\" type=\"hidden\" value=\"\""),
+                    "{locale}/{missing:?}: {unconfigured}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn notification_settings_escapes_vapid_key_attribute() {
+        let html = render_notification_settings_page("en", Some("\"><script>alert(1)</script>"));
+        assert!(!html.contains("\"><script>alert(1)</script>"), "{html}");
+        assert!(html.contains("&quot;"), "{html}");
+        assert!(html.contains("&lt;script&gt;"), "{html}");
     }
 
     #[test]
