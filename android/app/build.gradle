@@ -1,0 +1,125 @@
+apply plugin: 'com.android.application'
+
+// ---------------------------------------------------------------------------
+// Rust native library (android/native -> libsolara_native.so per ABI).
+// Built with cargo using the NDK clang as linker for
+// aarch64-linux-android (arm64-v8a devices) and x86_64-linux-android
+// (emulator), then copied into src/main/jniLibs. Prerequisites: cargo and
+// the two rustup targets installed (android/build-apk.ps1 installs them).
+// ---------------------------------------------------------------------------
+
+def nativeDir = new File(rootProject.projectDir, 'native')
+def rustTargetDir = new File(project.buildDir, 'rust-target')
+def isWindows = System.getProperty('os.name').toLowerCase().contains('win')
+def cargoCmd = System.getenv('CARGO') ?: (isWindows ? 'cargo.exe' : 'cargo')
+
+def resolveSdkDir = {
+    def fromProps = null
+    def propsFile = new File(rootProject.projectDir, 'local.properties')
+    if (propsFile.exists()) {
+        propsFile.eachLine { line ->
+            if (line.startsWith('sdk.dir=')) {
+                fromProps = line.substring('sdk.dir='.length()).replace('\\:', ':').replace('\\\\', '\\')
+            }
+        }
+    }
+    def candidate = fromProps ?: System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+    if (candidate) {
+        return new File(candidate)
+    }
+    return new File(System.getenv('LOCALAPPDATA') ?: '', 'Android/Sdk')
+}
+
+def findNdkClang = { String triple ->
+    File sdk = resolveSdkDir()
+    File ndkRoot = new File(sdk, 'ndk')
+    File ndkDir = null
+    if (ndkRoot.isDirectory()) {
+        ndkDir = ndkRoot.listFiles().findAll { it.isDirectory() }.sort { it.name }.last()
+    }
+    if (ndkDir == null) {
+        throw new GradleException("Android NDK not found under ${ndkRoot}. " +
+            'Set ANDROID_HOME to the local SDK (LOCALAPPDATA\\Android\\Sdk).')
+    }
+    String hostTag = isWindows ? 'windows-x86_64' : 'linux-x86_64'
+    String suffix = isWindows ? '.cmd' : ''
+    File clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/${triple}24-clang${suffix}")
+    if (!clang.exists()) {
+        throw new GradleException("NDK clang not found: ${clang}")
+    }
+    return clang.absolutePath
+}
+
+def rustAbis = [
+    'arm64-v8a': 'aarch64-linux-android',
+    'x86_64'   : 'x86_64-linux-android',
+]
+
+rustAbis.each { abi, triple ->
+    tasks.register("buildRustNative_${abi.replace('-', '_')}", Exec) {
+        description = "Build libsolara_native.so for ${abi} (${triple})"
+        inputs.files(fileTree(dir: nativeDir, include: ['src/**/*.rs', 'Cargo.toml']))
+        outputs.file(new File(rustTargetDir, "${triple}/release/libsolara_native.so"))
+        workingDir nativeDir
+        environment 'CARGO_TARGET_DIR', rustTargetDir.absolutePath
+        environment "CARGO_TARGET_${triple.toUpperCase().replace('-', '_')}_LINKER", findNdkClang(triple)
+        commandLine cargoCmd, 'build', '--release', '--target', triple,
+            '--manifest-path', new File(nativeDir, 'Cargo.toml').absolutePath
+    }
+}
+
+tasks.register('copyRustNative', Copy) {
+    description = 'Copy libsolara_native.so per ABI into src/main/jniLibs'
+    dependsOn tasks.named('buildRustNative_arm64_v8a'), tasks.named('buildRustNative_x86_64')
+    rustAbis.each { abi, triple ->
+        from(new File(rustTargetDir, "${triple}/release")) {
+            include 'libsolara_native.so'
+            into abi
+        }
+    }
+    into new File(projectDir, 'src/main/jniLibs')
+    doFirst {
+        rustAbis.each { abi, triple ->
+            File so = new File(rustTargetDir, "${triple}/release/libsolara_native.so")
+            if (!so.exists()) {
+                throw new GradleException("Rust build did not produce ${so}. " +
+                    'Run: rustup target add aarch64-linux-android x86_64-linux-android')
+            }
+        }
+    }
+}
+
+preBuild.dependsOn(copyRustNative)
+
+android {
+    namespace = "com.solara.plural.qa2"
+    compileSdk = rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        // Distinct from the production applicationId (com.solara.plural) so
+        // this debug-signed homologation APK installs side-by-side with the
+        // signed production app instead of conflicting with its signature.
+        applicationId "com.solara.plural.qa2"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "0.1.0-qa2"
+    }
+
+    buildTypes {
+        debug {
+            // Homologation only: Gradle's auto-generated debug key. No
+            // release signing config, no keystore, no public signature.
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Intentionally empty: framework-only shell (Activity + WebView), so the
+    // homologation build resolves nothing beyond AGP itself.
+}

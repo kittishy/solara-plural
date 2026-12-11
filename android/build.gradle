@@ -1,0 +1,27 @@
+// Top-level build file. Versions mirror the production Capacitor project
+// (solara-plural-apk/android): AGP 8.13.0, Gradle wrapper 8.14.3. No
+// google-services classpath: this homologation build deliberately carries
+// no Firebase/FCM configuration.
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+    }
+}
+
+apply from: "variables.gradle"
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}

@@ -1,0 +1,9 @@
+/.gradle/
+local.properties
+/build/
+app/build/
+*.apk
+*.aab
+# Built by cargo/Gradle from android/native sources; never commit binaries.
+native/target/
+app/src/main/jniLibs/

@@ -1,0 +1,17 @@
+[package]
+name = "solara-native"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust bridge for the Solara Plural QA2 homologation Android shell"
+license = "MIT"
+
+# Standalone crate: intentionally NOT a member of the rust/ workspace so the
+# server workspace builds (and CI) are unaffected by the Android targets.
+[workspace]
+
+[lib]
+name = "solara_native"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+panic = "abort"

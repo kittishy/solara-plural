@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Background matches the PWA manifest theme_color (#0e0b16) so the
+         window never flashes white before the WebView paints. -->
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0e0b16</item>
+        <item name="android:statusBarColor">#0e0b16</item>
+        <item name="android:navigationBarColor">#0e0b16</item>
+    </style>
+</resources>

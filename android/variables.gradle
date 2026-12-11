@@ -1,0 +1,7 @@
+// SDK levels mirror the production Capacitor project (solara-plural-apk):
+// min 24 / compile 36 / target 36.
+ext {
+    minSdkVersion = 24
+    compileSdkVersion = 36
+    targetSdkVersion = 36
+}
