@@ -4,7 +4,9 @@
 
 O snapshot Rust de `1a35d9d` passou na importação pelo navegador na Vercel (`solara-rust-db-qa2`, deployment `dpl_G7iZvNmquqTMVPhcAQdvLiU6U3i3`). O teste confirmou 16 MiB em 16 partes e um único membro persistido. Frente e nota sobreviveram a novo login em homologação. Os números de concorrência e o escopo do ensaio de atualização da PWA estão em `PARITY.md`.
 
-`97f2bf9` alterou o middleware de mutações e a CSP depois dessa implantação. Revalidar o caminho autenticado e o botão de tentar novamente offline no candidato antes de liberá-lo. SMTP teve prova de transporte replicado em sink local; push e PluralKit tiveram testes locais de criptografia, contratos e clientes simulados. Entrega e sincronização reais continuam sem prova com contas externas de QA.
+O snapshot `97f2bf9` foi revalidado no [deployment isolado](https://vercel.com/julia-santinis-projects/solara-rust-db-qa2/HJbLWeHUZcfx7t7xfy3jcxHTC1ac): Chromium importou novamente 16 MiB sem duplicação, e seis rotas retornaram `script-src 'self'`. Com o service worker ativo, o botão “Tentar novamente” manteve a contingência enquanto offline e abriu a página de configurações após reconectar.
+
+O candidato seguinte, `062b9b8`, normaliza portas padrão explícitas no middleware de origem. Os testes locais passaram; a evidência hospedada acima pertence a `97f2bf9`. SMTP teve prova de transporte replicado em sink local; push e PluralKit tiveram testes locais de criptografia, contratos e clientes simulados. Entrega e sincronização reais continuam sem prova com contas externas de QA.
 
 ## Importação por partes — registro local anterior
 
