@@ -48,6 +48,13 @@ jobs:
         run: node scripts/test-schema.mjs | psql -X --single-transaction -v ON_ERROR_STOP=1 "$SOLARA_TEST_DATABASE_URL"
       - name: Check private Rust tables
         run: psql -X -v ON_ERROR_STOP=1 "$SOLARA_TEST_DATABASE_URL" -f scripts/check-private-schema.sql
+      - name: Native pg_dump/pg_restore rehearsal + authenticated smoke
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: bash scripts/restore-rehearsal.sh
       - name: Format
         run: cargo fmt --all -- --check
       - name: Import transport byte fidelity
