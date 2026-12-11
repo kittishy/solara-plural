@@ -410,6 +410,7 @@ pub fn routes() -> Router<PgPool> {
         .route("/icons/{filename}", get(manifest_icon))
         .route("/service-worker.js", get(service_worker_js))
         .route("/pwa-register.js", get(register_worker_js))
+        .route("/import-upload.js", get(import_upload_js))
         .route("/offline.html", get(offline_html))
         // Redirect-only entry points (see module docs): `/` and `/login`
         // localize, `/chat` and `/{locale}/chat` are the legacy shortcut.
@@ -741,6 +742,13 @@ async fn service_worker_js() -> Response {
 async fn register_worker_js() -> Response {
     shell_response(
         "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/service-worker.js').catch(() => {}); }",
+        "text/javascript; charset=utf-8",
+    )
+}
+
+async fn import_upload_js() -> Response {
+    shell_response(
+        include_str!("import-upload.js"),
         "text/javascript; charset=utf-8",
     )
 }

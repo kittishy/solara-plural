@@ -553,3 +553,6 @@ Para o executor não reler o spike como verdade presente:
 7. **"SSE hospedado não provado" (spike §2.4/§6):** superado apenas para
    streams curtos sem banco (seção datada 2026-12-10). Stream longo ≥55s e
    pool com DB continuam gates (§1.3).
+## Pré-requisito adicional: importação por partes
+
+Antes de liberar o binário que atende `/api/import/uploads`, aplicar `rust/store/sql/import_uploads.sql` no banco de destino, além dos SQLs de sessões e SSE. Conferir que a tabela tem RLS ativo, não concede acesso a `PUBLIC`, `anon` ou `authenticated`, e que o papel do servidor pode ler e gravar. Sem a tabela, a importação grande e a etapa `expiredImports` do cron falham. No rollback para Next.js, preservar a tabela e os dados; apenas um cron deve ficar ativo.

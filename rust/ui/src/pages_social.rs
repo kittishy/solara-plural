@@ -1664,6 +1664,9 @@ pub fn render_import_page(locale: &str, view: &ImportView) -> String {
                 <textarea id="import-json" name="json" rows="10" required></textarea>
                 <button type="submit">{s.import_button}</button>
             </form>
+            <p id="import-upload-status" role="status" data-success=s.import_success
+               data-imported=s.imported data-updated=s.updated data-skipped=s.skipped></p>
+            <script defer src="/import-upload.js"></script>
         },
     )
 }

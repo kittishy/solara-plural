@@ -48,6 +48,8 @@ jobs:
         run: node scripts/test-schema.mjs | psql -X --single-transaction -v ON_ERROR_STOP=1 "$SOLARA_TEST_DATABASE_URL"
       - name: Format
         run: cargo fmt --all -- --check
+      - name: Import transport byte fidelity
+        run: node --test scripts/import-upload.test.cjs
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test

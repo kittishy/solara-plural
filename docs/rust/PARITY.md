@@ -1,5 +1,7 @@
 # Paridade da web e da PWA
 
+**Importação, 11/dez — Chromium local + PostgreSQL descartável:** `node docs/rust/scripts/import-browser.cjs` confirmou 16 MiB exatos pelo formulário e finalização repetida sem duplicação. Esta evidência não cobre a Function hospedada. `node --test rust/scripts/import-upload.test.cjs` verifica a fidelidade dos bytes de cada parte.
+
 Referência: commit `022bbe6`. O inventário abaixo identifica superfícies do produto Next.js. A presença de uma rota ou de um teste na referência não certifica o comportamento equivalente em Rust. Em cada linha, a aceitação exige evidência do binário Rust, do navegador e do banco isolado quando aplicável.
 
 ## Matriz de aceitação

@@ -7,6 +7,7 @@ const journal = JSON.parse(await readFile(new URL("meta/_journal.json", migratio
 const files = journal.entries.map(({ tag }) => new URL(tag + ".sql", migrations));
 files.push(new URL("0003_solara_db_hardening.sql", migrations));
 files.push(new URL("../auth/sql/sessions.sql", import.meta.url));
+files.push(new URL("../store/sql/import_uploads.sql", import.meta.url));
 
 for (const file of files) {
   process.stdout.write(await readFile(file, "utf8"));

@@ -1,5 +1,9 @@
 # Retomada da reescrita Rust
 
+## Importação por partes — 11 de dezembro
+
+`node docs/rust/scripts/import-browser.cjs` passou em Chromium no loopback com PostgreSQL descartável: o formulário importou 16.777.216 bytes em 16 partes; a maior requisição teve 1.398.138 bytes. Uma segunda finalização retornou o mesmo resultado (`imported: 1`) e a exportação confirmou um único membro. A prova hospedada deve usar o mesmo script com a URL de homologação. O endpoint de requisição única continua disponível para clientes existentes.
+
 Branch `solara/rust-web`. Referência funcional e visual `022bbe6`, árvore Git idêntica a `9a8af63`. Leia este arquivo e a fase correspondente em MIGRATION_PLAN.md antes de editar.
 
 ## Homologação Vercel com PostgreSQL descartável · 10 de dezembro

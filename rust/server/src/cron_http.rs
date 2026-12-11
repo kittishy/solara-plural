@@ -84,6 +84,14 @@ async fn maintenance(State(pool): State<PgPool>, headers: HeaderMap) -> Result<R
 
     // 1. Account purge — the deletion-scheduled systems, plus its audit row.
     step(&mut summary, "accountPurge", purge_due_systems(&pool, &now)).await;
+    step(&mut summary, "expiredImports", async {
+        sqlx::query("DELETE FROM import_uploads WHERE expires_at <= $1")
+            .bind(now)
+            .execute(&pool)
+            .await
+            .map(|result| result.rows_affected())
+    })
+    .await;
     // Rust-only step (see handler doc): expired `rust_sessions` rows.
     step(
         &mut summary,

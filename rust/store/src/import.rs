@@ -954,6 +954,17 @@ pub async fn import_bundle(
     system_id: &str,
     raw: &[u8],
 ) -> Result<ImportSummary, ImportError> {
+    let mut transaction = pool.begin().await?;
+    let summary = import_on_connection(&mut transaction, system_id, raw).await?;
+    transaction.commit().await?;
+    Ok(summary)
+}
+
+pub async fn import_on_connection(
+    connection: &mut PgConnection,
+    system_id: &str,
+    raw: &[u8],
+) -> Result<ImportSummary, ImportError> {
     let body: Value = serde_json::from_slice(raw).map_err(|_| ImportError::InvalidJson)?;
     let options = parse_import_options(&body);
 
@@ -974,13 +985,12 @@ pub async fn import_bundle(
         return Ok(ImportSummary::default());
     }
 
-    let mut transaction = pool.begin().await?;
     let mut existing_full: Vec<ExistingMember> = sqlx::query_as(
         "SELECT id, name, pronouns, role, tags, description, avatar_url, color, notes
          FROM members WHERE system_id = $1 ORDER BY created_at ASC, id ASC",
     )
     .bind(system_id)
-    .fetch_all(&mut *transaction)
+    .fetch_all(&mut *connection)
     .await?;
     let mut existing_for_dedupe: Vec<ExistingMember> = existing_full.clone();
 
@@ -1075,7 +1085,7 @@ pub async fn import_bundle(
             .bind(&updated_role)
             .bind(&updated_tags)
             .bind(&updated_notes)
-            .execute(&mut *transaction)
+            .execute(&mut *connection)
             .await?;
 
             updated_names.push(member.name.clone());
@@ -1128,7 +1138,7 @@ pub async fn import_bundle(
         .bind(&tags_json)
         .bind(present_value(&member.notes))
         .bind(archived_value(member.is_archived.as_ref()))
-        .execute(&mut *transaction)
+        .execute(&mut *connection)
         .await?;
 
         imported_names.push(member.name.clone());
@@ -1149,9 +1159,8 @@ pub async fn import_bundle(
     }
 
     if let Some(object) = body_object {
-        import_dependent_sections(&mut transaction, system_id, object, &member_map).await?;
+        import_dependent_sections(connection, system_id, object, &member_map).await?;
     }
-    transaction.commit().await?;
 
     Ok(ImportSummary {
         imported: imported_names.len(),
