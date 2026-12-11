@@ -176,7 +176,13 @@ enum PageError {
 impl IntoResponse for PageError {
     fn into_response(self) -> Response {
         match self {
-            Self::Status(status) => status.into_response(),
+            // A bare status has no Content-Type/body, so a browser navigating
+            // straight to it (e.g. an old sharing URL after unfriending)
+            // starts a download instead of showing the error. Mirror
+            // `preview.rs`: carry the canonical reason as a plain-text body.
+            Self::Status(status) => {
+                (status, status.canonical_reason().unwrap_or("Error")).into_response()
+            }
             Self::Login(locale) => Redirect::to(&format!("/{locale}/login")).into_response(),
         }
     }
@@ -1668,6 +1674,29 @@ mod tests {
     #[test]
     fn routes_construct_without_panic() {
         let _router = routes();
+    }
+
+    #[tokio::test]
+    async fn bare_status_responses_carry_a_plain_text_body() {
+        // Regression: a bare 404 (no Content-Type/body) makes Chromium start
+        // a download on direct navigation to e.g. an old sharing URL after
+        // unfriending, instead of showing the error. The body also gives
+        // `preview.rs`-style navigability to every bare status here.
+        let response = PageError::Status(StatusCode::NOT_FOUND).into_response();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            content_type.contains("text/plain"),
+            "content-type={content_type:?}"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], b"Not Found");
     }
 
     #[test]

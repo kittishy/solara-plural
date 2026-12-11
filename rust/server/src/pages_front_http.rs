@@ -82,7 +82,12 @@ enum PageError {
 impl IntoResponse for PageError {
     fn into_response(self) -> Response {
         match self {
-            Self::Status(status) => status.into_response(),
+            // A bare status has no Content-Type/body, so a browser navigating
+            // straight to it starts a download instead of showing the error.
+            // Mirror `preview.rs`: carry the canonical reason as plain text.
+            Self::Status(status) => {
+                (status, status.canonical_reason().unwrap_or("Error")).into_response()
+            }
             Self::Login(locale) => Redirect::to(&format!("/{locale}/login")).into_response(),
         }
     }
