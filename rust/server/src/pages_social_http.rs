@@ -1521,6 +1521,48 @@ async fn delete_account_page(
     )))
 }
 
+/// Which delete-account validation failed; the SSR copy is localized per
+/// locale (the JSON API keeps the TS English strings — see
+/// `account_deletion.rs` — but the pt-BR/es pages must not render them).
+#[derive(Clone, Copy)]
+enum DeletionValidation {
+    ConfirmationWord,
+    ConfirmEmail,
+    AcknowledgeWindow,
+}
+
+fn deletion_validation_error(locale: &str, kind: DeletionValidation) -> &'static str {
+    match (locale, kind) {
+        ("pt-BR", DeletionValidation::ConfirmationWord) => {
+            "Digite a palavra de confirmação para agendar a exclusão."
+        }
+        ("pt-BR", DeletionValidation::ConfirmEmail) => {
+            "Digite o e-mail da conta para confirmar o agendamento da exclusão."
+        }
+        ("pt-BR", DeletionValidation::AcknowledgeWindow) => {
+            "Confirme a janela de recuperação de 72 horas antes de agendar a exclusão."
+        }
+        ("es", DeletionValidation::ConfirmationWord) => {
+            "Escribe la palabra de confirmación para programar la eliminación."
+        }
+        ("es", DeletionValidation::ConfirmEmail) => {
+            "Escribe el correo de la cuenta para confirmar la programación de la eliminación."
+        }
+        ("es", DeletionValidation::AcknowledgeWindow) => {
+            "Confirma la ventana de recuperación de 72 horas antes de programar la eliminación."
+        }
+        (_, DeletionValidation::ConfirmationWord) => {
+            "Type the confirmation word to schedule deletion."
+        }
+        (_, DeletionValidation::ConfirmEmail) => {
+            "Type your account email to confirm deletion scheduling."
+        }
+        (_, DeletionValidation::AcknowledgeWindow) => {
+            "Please acknowledge the 72-hour recovery window before scheduling deletion."
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct DeleteAccountForm {
     #[serde(default)]
@@ -1569,14 +1611,18 @@ async fn schedule_deletion(
     if trim_js(&form.confirmation).to_uppercase() != confirm_word(&locale) {
         return Ok((
             StatusCode::BAD_REQUEST,
-            error_view("Type the confirmation word to schedule deletion.".to_owned()),
+            error_view(
+                deletion_validation_error(&locale, DeletionValidation::ConfirmationWord).to_owned(),
+            ),
         )
             .into_response());
     }
     if trim_js(&form.confirm_email).to_lowercase() != email.to_lowercase() {
         return Ok((
             StatusCode::BAD_REQUEST,
-            error_view("Type your account email to confirm deletion scheduling.".to_owned()),
+            error_view(
+                deletion_validation_error(&locale, DeletionValidation::ConfirmEmail).to_owned(),
+            ),
         )
             .into_response());
     }
@@ -1584,7 +1630,7 @@ async fn schedule_deletion(
         return Ok((
             StatusCode::BAD_REQUEST,
             error_view(
-                "Please acknowledge the 72-hour recovery window before scheduling deletion."
+                deletion_validation_error(&locale, DeletionValidation::AcknowledgeWindow)
                     .to_owned(),
             ),
         )
@@ -1652,6 +1698,29 @@ mod tests {
             HeaderValue::from_static("http://localhost:39180"),
         );
         headers
+    }
+
+    #[test]
+    fn deletion_validation_errors_are_localized_with_english_fallback() {
+        use DeletionValidation::*;
+        assert_eq!(
+            deletion_validation_error("pt-BR", ConfirmationWord),
+            "Digite a palavra de confirmação para agendar a exclusão."
+        );
+        assert!(deletion_validation_error("pt-BR", ConfirmEmail).contains("e-mail da conta"));
+        assert!(deletion_validation_error("pt-BR", AcknowledgeWindow).contains("72 horas"));
+        assert_eq!(
+            deletion_validation_error("es", ConfirmationWord),
+            "Escribe la palabra de confirmación para programar la eliminación."
+        );
+        assert_eq!(
+            deletion_validation_error("en", ConfirmEmail),
+            "Type your account email to confirm deletion scheduling."
+        );
+        assert_eq!(
+            deletion_validation_error("fr", AcknowledgeWindow),
+            "Please acknowledge the 72-hour recovery window before scheduling deletion."
+        );
     }
 
     #[test]

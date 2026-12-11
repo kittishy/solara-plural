@@ -46,6 +46,22 @@ fn member_path(lang: &str, id: &str) -> String {
     format!("{}/{}", members_path(lang), enc(id))
 }
 
+/// A back target is only honoured when it is exactly this locale's members
+/// list path (optionally with a query string). Anything else — absolute
+/// URLs, other locales, other paths — falls back to the plain list.
+fn safe_back_href(href: Option<&str>, lang: &str) -> Option<String> {
+    let href = href?;
+    let base = members_path(lang);
+    let query = href.strip_prefix(&base)?;
+    if query.is_empty() {
+        return Some(base);
+    }
+    query
+        .strip_prefix('?')
+        .filter(|q| !q.is_empty())
+        .map(|q| format!("{base}?{q}"))
+}
+
 /// Only remote HTTPS images and image data URLs render as `<img>`; anything
 /// else (including a hostile stored `javascript:` URL) falls back to initials.
 fn safe_avatar_url(url: &str) -> bool {
@@ -478,6 +494,12 @@ pub struct MemberDetailView {
     pub notes: Option<String>,
     pub is_archived: bool,
     pub is_fronting: bool,
+    /// Server-computed members-list URL that preserves the search/archived
+    /// filter the user came from (validated same-origin by the handler,
+    /// mirroring the TS `BackLink` history behaviour). `None` (or a value
+    /// that is not a members-list path for this locale) falls back to the
+    /// plain members path.
+    pub back_href: Option<String>,
     pub custom_fields: Vec<CustomFieldView>,
     pub custom_values: Vec<(String, String)>,
     pub history: Vec<MemberHistoryView>,
@@ -488,7 +510,8 @@ pub fn render_member_detail_page(locale: &str, view: &MemberDetailView) -> Strin
     let copy = labels(locale);
     let m = member_labels(copy);
     let lang = copy.lang;
-    let list_href = members_path(lang);
+    let list_href = safe_back_href(view.back_href.as_deref(), lang)
+        .unwrap_or_else(|| members_path(lang).to_owned());
     let edit_href = format!("{}/edit", member_path(lang, &view.id));
     let avatar = match view.avatar_url.as_deref().filter(|u| safe_avatar_url(u)) {
         Some(url) => {
@@ -918,6 +941,7 @@ mod tests {
             notes: Some("private notes".to_owned()),
             is_archived: archived,
             is_fronting: !archived,
+            back_href: None,
             custom_fields: vec![
                 CustomFieldView {
                     id: "f1".to_owned(),
@@ -969,6 +993,33 @@ mod tests {
         assert!(html.contains("2h 30m"), "{html}");
         assert!(html.contains("/en/members/m1/archive"), "{html}");
         assert!(html.contains("stops sharing them with friends"), "{html}");
+    }
+
+    #[test]
+    fn detail_back_link_preserves_validated_filter_and_rejects_foreign_targets() {
+        let mut view = detail(false);
+        view.back_href = Some("/en/members?q=ana&archived=1".to_owned());
+        let html = render_member_detail_page("en", &view);
+        assert!(
+            html.contains("href=\"/en/members?q=ana&amp;archived=1\""),
+            "{html}"
+        );
+        // Absolute/foreign/other-locale targets never become the back href.
+        for hostile in [
+            "https://evil.example/en/members?q=ana",
+            "javascript:alert(1)",
+            "/pt-BR/members?q=ana",
+            "/en/members/m1?q=ana",
+            "/en/membersXYZ?q=ana",
+        ] {
+            view.back_href = Some(hostile.to_owned());
+            let html = render_member_detail_page("en", &view);
+            assert!(
+                html.contains("href=\"/en/members\""),
+                "hostile {hostile} must fall back to plain list: {html}"
+            );
+            assert!(!html.contains(hostile), "{html}");
+        }
     }
 
     #[test]

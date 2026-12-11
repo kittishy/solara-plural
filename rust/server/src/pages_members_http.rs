@@ -184,6 +184,84 @@ fn list_path(locale: &str, query: &str, archived_tab: bool) -> String {
     path
 }
 
+fn percent_decode(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                let hex = value.get(i + 1..i + 3)?;
+                let byte = u8::from_str_radix(hex, 16).ok()?;
+                out.push(byte);
+                i += 3;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Members-list path (with the visitor's search/archived filter) derived
+/// from a validated same-origin `Referer`, for the detail page back link.
+/// Mirrors the TS `BackLink` behaviour (history back preserves the list
+/// filter): only an exact `/{locale}/members` referer on this host counts,
+/// and only the `q`/`search`/`archived` params are carried over (re-encoded
+/// via [`list_path`]). Anything else returns `None` and the plain list path
+/// is used.
+fn member_list_back(locale: &str, headers: &HeaderMap) -> Option<String> {
+    let referer = headers.get(header::REFERER)?.to_str().ok()?;
+    if let Some(path) = referer.strip_prefix('/') {
+        if path.starts_with('/') {
+            return None;
+        }
+        return member_list_back_from_path(locale, referer);
+    }
+    let (_scheme, rest) = referer.split_once("://")?;
+    let (authority, path) = rest.split_once('/')?;
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    if authority != host {
+        return None;
+    }
+    member_list_back_from_path(locale, &format!("/{path}"))
+}
+
+fn member_list_back_from_path(locale: &str, target: &str) -> Option<String> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if path != format!("/{locale}/members") {
+        return None;
+    }
+    let mut first_q: Option<String> = None;
+    let mut first_search: Option<String> = None;
+    let mut archived = false;
+    let mut seen_archived = false;
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, raw) = pair.split_once('=').unwrap_or((pair, ""));
+        let value = percent_decode(raw)?;
+        match key {
+            "q" if first_q.is_none() => first_q = Some(value),
+            "search" if first_search.is_none() => first_search = Some(value),
+            "archived" if !seen_archived => {
+                seen_archived = true;
+                archived = matches!(value.as_str(), "1" | "true");
+            }
+            _ => {}
+        }
+    }
+    let query = first_q.or(first_search).unwrap_or_default();
+    if query.chars().count() > 200 {
+        return None;
+    }
+    Some(list_path(locale, &query, archived))
+}
+
 fn name_required_msg(locale: &str) -> &'static str {
     match locale {
         "pt-BR" => "Nome é obrigatório",
@@ -717,6 +795,7 @@ async fn load_detail_view(
     pool: &PgPool,
     owner: &str,
     id: &str,
+    back_href: Option<String>,
 ) -> Result<MemberDetailView, PageError> {
     let Some(member) = store_get(pool, owner, id).await? else {
         return Err(StatusCode::NOT_FOUND.into());
@@ -742,6 +821,7 @@ async fn load_detail_view(
         tags: solara_domain::members::stored_tags(member.tags.as_deref()),
         notes: member.notes.clone(),
         is_archived: member.is_archived != 0,
+        back_href,
         custom_fields: custom_field_views(&definitions),
         custom_values,
         history,
@@ -755,7 +835,8 @@ async fn member_detail_page(
     Path((locale, id)): Path<(String, String)>,
 ) -> Result<Html<String>, PageError> {
     let owner = owner(&pool, &headers, &locale).await?;
-    let view = load_detail_view(&pool, &owner, &id).await?;
+    let back_href = member_list_back(&locale, &headers);
+    let view = load_detail_view(&pool, &owner, &id, back_href).await?;
     Ok(Html(render_member_detail_page(&locale, &view)))
 }
 
@@ -906,6 +987,60 @@ mod tests {
     #[test]
     fn routes_construct_without_a_database() {
         let _router = routes();
+    }
+
+    fn back_headers(referer: Option<&str>) -> HeaderMap {
+        let mut headers = origin_headers();
+        if let Some(referer) = referer {
+            headers.insert(
+                header::REFERER,
+                axum::http::HeaderValue::from_str(referer).unwrap(),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn member_list_back_preserves_filter_only_for_same_host_list_referers() {
+        // Absolute same-host referer with a search filter.
+        assert_eq!(
+            member_list_back(
+                "pt-BR",
+                &back_headers(Some("http://localhost:39180/pt-BR/members?q=jose"))
+            ),
+            Some("/pt-BR/members?q=jose".to_owned())
+        );
+        // Archived tab (plus search alias) survives; unknown params drop.
+        assert_eq!(
+            member_list_back(
+                "pt-BR",
+                &back_headers(Some(
+                    "http://localhost:39180/pt-BR/members?search=ana&archived=1&debug=1"
+                ))
+            ),
+            Some("/pt-BR/members?q=ana&archived=1".to_owned())
+        );
+        // Path-only referer and percent/plus decoding round-trip.
+        assert_eq!(
+            member_list_back("es", &back_headers(Some("/es/members?q=jos%C3%A9+luis"))),
+            Some("/es/members?q=jos%C3%A9%20luis".to_owned())
+        );
+        // Foreign host, other paths/locales, protocol-relative and missing
+        // referers fall back to the plain list.
+        for referer in [
+            "http://evil.example/pt-BR/members?q=jose",
+            "http://localhost:39180/pt-BR/notes?q=jose",
+            "http://localhost:39180/en/members?q=jose",
+            "//localhost:39180/pt-BR/members?q=jose",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(
+                member_list_back("pt-BR", &back_headers(Some(referer))),
+                None,
+                "referer {referer} must not become a back target"
+            );
+        }
+        assert_eq!(member_list_back("pt-BR", &back_headers(None)), None);
     }
 
     #[tokio::test]
