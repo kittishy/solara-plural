@@ -65,7 +65,8 @@ use sqlx::{
 ///
 /// No `'unsafe-inline'` in `script-src`: no SSR page emits inline script
 /// (the only `<script>` elements are external `'self'` files,
-/// `/pwa-register.js` and `/import-upload.js`), and the offline fallback's
+/// `/pwa-register.js`, `/import-upload.js`, `/front-history-tz.js` and
+/// `/front-draft.js`), and the offline fallback's
 /// retry is a native GET form with no `onclick`
 /// (`rust/server/src/shell_http.rs`). Any new inline handler must ship as
 /// an external file or a nonce — do not re-add the concession.

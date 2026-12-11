@@ -417,6 +417,8 @@ pub fn routes() -> Router<PgPool> {
         .route("/service-worker.js", get(service_worker_js))
         .route("/pwa-register.js", get(register_worker_js))
         .route("/import-upload.js", get(import_upload_js))
+        .route("/front-history-tz.js", get(front_history_tz_js))
+        .route("/front-draft.js", get(front_draft_js))
         .route("/offline.html", get(offline_html))
         // Redirect-only entry points (see module docs): `/` and `/login`
         // localize, `/chat` and `/{locale}/chat` are the legacy shortcut.
@@ -755,6 +757,25 @@ async fn register_worker_js() -> Response {
 async fn import_upload_js() -> Response {
     shell_response(
         include_str!("import-upload.js"),
+        "text/javascript; charset=utf-8",
+    )
+}
+
+/// GET /front-history-tz.js — local-timezone conversion for the retroactive
+/// front-history datetime-local inputs (see the file header). External
+/// 'self' script like import-upload.js; no inline handler anywhere.
+async fn front_history_tz_js() -> Response {
+    shell_response(
+        include_str!("front-history-tz.js"),
+        "text/javascript; charset=utf-8",
+    )
+}
+
+/// GET /front-draft.js — sessionStorage recovery of the SSR front-editor
+/// draft after a failed (e.g. offline) submit (see the file header).
+async fn front_draft_js() -> Response {
+    shell_response(
+        include_str!("front-draft.js"),
         "text/javascript; charset=utf-8",
     )
 }

@@ -97,13 +97,75 @@ Depois da correção a matriz completa passou 16/16 na corrida limpa acima
 | `cargo clippy --locked -p solara-server --all-targets -- -D warnings` | exit 0 |
 | `cargo fmt --all -- --check` | exit 0 |
 
-## O que esta evidência NÃO fecha (PARITY segue Pendente nesses itens)
+## Rodada 2 (2026-12-11) — lacunas fechadas em navegador
 
-- Frente: erro de rede no meio do save e edição retroativa em fuso local em
-  navegador (a matriz cobre o CAS de duas abas e o end-front obsoleto).
-- Amizades: bloqueio e perfil de singlet em navegador; convite pela UI SSR
-  (o convite/aceite/share da matriz foram via API, a revogação foi pelo form
-  SSR real).
+Matriz nova: `docs/rust/scripts/front-gaps-browser.cjs` — **17/17 PASS**
+exit 0 em banco fresco (Chromium 390×844; contextos com `timezoneId`
+`America/Sao_Paulo` e `Asia/Tokyo`). Regressão: a matriz da rodada 1
+reexecutada em outro banco fresco = **16/16 PASS** (scripts novos nas
+páginas não quebram o fluxo anterior).
+
+### Erro de rede → recuperação do rascunho
+
+Medido antes da correção: submit offline cai em `chrome-error://`, o back
+volta para `/pt-BR` (o POST falho nunca comita entrada no histórico) e o
+rascunho se perde — no TS, a mutação falha mantém a sheet com o estado.
+Correção: `/front-draft.js` persiste o rascunho do editor em
+`sessionStorage` no submit (com as expectativas CAS) e restaura ao
+reentrar na página; limpa sozinho quando o servidor já renderiza os mesmos
+valores (redirect de sucesso / re-render de conflito). Provado: offline →
+nenhum POST chega (frente continua `null` no servidor) → reentrada restaura
+nota+membro+papel → retry com click real = 303, frente criada com o
+rascunho. Sem JavaScript, reload perde o rascunho (degradação SSR).
+
+### Edição retroativa em fuso local
+
+Medido antes: com contexto `America/Sao_Paulo`, digitar 09:30 guardava
+`09:30Z` (UTC) — o TS trata `datetime-local` como hora local do aparelho.
+Correção: `/front-history-tz.js` converte UTC↔local só nas strings do
+formulário (servidor inalterado; round-trip exato quando nada muda, então
+a preservação do instante exato com segundos continua valendo).
+Provado: SP 09:30→`12:30:00.000Z`; Tokyo 00:30→`2026-01-02T15:30:00.000Z`;
+edição sem mudar o horário em SP mostra 09:30 e mantém
+`2026-01-02T12:30:45.000Z`. Sem JavaScript, volta o comportamento UTC.
+
+### Bloqueio e singlet
+
+- Bloqueio: `POST /api/friends/blocks` (fetch in-page) → 201; cascata no
+  banco (friendship/shares zerados, block=1); perfil antigo → 403 "Este
+  perfil não está disponível." nos dois sentidos (SSR+API) sem vazamento;
+  convite bloqueado → 403; unblock pelo form SSR real → 303; depois, URL
+  antiga → 404 (amizade **não** é restaurada) e reconvite → 201. Criar
+  bloqueio não tem UI nem no TS (só API) — mesma ausência dos dois lados.
+- Singlet: registro pelo form SSR com o radio singlet → 303 e
+  `account_type=singlet` no banco; amizade A↔C aceita; perfil do singlet
+  para A = 200 só com o nome (`sharedMembers=[]`, sem seção de membros);
+  singlet como viewer vê o share de A (200 com m1); settings exibe
+  "Singlet"; `POST /api/members` como singlet → 201, porque os gates TS
+  `requireSystemAuth`/`requireSystemAccount` são definidos e **não usados**
+  em lugar nenhum (medido por busca em `app/`+`lib/`) — paridade mantida,
+  nenhum gate inventado.
+
+### Gates da rodada 2
+
+| Comando | Resultado |
+|---|---|
+| `node docs/rust/scripts/front-gaps-browser.cjs` (banco fresco) | `TOTAL: 17/17 PASS`, exit 0 |
+| `node docs/rust/scripts/front-friend-browser.cjs` (banco fresco, regressão) | `TOTAL: 16/16 PASS`, exit 0 |
+| `cargo test --locked -p solara-server -p solara-ui` | server `125 passed`, ui `46+3 passed`, 0 falhas |
+| `node --test rust/scripts/front-history-tz.test.cjs rust/scripts/front-draft.test.cjs rust/scripts/import-upload.test.cjs` | `8 pass, 0 fail` |
+| `cargo clippy --locked -p solara-server -p solara-ui --all-targets -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 (após `cargo fmt` só no assert novo) |
+
+## O que esta evidência ainda NÃO fecha (PARITY segue Pendente nesses itens)
+
+- Frente: rótulo "desde HH:MM" da página de frente segue fatiado em UTC
+  (só display; os inputs de histórico já convertem). Sem JavaScript:
+  histórico em UTC e rascunho perdido no reload (degradações SSR acima).
+- Amizades: os cenários da célula estão demonstrados em navegador; o
+  integral segue Pendente até revisão consolidada das demais superfícies.
+  Convite/aceite/share foram via API nas duas matrizes (a revogação e o
+  unblock, por form SSR real).
 - Locales en/es para o conflito em navegador (cobertos hoje só por unitários
   de renderização).
 
@@ -113,5 +175,5 @@ Depois da correção a matriz completa passou 16/16 na corrida limpa acima
   (127.0.0.1:55439 / 127.0.0.1:39182); ambos encerrados ao fim
   (`PORTS_39182_55439_DOWN` confirmado). O servidor pré-existente da porta
   39180 não foi tocado (health 200 antes e depois).
-- Screenshots fora do repositório (`%TEMP%\solara-frontfriend-shots\01…04`).
+- Screenshots fora do repositório (`%TEMP%\solara-frontfriend-shots\01…04`, rodada 2: `101…104`).
 - Nenhum dado privado: contas `@example.test` aleatórias, membros sintéticos.

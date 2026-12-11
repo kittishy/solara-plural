@@ -14,6 +14,14 @@
 //! (`expectedFrontId` / `expectedFrontSignature` from
 //! `lib/front-draft-base.ts`) as hidden fields, and each history entry
 //! carries its retroactive edit form inside a `<details>`.
+//!
+//! Two external 'self' scripts progressively enhance these pages without
+//! changing the server contract: `/front-history-tz.js` converts the
+//! history datetime-local inputs between UTC wall values (server) and the
+//! browser's local wall time (TS device-local inputs), and
+//! `/front-draft.js` persists the editor draft to sessionStorage on submit
+//! so a draft typed before a failed/offline submit can be retried without
+//! retyping. Without JavaScript both degrade to the plain SSR behaviour.
 
 use crate::{Labels, document, labels};
 use leptos::prelude::*;
@@ -543,6 +551,7 @@ pub fn render_front_page(locale: &str, view: &FrontPageView) -> String {
             } else {
                 view! { <ul>{history_rows}</ul> }.into_any()
             }}
+            <script defer src="/front-draft.js"></script>
         },
     )
 }
@@ -745,6 +754,7 @@ pub fn render_front_history_page(locale: &str, view: &FrontHistoryPageView) -> S
             } else {
                 view! { <ul>{entry_blocks}</ul> }.into_any()
             }}
+            <script defer src="/front-history-tz.js"></script>
         },
     )
 }
@@ -797,6 +807,10 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("/en/front/end"), "{html}");
+        assert!(
+            html.contains("<script defer src=\"/front-draft.js\">"),
+            "{html}"
+        );
         assert!(html.contains("checked"), "{html}");
         assert!(html.contains("No history yet"), "{html}");
     }
@@ -898,6 +912,10 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<details"), "{html}");
+        assert!(
+            html.contains("<script defer src=\"/front-history-tz.js\">"),
+            "{html}"
+        );
     }
 
     #[test]
