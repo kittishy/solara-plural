@@ -50,14 +50,27 @@ async fn step(
     summary.insert(name.to_owned(), value);
 }
 
+async fn clean_temporary_data(summary: &mut Map<String, Value>, pool: &PgPool) {
+    step(summary, "expiredImports", async {
+        sqlx::query("DELETE FROM import_uploads WHERE expires_at <= now()")
+            .execute(pool)
+            .await
+            .map(|result| result.rows_affected())
+    })
+    .await;
+    step(
+        summary,
+        "expiredSseTokens",
+        solara_store::notification_stream::delete_expired_tokens(pool),
+    )
+    .await;
+}
+
 /// GET /api/cron/maintenance mirrors `app/api/cron/maintenance/route.ts`:
 /// Vercel calls it daily (vercel.json `0 6 * * *`) with
 /// `Authorization: Bearer $CRON_SECRET`. Without the secret configured
 /// the route fails closed with 503; a mismatched header is 401. The
-/// `expiredSessions` step has no TS counterpart (the TS app has no
-/// `rust_sessions` table) and mirrors
-/// `solara_auth::delete_expired_sessions` via the store, right after the
-/// account purge.
+/// Rust server also expires import chunks, SSE tokens and sessions.
 async fn maintenance(State(pool): State<PgPool>, headers: HeaderMap) -> Result<Response, ApiError> {
     let secret = std::env::var("CRON_SECRET").ok();
     let authorization = headers
@@ -84,14 +97,7 @@ async fn maintenance(State(pool): State<PgPool>, headers: HeaderMap) -> Result<R
 
     // 1. Account purge — the deletion-scheduled systems, plus its audit row.
     step(&mut summary, "accountPurge", purge_due_systems(&pool, &now)).await;
-    step(&mut summary, "expiredImports", async {
-        sqlx::query("DELETE FROM import_uploads WHERE expires_at <= $1")
-            .bind(now)
-            .execute(&pool)
-            .await
-            .map(|result| result.rows_affected())
-    })
-    .await;
+    clean_temporary_data(&mut summary, &pool).await;
     // Rust-only step (see handler doc): expired `rust_sessions` rows.
     step(
         &mut summary,
@@ -166,6 +172,55 @@ async fn maintenance(State(pool): State<PgPool>, headers: HeaderMap) -> Result<R
                 json!({ "error": STEP_ERROR, "ms": elapsed_ms(metric_start) }),
             );
             Ok(success(StatusCode::OK, json!({ "summary": summary })))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires SOLARA_TEST_DATABASE_URL for a disposable PostgreSQL database"]
+    async fn temporary_cleanup_preserves_live_rows_and_is_idempotent()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("SOLARA_TEST_DATABASE_URL")?)
+            .await?;
+        sqlx::raw_sql(
+            "CREATE TEMP TABLE import_uploads (expires_at timestamptz);
+             CREATE TEMP TABLE notification_sse_tokens (expires_at timestamptz);
+             INSERT INTO import_uploads VALUES (now()), (now() + interval '1 hour');
+             INSERT INTO notification_sse_tokens SELECT * FROM import_uploads;",
+        )
+        .execute(&pool)
+        .await?;
+        for expected in [1, 0] {
+            let mut summary = Map::new();
+            clean_temporary_data(&mut summary, &pool).await;
+            for key in ["expiredImports", "expiredSseTokens"] {
+                assert_eq!(summary[key]["deleted"], expected);
+            }
+        }
+        let live: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM import_uploads WHERE expires_at > now())
+                  + (SELECT count(*) FROM notification_sse_tokens WHERE expires_at > now())",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(live, 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn temporary_cleanup_reports_both_failures_without_exposing_database_details() {
+        let pool = PgPool::connect_lazy("postgres://localhost/disposable").unwrap();
+        pool.close().await;
+        let mut summary = Map::new();
+        clean_temporary_data(&mut summary, &pool).await;
+        for key in ["expiredImports", "expiredSseTokens"] {
+            assert_eq!(summary[key]["error"], STEP_ERROR);
         }
     }
 }

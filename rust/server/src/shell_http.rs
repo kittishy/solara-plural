@@ -132,7 +132,7 @@ const MANIFEST_JSON: &str = concat!(
     "  ]\r\n",
     "}\r\n",
 );
-// Exact bytes of `public/service-worker.js` at @821035d; same regeneration note.
+// Rust has a distinct cache version to refresh the CSP-compatible offline page.
 const SERVICE_WORKER_JS: &str = concat!(
     "// Solara Plural service worker — feel-instant PWA.\r\n",
     "//\r\n",
@@ -150,7 +150,7 @@ const SERVICE_WORKER_JS: &str = concat!(
     "// `controllerchange` and revalidates SWR. Net effect: no F5, no close/open,\r\n",
     "// no clearing cache. New deploys land seamlessly.\r\n",
     "\r\n",
-    "const VERSION = 'solara-v12';\r\n",
+    "const VERSION = 'solara-rust-v13';\r\n",
     "const STATIC_CACHE = `${VERSION}-static`;\r\n",
     "\r\n",
     "const PRECACHE_URLS = [\r\n",
@@ -743,7 +743,7 @@ async fn manifest_json() -> Response {
     shell_response(MANIFEST_JSON, "application/json")
 }
 
-/// GET /service-worker.js — exact `public/service-worker.js` bytes.
+/// GET /service-worker.js — Rust PWA worker.
 async fn service_worker_js() -> Response {
     shell_response(SERVICE_WORKER_JS, "text/javascript; charset=utf-8")
 }
@@ -1104,7 +1104,7 @@ mod tests {
         // Mirrors public/__tests__/service-worker.test.ts assertions.
         assert!(MANIFEST_JSON.contains("\"name\": \"Solara Plural\""));
         assert!(MANIFEST_JSON.contains("\"start_url\": \"/?source=pwa\""));
-        assert!(SERVICE_WORKER_JS.contains("const VERSION = 'solara-v12';"));
+        assert!(SERVICE_WORKER_JS.contains("const VERSION = 'solara-rust-v13';"));
         assert!(SERVICE_WORKER_JS.contains("caches.match('/offline.html')"));
         assert!(SERVICE_WORKER_JS.contains("url.searchParams.has('_rsc')"));
         assert!(!SERVICE_WORKER_JS.contains("RUNTIME_CACHE"));

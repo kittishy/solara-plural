@@ -46,6 +46,8 @@ jobs:
           components: rustfmt, clippy
       - name: Bootstrap disposable PostgreSQL
         run: node scripts/test-schema.mjs | psql -X --single-transaction -v ON_ERROR_STOP=1 "$SOLARA_TEST_DATABASE_URL"
+      - name: Reapply atomic Rust schema on disposable database
+        run: psql -X "$SOLARA_TEST_DATABASE_URL" -f scripts/install-private-schema.sql
       - name: Check private Rust tables
         run: psql -X -v ON_ERROR_STOP=1 "$SOLARA_TEST_DATABASE_URL" -f scripts/check-private-schema.sql
       - name: Native pg_dump/pg_restore rehearsal + authenticated smoke
@@ -58,7 +60,7 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Node script unit tests (import transport, front draft/tz helpers)
-        run: node --test scripts/import-upload.test.cjs scripts/front-history-tz.test.cjs scripts/front-draft.test.cjs scripts/push-subscribe.test.cjs
+        run: node --test scripts/web-release.test.mjs scripts/import-upload.test.cjs scripts/front-history-tz.test.cjs scripts/front-draft.test.cjs scripts/push-subscribe.test.cjs
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test

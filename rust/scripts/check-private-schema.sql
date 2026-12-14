@@ -13,6 +13,10 @@ BEGIN
         IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = target) THEN
             RAISE EXCEPTION 'RLS disabled for public.%', required_table;
         END IF;
+        -- No client policies exist. Table grants alone cannot bypass RLS.
+        IF row_security_active(target) THEN
+            RAISE EXCEPTION 'RLS filters application role on public.%', required_table;
+        END IF;
         IF EXISTS (
             SELECT FROM pg_class c,
                 LATERAL aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a

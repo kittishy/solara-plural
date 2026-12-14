@@ -1,0 +1,18 @@
+# Rust web and PWA release • 2026-12-14
+
+Candidate based on 93e742d. No production switch recorded here. The old missing-entry notes in CUTOVER.md predate rust/api/index.rs. Use CUTOVER.md for the environment inventory, rehearsal and rollback criteria. Android native development is separate.
+
+## Evidence and limits
+
+- Production Digital Asset Links returned HTTP 200 and the same package and SHA-256 as the locally signed TWA. The test pins this public certificate. Device launch after migration still requires validation.
+- Read-only production catalog inspection found systems.id (text) and no system_id columns for the three Rust tables. No production DDL was applied. Do not use the disposable QA2 database as production.
+- 34 script tests passed locally. The Windows build stopped at the C dependency ring. Require the GitHub Linux run for the candidate, including the disposable PostgreSQL suite. Earlier QA2 results in HANDOFF.md do not cover this revision.
+
+## Release procedure
+
+1. Use rust/ as working directory. Preserve the current production deployment and rehearse restoration of a verified backup before writing to production. Validate the candidate with a disposable database first. Avoid logging secrets, account data and connection strings.
+2. With the intended database connection already configured in the PostgreSQL client, run `psql -X -f scripts/install-private-schema.sql`. This wraps sessions, SSE, import chunks and access checks in one transaction. Run `psql -X -v ON_ERROR_STOP=1 -f scripts/check-private-schema.sql` as the runtime role. If RLS filters that role, review ownership and permissions without disabling RLS.
+3. Verify the isolated Vercel project uses the Rust root, production secret inventory, SOLARA_RUST_DATABASE_URL and the correct pool mode. Test authentication, member privacy, front and notes persistence, import, SMTP, Web Push and PluralKit with synthetic accounts. A green /health alone proves no database access.
+4. Run `node scripts/web-release.mjs https://CANDIDATE_HOST` on the public candidate. It rejects redirects on association, a missing certificate, a changed PWA identity and a stale worker. Test upgrade from v12 online, then offline retry and reconnect. Verify a new login is possible.
+5. At cutover only, stop the previous schedule, deploy with vercel.production.json as the active Vercel config instead of the unscheduled vercel.json and preserve the exact public alias. Confirm one 06:00 UTC maintenance job with CRON_SECRET. Check expiredImports, expiredSseTokens and expiredSessions individually because partial failures can return HTTP 200.
+6. Repeat `node scripts/web-release.mjs https://solara-plural.vercel.app`, sign in on the installed TWA and PWA, and inspect runtime errors. If association, persistence, privacy or login fails, restore the previous deployment and its single schedule. Leave the additive tables in place. Users must reauthenticate on rollback.

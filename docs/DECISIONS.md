@@ -994,3 +994,9 @@ signature captured when the editor opens.
 - Home keeps front editing in the section header and ending the front in a separate row. Members, Notes and the front picker accept accent-insensitive Latin text.
 - Hiding previews is a device preference. Home can reveal the current front note temporarily. The Notes list still shows titles. Switching away conceals a revealed front note.
 - New notes start private. Each system can pin one note to Home, where only its title appears. The pin points to the original note and clears on deletion. Changing the pin does not change the note's audience.
+
+## [2026-12-14] D052 — Rust web, PWA and installed TWA
+
+The public origin must remain https://solara-plural.vercel.app. The installed com.solara.plural TWA and production Digital Asset Links agree on the signing certificate. Keep the existing manifest ID, scope and worker path. Rotate only the Rust cache namespace so the updated offline form reaches existing installs. Reauthentication is expected. No native Android changes.
+
+The Rust production configuration adds one daily maintenance job. Use it only at cutover after retiring the Next schedule. The default Rust configuration remains unscheduled for staging. Check RLS under the actual runtime role and install the three private tables atomically. See [web release](rust/WEB_RELEASE.md) for validation and rollback.
