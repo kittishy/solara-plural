@@ -7,11 +7,8 @@
 //! instead of the local binary's eager pool. `/health` answers without
 //! any DB env, exactly like the local binary.
 //!
-//! Hosted-mode caveats (docs/rust/HOSTING_SPIKE.md §5.3): the pool size
-//! is 1 per warm instance against Supabase's pooler; set
-//! `SOLARA_PG_STATEMENT_CACHE=off` when the URL uses Supavisor
-//! transaction mode (6543), which rejects prepared statements; the
-//! 16 MiB import route still exceeds the 4.5 MB Function request limit.
+//! Use the Supavisor session endpoint for SQLx named statements.
+//! The browser uploads imports in chunks below the Function size limit.
 
 use solara_server::serverless_app_from_env;
 use tower::ServiceBuilder;

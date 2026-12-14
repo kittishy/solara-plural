@@ -90,7 +90,8 @@ impl IntegrationTokenSecrets {
             integrations_token_secret: trimmed_env("INTEGRATIONS_TOKEN_SECRET"),
             integrations_legacy_token_secret: trimmed_env("INTEGRATIONS_LEGACY_TOKEN_SECRET"),
             nextauth_secret: trimmed_env("NEXTAUTH_SECRET"),
-            production: std::env::var("NODE_ENV").is_ok_and(|value| value == "production"),
+            production: std::env::var("NODE_ENV").is_ok_and(|value| value == "production")
+                || std::env::var("VERCEL_ENV").is_ok(),
         }
     }
 

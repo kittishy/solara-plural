@@ -56,7 +56,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get},
 };
-use sqlx::PgPool;
+
 use std::cmp::Ordering;
 
 /// TS `LANGUAGE_COOKIE_KEY` (`lib/i18n.ts:2`).
@@ -410,7 +410,7 @@ const OFFLINE_HTML: &str = concat!(
     "</html>\r\n",
 );
 
-pub fn routes() -> Router<PgPool> {
+pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/manifest.json", get(manifest_json))
         .route("/icons/{filename}", get(manifest_icon))
@@ -672,6 +672,7 @@ pub fn locale_cookie_header(language: &str, secure: bool) -> String {
 
 fn cookie_secure_from_env() -> bool {
     std::env::var("NODE_ENV").is_ok_and(|value| value == "production")
+        || std::env::var("VERCEL_ENV").is_ok()
 }
 
 fn locale_cookie_from_headers(headers: &HeaderMap) -> Option<String> {
@@ -750,7 +751,7 @@ async fn service_worker_js() -> Response {
 
 async fn register_worker_js() -> Response {
     shell_response(
-        "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/service-worker.js').catch(() => {}); }",
+        include_str!("pwa-register.js"),
         "text/javascript; charset=utf-8",
     )
 }
@@ -1199,6 +1200,6 @@ mod tests {
 
     #[test]
     fn routes_construct_without_panic() {
-        let _router = routes();
+        let _router = routes::<()>();
     }
 }

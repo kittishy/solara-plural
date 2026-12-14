@@ -8,6 +8,7 @@ const json = value => Response.json(value);
 function fixture({ pathname }) {
   const response = (body, type) => new Response(body, { headers: { "content-type": type } });
   switch (pathname) {
+    case "/ready": return new Response(null);
     case "/health": return new Response("ok");
     case "/.well-known/assetlinks.json": return json([{
       relation: ["delegate_permission/common.handle_all_urls"],
@@ -27,6 +28,7 @@ function fixture({ pathname }) {
 
 test("retains the installed TWA and original manifest identity", () => verify(url, fixture));
 for (const [label, path, bad] of [
+  ["database unavailable", "/ready", () => new Response(null, { status: 503 })],
   ["empty association", "/.well-known/assetlinks.json", () => json([])],
   ["redirected association", "/.well-known/assetlinks.json", () => Response.redirect(url)],
   ["legacy worker", "/service-worker.js", () => new Response("solara-v12", {headers:{"content-type":"text/javascript"}})],

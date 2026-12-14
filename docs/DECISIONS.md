@@ -1000,3 +1000,11 @@ signature captured when the editor opens.
 The public origin must remain https://solara-plural.vercel.app. The installed com.solara.plural TWA and production Digital Asset Links agree on the signing certificate. Keep the existing manifest ID, scope and worker path. Rotate only the Rust cache namespace so the updated offline form reaches existing installs. Reauthentication is expected. No native Android changes.
 
 The Rust production configuration adds one daily maintenance job. Use it only at cutover after retiring the Next schedule. The default Rust configuration remains unscheduled for staging. Check RLS under the actual runtime role and install the three private tables atomically. See [web release](rust/WEB_RELEASE.md) for validation and rollback.
+
+## [2026-12-14] D053 — Rust as the web entry point
+
+The main branch carries the Cargo workspace at rust/ and the existing PostgreSQL migration journal. The legacy Next.js application stays recoverable from 9a8af63679698fcf3cf53c5da961343b00c07862. Keep the installed TWA origin. No native rebuild is part of this change.
+
+Use the existing Vercel project for the eventual cutover to preserve its generated alias and secrets. Previews never inherit the shared database implicitly. Production may use SUPABASE_DATABASE_URL, selecting port 5432 on Supavisor for SQLx. An explicit SOLARA_RUST_DATABASE_URL always wins. Never assume an HTTP 200 on /health proves that /ready or authenticated traffic works.
+
+Treat Vercel as a secure deployment even without NODE_ENV. Without a usable database configuration, serve only public shell assets, association and redirects, and return 503 for unavailable pages. Default all previews to hidden on upgrade, with re-concealment on page hide. Keep the old deployment available until production verification succeeds.

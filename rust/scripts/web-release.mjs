@@ -20,6 +20,10 @@ export async function verify(origin, request = fetch) {
   }
   const json = async path => (await get(path, /^application\/(json|manifest\+json)\b/i)).json();
   assert.equal(await (await get("/health", /^text\/plain/)).text(), "ok");
+  const ready = await request(new URL("/ready", base), {
+    redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(8000)
+  });
+  assert.equal(ready.status, 200, "Database readiness");
   const links = await json("/.well-known/assetlinks.json");
   assert.ok(links.some(({relation, target}) =>
     relation?.includes("delegate_permission/common.handle_all_urls") &&

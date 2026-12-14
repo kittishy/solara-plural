@@ -435,27 +435,66 @@ fn with_global_layers(router: Router) -> Router {
 
 /// Full app for the local binary with a DB: health + DB routes + layers.
 pub fn app(pool: PgPool) -> Router {
-    with_global_layers(health_router().merge(routes(pool)))
+    let checks = Router::new()
+        .route("/ready", get(readiness))
+        .with_state(pool.clone());
+    with_global_layers(health_router().merge(checks).merge(routes(pool)))
 }
 
-/// Full app without a DB (local degraded mode): health only + layers.
+/// Keep the offline shell and Android association available during an outage.
 pub fn health_app() -> Router {
-    with_global_layers(health_router())
+    let router = health_router()
+        .merge(assetlinks_http::routes())
+        .merge(shell_http::routes())
+        .fallback(|| async { StatusCode::SERVICE_UNAVAILABLE });
+    with_global_layers(router)
 }
 
-/// Serverless app: lazy pool (max [`SERVERLESS_MAX_CONNECTIONS`], no
-/// connection at boot) when `SOLARA_RUST_DATABASE_URL` is set, otherwise
-/// health-only — mirroring the local binary's no-env behaviour so
-/// `/health` works before any DB is configured. A malformed URL also
-/// degrades to health-only instead of failing instance boot.
-pub fn serverless_app_from_env() -> Router {
-    match std::env::var("SOLARA_RUST_DATABASE_URL") {
-        Ok(url) => match lazy_pool(&url) {
-            Ok(pool) => app(pool),
-            Err(_) => health_app(),
-        },
-        Err(_) => health_app(),
+/// Check the actual runtime role, without reading accounts or returning database errors.
+async fn readiness(axum::extract::State(pool): axum::extract::State<PgPool>) -> StatusCode {
+    let sql = include_str!("../../scripts/check-private-schema.sql");
+    let probe = sqlx::query(sql).execute(&pool);
+    match tokio::time::timeout(std::time::Duration::from_secs(5), probe).await {
+        Ok(Ok(_)) => StatusCode::OK,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
     }
+}
+
+// Never inherit a shared project database in a preview or local environment.
+// An explicit Rust connection takes precedence, even when malformed (fail closed).
+fn serverless_database(
+    explicit: Option<String>,
+    environment: Option<&str>,
+    shared: Option<String>,
+) -> Option<PgConnectOptions> {
+    if let Some(url) = explicit {
+        return pg_connect_options_from_env(&url).ok();
+    }
+    if environment != Some("production") {
+        return None;
+    }
+    // SQLx uses named statements. Use Supavisor session mode, preserving
+    // credentials, database name, TLS and all other connection options.
+    let options = pg_connect_options_from_env(&shared?).ok()?;
+    match options.get_port() {
+        5432 => Some(options),
+        6543 if options.get_host().ends_with(".pooler.supabase.com") => Some(options.port(5432)),
+        _ => None,
+    }
+}
+
+pub fn serverless_app_from_env() -> Router {
+    let config = serverless_database(
+        std::env::var("SOLARA_RUST_DATABASE_URL").ok(),
+        std::env::var("VERCEL_ENV").ok().as_deref(),
+        std::env::var("SUPABASE_DATABASE_URL").ok(),
+    );
+    config.map_or_else(health_app, |options| {
+        let pool = PgPoolOptions::new()
+            .max_connections(SERVERLESS_MAX_CONNECTIONS)
+            .connect_lazy_with(options);
+        app(pool)
+    })
 }
 
 #[cfg(test)]
@@ -463,6 +502,35 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use tower::ServiceExt;
+
+    #[test]
+    fn shared_supabase_is_production_only() {
+        let shared = || Some("postgres://db.pooler.supabase.com:6543/postgres".to_owned());
+        for env in [None, Some("preview"), Some("development")] {
+            assert!(serverless_database(None, env, shared()).is_none());
+        }
+        let prod = Some("production");
+        let options = serverless_database(None, prod, shared()).unwrap();
+        assert_eq!(options.get_host(), "db.pooler.supabase.com");
+        assert_eq!(options.get_port(), 5432);
+        let other = Some("postgres://localhost:6543/test".to_owned());
+        assert!(serverless_database(None, prod, other).is_none());
+        assert!(serverless_database(Some(String::new()), prod, shared()).is_none());
+    }
+
+    #[tokio::test]
+    async fn missing_database_is_not_ready() {
+        for path in ["/manifest.json", "/service-worker.js", "/offline.html"] {
+            let request = axum::http::Request::get(path).body(Body::empty()).unwrap();
+            let response = health_app().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let request = axum::http::Request::get("/ready")
+            .body(Body::empty())
+            .unwrap();
+        let response = health_app().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
 
     #[test]
     fn content_type_gate_table() {

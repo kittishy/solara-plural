@@ -20,3 +20,11 @@ Candidate based on 93e742d. No production switch recorded here. The old missing-
 ## Hosted check of 42f8dc6
 
 GitHub Actions run 49319924786 passed both jobs, including the disposable restore, 281 Rust tests and the container HTTP check. Vercel QA2 preview dpl_8Xet5dRNdQQYgvoLwoPxUEPMfMWm built this revision. The health route returned 200 while /pt-BR/login, /manifest.json, /service-worker.js and /.well-known/assetlinks.json returned 404. This matches the serverless fallback for an absent or unparseable database URL. Do not promote. Reprovision isolated QA data and check preview-scoped configuration before repeating the hosted check. The rehearsal now also probes the running restored server using the public TWA association. HTTP is allowed only on IPv4 loopback.
+
+## Main branch deployment contract
+
+D053 supersedes the separate-project plan for the final alias. Use the same Vercel project with root rust/, framework Other and one active cron. Use an isolated database for preview validation. An explicit Rust connection must use a session-capable endpoint. The fallback reads SUPABASE_DATABASE_URL exclusively when VERCEL_ENV equals production and rewrites only the Supavisor pooler port from 6543 to 5432. This does not modify the old deployment or its credentials.
+
+Check /ready in addition to /health. Readiness probes the private-table access checks under the runtime role and fails closed after five seconds. It never returns SQL diagnostics or user data. Run the web probe and a synthetic authenticated round trip before promotion. Never use production secrets in GitHub Actions. If the database configuration is missing, static PWA assets can still load but application pages and readiness are unavailable.
+
+The deployment of 9a8af63 remains the rollback target until a new production release is recorded. Reverting requires restoring that deployment and its single schedule, and returning the project root and framework to their previous values before the next legacy build. Retain the private tables on rollback.

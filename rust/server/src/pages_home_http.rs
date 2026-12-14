@@ -26,6 +26,7 @@
 //!   requested for the SSR home; the pinned shortcut stays title-only.
 
 use crate::auth_http::identity;
+use crate::preview::hide_previews;
 use axum::{
     Form, Router,
     extract::{Path, State},
@@ -45,8 +46,6 @@ use solara_ui::pages_home::{
 use sqlx::PgPool;
 use std::collections::{BTreeMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const HIDE_PREVIEWS_COOKIE: &str = "solara.hide-previews";
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
@@ -139,20 +138,6 @@ async fn owner(pool: &PgPool, headers: &HeaderMap, locale: &str) -> Result<Strin
         Err(StatusCode::UNAUTHORIZED) => Err(PageError::Login(locale.to_owned())),
         Err(status) => Err(status.into()),
     }
-}
-
-fn hide_previews_cookie(headers: &HeaderMap) -> bool {
-    for line in headers.get_all(header::COOKIE) {
-        let Ok(text) = line.to_str() else { continue };
-        for item in text.split(';') {
-            if let Some((name, value)) = item.trim().split_once('=')
-                && name == HIDE_PREVIEWS_COOKIE
-            {
-                return value == "true";
-            }
-        }
-    }
-    false
 }
 
 fn conflict_message(locale: &str) -> String {
@@ -406,7 +391,7 @@ async fn load_home(
         recent_notes,
         recent_members,
         has_front_history,
-        hide_previews: hide_previews_cookie(headers),
+        hide_previews: hide_previews(headers),
         error,
     })
 }
@@ -560,22 +545,22 @@ mod tests {
     #[test]
     fn hide_previews_cookie_parsing() {
         let mut headers = HeaderMap::new();
-        assert!(!hide_previews_cookie(&headers));
+        assert!(hide_previews(&headers));
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("theme=dark; solara.hide-previews=true"),
         );
-        assert!(hide_previews_cookie(&headers));
+        assert!(hide_previews(&headers));
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("solara.hide-previews=false"),
         );
-        assert!(!hide_previews_cookie(&headers));
+        assert!(!hide_previews(&headers));
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("solara.hide-previews=yes"),
         );
-        assert!(!hide_previews_cookie(&headers));
+        assert!(hide_previews(&headers));
     }
 
     #[test]

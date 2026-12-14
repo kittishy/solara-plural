@@ -5,9 +5,8 @@ use axum::{
     routing::get,
 };
 use serde::Serialize;
-use sqlx::PgPool;
 
-pub fn routes() -> Router<PgPool> {
+pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/well-known/assetlinks", get(assetlinks))
         // The Digital Asset Links spec path, served by the Next.js

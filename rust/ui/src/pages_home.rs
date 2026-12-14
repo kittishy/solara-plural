@@ -363,7 +363,7 @@ pub fn render_home_page(locale: &str, view: &HomeView) -> String {
             .map(|note| {
                 if view.hide_previews {
                     view! {
-                        <details>
+                        <details class="private-preview">
                             <summary>{s.reveal_note}</summary>
                             <p class="content">{note}</p>
                         </details>
@@ -657,14 +657,17 @@ mod tests {
         let shown = render_home_page("pt-BR", &sample_view());
         assert!(shown.contains("Anotação:"));
         assert!(shown.contains("secret &lt;note&gt;"));
-        assert!(!shown.contains("<details>"));
+        assert!(!shown.contains("<details"));
 
         let mut hidden_view = sample_view();
         hidden_view.hide_previews = true;
         let hidden = render_home_page("pt-BR", &hidden_view);
         // Concealed like TS ConcealedNote: a reveal control, closed by
         // default, and no visible preview paragraph.
-        assert!(hidden.contains("<details>"), "{hidden}");
+        assert!(
+            hidden.contains("<details class=\"private-preview\""),
+            "{hidden}"
+        );
         assert!(hidden.contains("Mostrar nota da frente"));
         assert!(hidden.contains("secret &lt;note&gt;"));
         assert!(!hidden.contains("Anotação:"));

@@ -104,27 +104,27 @@ fn check_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
     }
 }
 
-const HIDE_PREVIEWS_COOKIE: &str = "solara.hide-previews";
+pub(crate) const HIDE_PREVIEWS_COOKIE: &str = "solara.hide-previews";
 
-/// Hide-previews preference for the notes list. The TS preference is
-/// device-local `localStorage` (`lib/use-hide-previews.ts`, same key); its
-/// SSR snapshot and its storage-error fallback both conceal content, so a
-/// missing or unrecognized cookie also hides previews here. Only an
-/// explicit `false` (written by the SSR privacy toggle) shows excerpts.
-/// When hidden, excerpts are not sent to the renderer at all: the title
-/// link to the detail page is the tap-to-reveal path.
-fn hide_previews(headers: &HeaderMap) -> bool {
+/// Home, Notes and Settings must agree even on the first visit after a
+/// TWA upgrade. The old localStorage preference cannot be read by SSR.
+/// Only a single explicit opt-in can reveal previews. Conflicting cookies
+/// (for example from different paths) fail closed.
+pub(crate) fn hide_previews(headers: &HeaderMap) -> bool {
+    let mut opted_in = false;
     for line in headers.get_all(header::COOKIE) {
-        let Ok(text) = line.to_str() else { continue };
+        let Ok(text) = line.to_str() else { return true };
         for item in text.split(';') {
-            if let Some((name, value)) = item.trim().split_once('=')
-                && name.trim() == HIDE_PREVIEWS_COOKIE
-            {
-                return value.trim().trim_matches('"') != "false";
+            let (name, value) = item.trim().split_once('=').unwrap_or((item.trim(), ""));
+            if name.trim() == HIDE_PREVIEWS_COOKIE {
+                if opted_in || value != "false" {
+                    return true;
+                }
+                opted_in = true;
             }
         }
     }
-    true
+    !opted_in
 }
 
 fn preview_excerpt(content: &str) -> String {
@@ -1261,6 +1261,15 @@ mod tests {
             HeaderValue::from_static("other=1; solara.hide-previews=false; theme=dark"),
         );
         assert!(!hide_previews(&mixed));
+        mixed.append(
+            header::COOKIE,
+            HeaderValue::from_static("solara.hide-previews=true"),
+        );
+        assert!(hide_previews(&mixed));
+        assert!(hide_previews(&with_cookie("false; solara.hide-previews")));
+        assert!(hide_previews(&with_cookie(
+            "false; solara.hide-previews=false"
+        )));
     }
 
     #[test]

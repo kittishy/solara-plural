@@ -44,6 +44,7 @@
 
 use crate::account_profile::is_valid_avatar_url;
 use crate::auth_http::identity;
+use crate::preview::{HIDE_PREVIEWS_COOKIE, hide_previews};
 use axum::{
     Form, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -86,7 +87,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const PROFILE_BODY_LIMIT: usize = 2 * 1024 * 1024;
 const IMPORT_BODY_LIMIT: usize = 16 * 1024 * 1024;
-const HIDE_PREVIEWS_COOKIE: &str = "solara.hide-previews";
 const DEFAULT_AVATAR_EMOJI: &str = "\u{2600}\u{FE0F}";
 
 pub fn routes() -> Router<PgPool> {
@@ -1031,20 +1031,6 @@ async fn save_profile(
 // Settings: privacy (hide-previews cookie, see module docs)
 // ---------------------------------------------------------------------------
 
-fn hide_previews_cookie(headers: &HeaderMap) -> bool {
-    for line in headers.get_all(header::COOKIE) {
-        let Ok(text) = line.to_str() else { continue };
-        for item in text.split(';') {
-            if let Some((name, value)) = item.trim().split_once('=')
-                && name == HIDE_PREVIEWS_COOKIE
-            {
-                return value == "true";
-            }
-        }
-    }
-    false
-}
-
 async fn privacy_page(
     State(pool): State<PgPool>,
     headers: HeaderMap,
@@ -1054,7 +1040,7 @@ async fn privacy_page(
     Ok(Html(render_privacy_page(
         &locale,
         &PrivacyView {
-            hide_previews: hide_previews_cookie(&headers),
+            hide_previews: hide_previews(&headers),
         },
     )))
 }
