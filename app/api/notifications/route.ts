@@ -2,6 +2,7 @@ import { and, count, eq, isNull } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { notifications } from '@/lib/db/schema';
 import { ok, requireAuth } from '@/lib/api/helpers';
+import { enrichFriendFrontNotifications } from '@/lib/notifications/front-list-presentation';
 
 function parseLimit(value: string | null): number {
   const parsed = Number.parseInt(value ?? '', 10);
@@ -46,11 +47,23 @@ export async function GET(request: Request) {
       isNull(notifications.readAt),
     ));
 
+  const parsed = rows.map((row) => ({
+    ...row,
+    data: parseData(row.data),
+  }));
+
+  // friend_front_changed rows describe the actor's CURRENT front at read
+  // time instead of the event-time snapshot (see front-list-presentation).
+  // A failure here must never break the list: fall back to stored rows.
+  let enriched = parsed;
+  try {
+    enriched = await enrichFriendFrontNotifications(parsed, auth.systemId);
+  } catch (error) {
+    console.error('Failed to enrich friend front notifications:', error);
+  }
+
   return ok({
-    notifications: rows.map((row) => ({
-      ...row,
-      data: parseData(row.data),
-    })),
+    notifications: enriched,
     unreadCount: unreadCountRow?.value ?? 0,
   }, 200, {
     headers: {
