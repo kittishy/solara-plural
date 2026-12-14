@@ -13,9 +13,32 @@ BEGIN
         IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = target) THEN
             RAISE EXCEPTION 'RLS disabled for public.%', required_table;
         END IF;
-        -- No client policies exist. Table grants alone cannot bypass RLS.
-        IF row_security_active(target) THEN
+        -- The production login is not the owner. Allow only the dedicated
+        -- server policy, never a public grant or a blanket BYPASSRLS role.
+        IF row_security_active(target) AND (
+            current_user <> 'solara_app'
+            OR NOT EXISTS (
+                SELECT FROM pg_policies
+                WHERE schemaname = 'public' AND tablename = required_table
+                  AND policyname = 'solara_server_access'
+                  AND roles = ARRAY['solara_app']::name[]
+                  AND cmd = 'ALL' AND permissive = 'PERMISSIVE'
+                  AND qual = 'true' AND with_check = 'true'
+            )
+            OR EXISTS (
+                SELECT FROM pg_policies
+                WHERE schemaname = 'public' AND tablename = required_table
+                  AND permissive = 'RESTRICTIVE'
+            )
+        ) THEN
             RAISE EXCEPTION 'RLS filters application role on public.%', required_table;
+        END IF;
+        IF EXISTS (
+            SELECT FROM pg_roles
+            WHERE rolname IN ('anon', 'authenticated', 'authenticator')
+              AND pg_has_role(oid, current_user, 'MEMBER')
+        ) THEN
+            RAISE EXCEPTION 'Client inherits application access';
         END IF;
         IF EXISTS (
             SELECT FROM pg_class c,

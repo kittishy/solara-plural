@@ -1008,3 +1008,7 @@ The main branch carries the Cargo workspace at rust/ and the existing PostgreSQL
 Use the existing Vercel project for the eventual cutover to preserve its generated alias and secrets. Previews never inherit the shared database implicitly. Production may use SUPABASE_DATABASE_URL, selecting port 5432 on Supavisor for SQLx. An explicit SOLARA_RUST_DATABASE_URL always wins. Never assume an HTTP 200 on /health proves that /ready or authenticated traffic works.
 
 Treat Vercel as a secure deployment even without NODE_ENV. Without a usable database configuration, serve only public shell assets, association and redirects, and return 503 for unavailable pages. Default all previews to hidden on upgrade, with re-concealment on page hide. Keep the old deployment available until production verification succeeds.
+
+## [2026-12-14] D054 — Keep the existing Supabase server role
+
+Production uses solara_app with row security enforced. An owner-only readiness check incorrectly rejected that login. Install the same dedicated server policy as the existing application tables on the three additive tables. Require the exact permissive server policy when RLS is active, reject restrictive overrides, and reject client access. Do not grant BYPASSRLS. Exercise the non-owner case inside a rolled-back CI transaction. Next and Rust point at the same data. The previous public alias served 022bbe6, which differs from the last production build listed by creation time.
