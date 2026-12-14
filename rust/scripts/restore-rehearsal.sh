@@ -331,10 +331,15 @@ fi
 echo "PASS schema fingerprints identical"
 
 step "authenticated smoke against restored database"
+# Public Android association only, scoped to this disposable server.
+export TWA_PACKAGE_NAME=com.solara.plural
+export TWA_SHA256_FINGERPRINTS=3F:2E:08:B7:60:91:E0:2B:58:75:F3:98:D6:81:CF:71:EB:17:B7:23:C6:A6:9E:EB:8F:4A:E8:AC:D5:9E:98:A1
 start_server "$DST_DB" "$PORT_DST" "$TMP_DIR/server-dst.log"
 RESTORE_SMOKE_BASE_URL="http://127.0.0.1:$PORT_DST" \
 RESTORE_SMOKE_STATE="$TMP_DIR/smoke-state.json" \
   node "$RUST_DIR/scripts/restore-smoke.mjs" check
+step "verify actual Rust login, PWA and TWA routes on restored server"
+node "$RUST_DIR/scripts/web-release.mjs" "http://127.0.0.1:$PORT_DST"
 stop_server
 
 step "result"

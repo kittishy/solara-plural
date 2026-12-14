@@ -37,3 +37,8 @@ for (const [label, path, bad] of [
     await assert.rejects(verify(url, u => u.pathname === path ? bad() : fixture(u)), assert.AssertionError);
   });
 }
+
+test("permits HTTP only for the local restoration rehearsal", async () => {
+  await verify("http://127.0.0.1:39192", fixture);
+  await assert.rejects(verify("http://candidate.example", fixture), assert.AssertionError);
+});

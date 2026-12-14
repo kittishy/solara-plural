@@ -6,7 +6,9 @@ export const fingerprint = "3F:2E:08:B7:60:91:E0:2B:58:75:F3:98:D6:81:CF:71:EB:1
 
 export async function verify(origin, request = fetch) {
   const base = new URL(origin);
-  assert.equal(base.protocol, "https:");
+  if (base.hostname !== "127.0.0.1" || base.protocol !== "http:") {
+    assert.equal(base.protocol, "https:");
+  }
   assert.equal(base.href, base.origin + "/", "Supply only the deployment origin");
   async function get(path, type) {
     const response = await request(new URL(path, base), {
