@@ -17,4 +17,4 @@ The local address is http://127.0.0.1:39180. Without a configured database the p
 
 Set the Vercel project root to rust/ and framework to Other. The entry point is api/index.rs. Keep the public origin https://solara-plural.vercel.app. Only one deployment may run the daily maintenance schedule.
 
-Read [the release record](docs/rust/WEB_RELEASE.md) and [D053](docs/DECISIONS.md) first. The earlier architecture documents describe the migration baseline. The legacy Next.js application is retrievable from Git history at 9a8af63. The SQL migration journal remains necessary for existing accounts. Do not apply the test bootstrap to production.
+Read [the release record](docs/rust/WEB_RELEASE.md) and [D053](docs/DECISIONS.md) first. The earlier architecture documents describe the migration baseline. Production runs the Rust workspace on the existing Supabase database. The legacy Next.js application is retrievable from Git history at 9a8af63. The SQL migration journal remains necessary for existing accounts. Do not apply the test bootstrap to production.
