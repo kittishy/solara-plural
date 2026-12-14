@@ -16,6 +16,8 @@ O mesmo Supabase continua como banco oficial. Nenhuma base foi transferida. A mi
 
 ## Próximos deploys e reversão
 
+A branch de trabalho Rust é `main`. A `master` permanece como branch padrão do GitHub na versão anterior. Selecionar `main` explicitamente para builds Rust. A atribuição automática de domínios ficou desativada. Promover manualmente o deployment testado para receber tráfego público. Conferir o ID ativo depois da promoção.
+
 Usar rust/ como raiz. Manter o segredo de sessão, as chaves de integrações e a assinatura da TWA. A conexão explícita SOLARA_RUST_DATABASE_URL tem precedência. A alternativa SUPABASE_DATABASE_URL é exclusiva de produção e usa o endpoint de sessão em 5432 no Supavisor. Previews precisam de banco isolado. Validar /ready e rodar `node scripts/web-release.mjs https://solara-plural.vercel.app` a partir de rust/ após cada promoção. Verificar a associação do domínio pelo ID do deployment.
 
 Se houver falha de login, exposição de dados ou divergência de persistência, reatribuir o domínio ao deployment anterior efetivamente observado `dpl_9aSQwtSraYR9xj3VaJsCceZyM179` (022bbe6). Preservar as tabelas aditivas e manter apenas uma tarefa de manutenção. A reconstrução da versão antiga exige restaurar o framework Next.js e a raiz anterior. O histórico anterior da master permanece em 9a8af63. O rollback também exige novo login.
