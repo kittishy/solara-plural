@@ -5,11 +5,18 @@ type Token = typeof notificationPushTokens.$inferInsert;
 
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(async () => undefined),
+  findSystem: vi.fn(async () => ({ suspendedAt: null, accountType: 'system' })),
   insert: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
-  db: { query: { notificationPushTokens: { findFirst: mocks.findFirst } }, insert: mocks.insert },
+  db: {
+    query: {
+      notificationPushTokens: { findFirst: mocks.findFirst },
+      systems: { findFirst: mocks.findSystem },
+    },
+    insert: mocks.insert,
+  },
 }));
 vi.mock('@/lib/auth/config', () => ({ auth: async () => ({ user: { id: 'test-system' } }) }));
 vi.mock('@/lib/notifications/tokens', () => ({
@@ -22,7 +29,7 @@ import { POST as registerAndroid } from '../native-tokens/route';
 
 const browser = {
   subscription: {
-    endpoint: 'https://push.example.test/device',
+    endpoint: 'https://fcm.googleapis.com/fcm/send/fixture-token',
     keys: { p256dh: 'fixture-key', auth: 'fixture-auth' },
   },
   context: 'standalone',
@@ -82,5 +89,46 @@ describe.each([
     expect(reactivated.status).toBe(200);
     expect((await reactivated.json()).data.id).toBe(first.data.id);
     expect(Array.from(stored.values())[0].revokedAt).toBeNull();
+  });
+});
+
+describe('browser push registration endpoint validation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stored.clear();
+  });
+
+  it.each([
+    'http://fcm.googleapis.com/fcm/send/x',
+    'https://evil.example.com/collect',
+    'https://127.0.0.1/hook',
+    'https://fcm.googleapis.com.evil.com/x',
+  ])('rejects endpoint %s', async (endpoint) => {
+    const res = await registerBrowser(request({
+      subscription: { endpoint, keys: { p256dh: 'fixture-key', auth: 'fixture-auth' } },
+      context: 'web',
+    }));
+
+    expect(res.status).toBe(400);
+    expect(mocks.insert).not.toHaveBeenCalled();
+  });
+
+  it('accepts a real Mozilla push endpoint', async () => {
+    mocks.insert.mockImplementation(() => ({
+      values: (token: Token) => ({
+        onConflictDoUpdate: () => ({ returning: async () => [token] }),
+        returning: async () => [token],
+      }),
+    }));
+
+    const res = await registerBrowser(request({
+      subscription: {
+        endpoint: 'https://updates.push.services.mozilla.com/push/v2/abc',
+        keys: { p256dh: 'fixture-key', auth: 'fixture-auth' },
+      },
+      context: 'web',
+    }));
+
+    expect(res.status).toBe(201);
   });
 });

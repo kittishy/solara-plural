@@ -11,6 +11,7 @@ import {
 } from '@/lib/db/schema';
 import { and, isNotNull, lt, lte, or, sql } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,8 +64,10 @@ export async function GET(request: Request) {
     }
     return Response.json({ success: false, error: 'CRON_SECRET is not configured (dev)' }, { status: 503 });
   }
-  const header = request.headers.get('authorization');
-  if (header !== `Bearer ${secret}`) {
+  const header = request.headers.get('authorization') ?? '';
+  const presentedHash = createHash('sha256').update(header).digest();
+  const expectedHash = createHash('sha256').update(`Bearer ${secret}`).digest();
+  if (!timingSafeEqual(presentedHash, expectedHash)) {
     return Response.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
 

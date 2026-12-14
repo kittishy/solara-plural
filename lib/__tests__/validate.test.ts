@@ -6,6 +6,7 @@ import {
   tagsCapViolation,
   optionalStrMax,
   isValidAvatarUrl,
+  isValidColor,
 } from '@/lib/api/validate';
 
 describe('firstCapViolation', () => {
@@ -99,5 +100,21 @@ describe('isValidAvatarUrl', () => {
     expect(big.length).toBeGreaterThan(AVATAR_DATA_URL_MAX);
     expect(isValidAvatarUrl(big)).toBe(false);
     expect(isValidAvatarUrl(`https://example.com/${'a'.repeat(CAPS.avatarHttpsUrl)}`)).toBe(false);
+  });
+});
+
+describe('isValidColor', () => {
+  it('accepts hex colors from the picker', () => {
+    expect(isValidColor('#8B5CF6')).toBe(true);
+    expect(isValidColor('#fff')).toBe(true);
+    expect(isValidColor('#8b5cf680')).toBe(true);
+  });
+
+  it('rejects non-hex values that could break out of CSS contexts', () => {
+    expect(isValidColor('red')).toBe(false);
+    expect(isValidColor('url(https://evil.test/track)')).toBe(false);
+    expect(isValidColor('#GGGGGG')).toBe(false);
+    expect(isValidColor('8B5CF6')).toBe(false);
+    expect(isValidColor('')).toBe(false);
   });
 });

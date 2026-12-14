@@ -66,7 +66,7 @@ export async function PUT(request: Request, { params }: Params) {
         const rows = await tx.update(systemNotes).set(values).where(owned).returning();
         if (rows.length) {
           // An old editor unpinning A must never remove a newer pin for B.
-          await tx.update(systems).set({ pinnedNoteId: body.isPinned ? id : null })
+          await tx.update(systems).set({ pinnedNoteId: body.isPinned ? id : null, updatedAt: new Date() })
             .where(and(eq(systems.id, auth.systemId), body.isPinned ? undefined : eq(systems.pinnedNoteId, id)));
         }
         return rows;

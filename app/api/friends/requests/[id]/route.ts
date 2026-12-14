@@ -73,26 +73,39 @@ export async function POST(request: Request, { params }: Params) {
       ? 'declined'
       : 'canceled';
 
-  await db
-    .update(systemFriendRequests)
-    .set({
-      status: nextStatus,
-      respondedAt: now,
-    })
-    .where(and(
-      eq(systemFriendRequests.id, id),
-      eq(systemFriendRequests.status, 'pending'),
-    ));
+  // Claim-then-act in one transaction: the conditional UPDATE ... RETURNING
+  // is the race gate. Concurrent accept+decline both read "pending" above,
+  // but only the transaction whose UPDATE matches a row may create the
+  // friendship or send notifications — the loser gets zero rows and a 409.
+  const claimed = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(systemFriendRequests)
+      .set({
+        status: nextStatus,
+        respondedAt: now,
+      })
+      .where(and(
+        eq(systemFriendRequests.id, id),
+        eq(systemFriendRequests.status, 'pending'),
+      ))
+      .returning({ id: systemFriendRequests.id });
 
-  if (action === 'accept') {
-    const pair = canonicalFriendPair(friendRequest.senderSystemId, friendRequest.receiverSystemId);
-    await db.insert(systemFriendships).values({
-      id: createId(),
-      systemAId: pair.systemAId,
-      systemBId: pair.systemBId,
-      createdAt: now,
-    }).onConflictDoNothing();
-  }
+    if (!row) return false;
+
+    if (action === 'accept') {
+      const pair = canonicalFriendPair(friendRequest.senderSystemId, friendRequest.receiverSystemId);
+      await tx.insert(systemFriendships).values({
+        id: createId(),
+        systemAId: pair.systemAId,
+        systemBId: pair.systemBId,
+        createdAt: now,
+      }).onConflictDoNothing();
+    }
+
+    return true;
+  });
+
+  if (!claimed) return err('This request is already closed.', 409);
 
   // Notify relevant parties about the outcome
   const responderProfile = await db.query.systems.findFirst({

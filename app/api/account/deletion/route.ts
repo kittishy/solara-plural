@@ -1,8 +1,8 @@
 import { db } from '@/lib/db';
 import { systems } from '@/lib/db/schema';
 import { requireAuth, err, ok, parseJsonRecord } from '@/lib/api/helpers';
-import { createDeletionWindow } from '@/lib/account-deletion';
-import { eq } from 'drizzle-orm';
+import { createDeletionWindow, deletionWindowExpired } from '@/lib/account-deletion';
+import { and, eq, gt, isNull, or } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 function normalizeEmail(value: unknown): string {
@@ -67,26 +67,47 @@ export async function DELETE(request: Request) {
 }
 
 // POST /api/account/deletion
-// Cancels a scheduled deletion inside the recovery window.
+// Cancels a scheduled deletion inside the recovery window. Once the window
+// has ended the purge cron owns the account — canceling then would silently
+// resurrect an account already due for deletion.
 export async function POST() {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
+
+  const now = new Date();
+  const system = await db.query.systems.findFirst({
+    columns: { deletionScheduledFor: true },
+    where: eq(systems.id, auth.systemId),
+  });
+
+  if (!system) return err('Account not found.', 404);
+  if (deletionWindowExpired(system.deletionScheduledFor, now)) {
+    return err('The recovery window has ended. Deletion can no longer be canceled.', 410);
+  }
 
   const updated = await db
     .update(systems)
     .set({
       deletionRequestedAt: null,
       deletionScheduledFor: null,
-      updatedAt: new Date(),
+      updatedAt: now,
     })
-    .where(eq(systems.id, auth.systemId))
+    .where(and(
+      eq(systems.id, auth.systemId),
+      or(
+        isNull(systems.deletionScheduledFor),
+        gt(systems.deletionScheduledFor, now),
+      ),
+    ))
     .returning({
       id: systems.id,
       deletionRequestedAt: systems.deletionRequestedAt,
       deletionScheduledFor: systems.deletionScheduledFor,
     });
 
-  if (!updated.length) return err('Account not found.', 404);
+  if (!updated.length) {
+    return err('The recovery window has ended. Deletion can no longer be canceled.', 410);
+  }
 
   revalidatePath('/settings');
   return ok(updated[0]);

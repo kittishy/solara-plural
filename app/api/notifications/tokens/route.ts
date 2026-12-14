@@ -13,6 +13,32 @@ type PushSubscriptionPayload = {
   };
 };
 
+// The server POSTs VAPID-signed payloads to whatever endpoint is stored, so
+// the endpoint is effectively an attacker-controlled URL fetched from our
+// egress. Only real browser push services are accepted (the ones Chrome,
+// Firefox, Safari/Edge and TWA/FCM actually issue); everything else —
+// including IP literals and look-alike hosts — is rejected.
+const ALLOWED_PUSH_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com',
+  'notify.windows.com',
+]);
+
+function isAllowedPushEndpoint(endpoint: string): boolean {
+  if (endpoint.length > 2048) return false;
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:') return false;
+  const host = url.hostname.toLowerCase();
+  return ALLOWED_PUSH_HOSTS.has(host) || host.endsWith('.notify.windows.com');
+}
+
 function readSubscription(value: unknown): { endpoint: string; json: string } | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const payload = value as PushSubscriptionPayload;
@@ -20,6 +46,8 @@ function readSubscription(value: unknown): { endpoint: string; json: string } | 
   const p256dh = typeof payload.keys?.p256dh === 'string' ? payload.keys.p256dh.trim() : '';
   const auth = typeof payload.keys?.auth === 'string' ? payload.keys.auth.trim() : '';
   if (!endpoint || !p256dh || !auth) return null;
+  if (p256dh.length > 512 || auth.length > 512) return null;
+  if (!isAllowedPushEndpoint(endpoint)) return null;
 
   return {
     endpoint,
@@ -37,7 +65,7 @@ export async function POST(request: Request) {
   const parsed = await parseJsonRecord(request);
   if (parsed.error) return parsed.error;
   const subscription = readSubscription(parsed.data.subscription);
-  if (!subscription) return err('Missing push subscription.');
+  if (!subscription) return err('Missing or invalid push subscription.');
 
   // Where the subscription was created: 'twa' (installed Android app),
   // 'standalone' (installed PWA), or 'web' (plain browser tab). Lets us tell

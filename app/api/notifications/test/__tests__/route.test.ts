@@ -7,7 +7,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/db', () => ({
-  db: { query: { notificationPushTokens: { findMany: mocks.findMany } } },
+  db: {
+    query: {
+      notificationPushTokens: { findMany: mocks.findMany },
+      systems: { findFirst: async () => ({ suspendedAt: null, accountType: 'system' }) },
+    },
+  },
 }));
 vi.mock('@/lib/auth/config', () => ({
   auth: async () => ({ user: { id: await mocks.getSystemId() } }),

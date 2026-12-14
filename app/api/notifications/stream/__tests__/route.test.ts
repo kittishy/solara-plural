@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 const unsubscribe = vi.hoisted(() => vi.fn());
 
-vi.mock('@/lib/api/helpers', () => ({ getSystemId: async () => 'system-a' }));
+vi.mock('@/lib/api/helpers', () => ({
+  getSystemId: async () => 'system-a',
+  requireAuth: async () => ({ systemId: 'system-a' }),
+}));
 vi.mock('@/lib/db', () => ({ db: {} }));
 vi.mock('@/lib/notifications/realtime-broker', () => ({
   subscribeToNotifications: () => unsubscribe,

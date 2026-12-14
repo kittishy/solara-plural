@@ -30,14 +30,21 @@ export async function readMemberCustomFieldValues(
   );
 }
 
+type DbExecutor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export async function saveMemberCustomFieldValues(
   systemId: string,
   memberId: string,
   rawValues: unknown,
+  executor: DbExecutor = db,
 ): Promise<Record<string, string>> {
   if (!isRecord(rawValues)) return {};
 
-  const fields = await db.query.customFields.findMany({
+  // A transaction client exposes the same query/insert/delete surface; cast
+  // so callers can run member write + field writes atomically.
+  const client = executor as unknown as typeof db;
+
+  const fields = await client.query.customFields.findMany({
     where: eq(customFields.systemId, systemId),
   });
   const output: Record<string, string> = {};
@@ -52,7 +59,7 @@ export async function saveMemberCustomFieldValues(
     const allowedSelect = type !== 'select' || !normalized || options.some((option) => option.value === normalized);
 
     if (!normalized || !allowedSelect) {
-      await db.delete(memberFieldValues).where(and(
+      await client.delete(memberFieldValues).where(and(
         eq(memberFieldValues.systemId, systemId),
         eq(memberFieldValues.memberId, memberId),
         eq(memberFieldValues.fieldId, field.id),
@@ -60,7 +67,7 @@ export async function saveMemberCustomFieldValues(
       continue;
     }
 
-    await db.insert(memberFieldValues).values({
+    await client.insert(memberFieldValues).values({
       id: createId(),
       systemId,
       memberId,

@@ -8,6 +8,10 @@ import { authConfig } from './edge-config';
 import { isAdminEmail } from './admin-allowlist';
 import { consumeDurableRateLimit, getClientIp } from '@/lib/rate-limit';
 
+// Hash of a random non-credential used only to keep unknown-email login
+// timing indistinguishable from a wrong password (no enumeration oracle).
+const DUMMY_PASSWORD_HASH = '$2b$12$mR2jQs8A5RnR3prZ1g.YS.5kWf95e6BTJYXEUcBqzPAdf04UMVavK';
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   providers: [
@@ -42,7 +46,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           where: eq(systems.email, email),
         });
 
-        if (!system) return null;
+        if (!system) {
+          // Dummy compare: same bcrypt cost as the real path below so the
+          // response time does not reveal whether the email exists.
+          await bcrypt.compare(credentials.password as string, DUMMY_PASSWORD_HASH);
+          return null;
+        }
 
         const valid = await bcrypt.compare(
           credentials.password as string,

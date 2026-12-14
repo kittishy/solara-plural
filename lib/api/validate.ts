@@ -92,6 +92,17 @@ const DATA_URL_PREFIX = /^data:image\/(png|jpeg|webp|gif|avif);base64,/;
  * The value ends up in an <img src>, so this is both an XSS guard and a
  * storage guard.
  */
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+/**
+ * Member colors end up interpolated into CSS backgrounds in friend views
+ * (`${color}22`). Accept only hex notation so a stored value can never break
+ * out into `url(...)` tracking loads or arbitrary CSS.
+ */
+export function isValidColor(value: string): boolean {
+  return HEX_COLOR.test(value.trim());
+}
+
 export function isValidAvatarUrl(value: string): boolean {
   if (value.length <= CAPS.avatarHttpsUrl && value.startsWith('https://')) {
     try {

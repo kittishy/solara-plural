@@ -16,6 +16,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { clearPersistentSwrCache } from "@/lib/swr-cache-provider";
 import { localizePathname } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -42,6 +43,13 @@ export function AdminShell({
   // unprefixed segment so the active state survives localization.
   const normalized = pathname.replace(/^\/[a-z]{2}(?=\/|$)/, "") || "/";
   const loc = (href: string) => localizePathname(href, language);
+
+  const handleSignOut = () => {
+    // Mirror the dashboard settings sign-out: wipe the persisted SWR cache
+    // (private notes/members) before dropping the session.
+    clearPersistentSwrCache();
+    void signOut({ callbackUrl: loc("/login") });
+  };
 
   const navLinks = (
     <nav className="flex flex-col gap-1">
@@ -102,7 +110,7 @@ export function AdminShell({
               </p>
             )}
             <button
-              onClick={() => signOut({ callbackUrl: loc("/login") })}
+              onClick={handleSignOut}
               className="flex items-center gap-2 px-1 text-sm text-ios-red hover:opacity-80"
             >
               <LogOut size={16} /> Sign out
@@ -132,7 +140,7 @@ export function AdminShell({
               </p>
             )}
             <button
-              onClick={() => signOut({ callbackUrl: loc("/login") })}
+              onClick={handleSignOut}
               className="flex items-center gap-2 px-1 text-xs text-ios-red hover:opacity-80"
             >
               <LogOut size={14} /> Sign out

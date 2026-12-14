@@ -1,4 +1,7 @@
 import { auth } from '@/lib/auth/config';
+import { db } from '@/lib/db';
+import { systems } from '@/lib/db/schema';
+import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 
 export async function getSystemId(): Promise<string | null> {
@@ -53,6 +56,17 @@ export async function requireAuth(): Promise<
 > {
   const systemId = await getSystemId();
   if (!systemId) return { error: err('Unauthorized', 401) };
+
+  // The JWT alone is stale state: suspension, deletion, and account-type
+  // changes after login must take effect immediately, not at token expiry.
+  // One PK lookup per API call keeps every handler honest.
+  const account = await db.query.systems.findFirst({
+    columns: { suspendedAt: true },
+    where: eq(systems.id, systemId),
+  });
+  if (!account) return { error: err('Unauthorized', 401) };
+  if (account.suspendedAt) return { error: err('Account suspended', 403) };
+
   return { systemId };
 }
 
@@ -62,7 +76,14 @@ export async function requireSystemAuth(): Promise<
   const session = await auth();
   const systemId = session?.user?.id ?? null;
   if (!systemId) return { error: err('Unauthorized', 401) };
-  if (session?.user?.accountType === 'singlet') {
+
+  const account = await db.query.systems.findFirst({
+    columns: { suspendedAt: true, accountType: true },
+    where: eq(systems.id, systemId),
+  });
+  if (!account) return { error: err('Unauthorized', 401) };
+  if (account.suspendedAt) return { error: err('Account suspended', 403) };
+  if (account.accountType === 'singlet') {
     return { error: err('This feature is only available for system accounts', 403) };
   }
   return { systemId };

@@ -464,6 +464,9 @@ export default function FrontPage() {
       showToast(t("front.ended"), "success");
     } catch {
       errorHaptic();
+      // Revalidate so a failed end (e.g. 404 after ending on another device)
+      // doesn't leave a phantom front on screen until reload.
+      void mutateFront();
       if (sheetOpen) setDraftError("front.endError");
       else showToast(t("front.endError"));
     } finally {

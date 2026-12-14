@@ -7,7 +7,7 @@ import { createId } from '@paralleldrive/cuid2';
 import { revalidatePath } from 'next/cache';
 import { saveMemberCustomFieldValues } from '@/lib/member-custom-fields';
 import { parseStoredTags, readOptionalString, readTags } from '@/lib/members/fields';
-import { CAPS, firstCapViolation, tagsCapViolation, isValidAvatarUrl } from '@/lib/api/validate';
+import { CAPS, firstCapViolation, tagsCapViolation, isValidAvatarUrl, isValidColor } from '@/lib/api/validate';
 
 // GET /api/members — list all members for current system
 export async function GET(request: Request) {
@@ -82,33 +82,45 @@ export async function POST(request: Request) {
     return err('Avatar must be an https:// URL or an image data URL within the size limit');
   }
 
+  const color = readOptionalString(body.color);
+  if (color && !isValidColor(color)) {
+    return err('Color must be a hex value like #8B5CF6');
+  }
+
   const now = new Date();
   const newMemberId = createId();
-  const newMember = await db.insert(members).values({
-    id:          newMemberId,
-    systemId:    auth.systemId,
-    name,
-    pronouns:    readOptionalString(body.pronouns),
-    avatarUrl,
-    description: readOptionalString(body.description),
-    color:       readOptionalString(body.color),
-    role:        readOptionalString(body.role),
-    tags:        tags.length > 0 ? JSON.stringify(tags) : null,
-    notes:       readOptionalString(body.notes),
-    isArchived:  0,
-    createdAt:   now,
-    updatedAt:   now,
-  }).returning();
+  // Member + custom-field values commit together: a failure midway must not
+  // leave a member saved without (or with half) its field values behind.
+  const { member: newMember, savedCustomFieldValues } = await db.transaction(async (tx) => {
+    const [created] = await tx.insert(members).values({
+      id:          newMemberId,
+      systemId:    auth.systemId,
+      name,
+      pronouns:    readOptionalString(body.pronouns),
+      avatarUrl,
+      description: readOptionalString(body.description),
+      color,
+      role:        readOptionalString(body.role),
+      tags:        tags.length > 0 ? JSON.stringify(tags) : null,
+      notes:       readOptionalString(body.notes),
+      isArchived:  0,
+      createdAt:   now,
+      updatedAt:   now,
+    }).returning();
 
-  const savedCustomFieldValues = await saveMemberCustomFieldValues(
-    auth.systemId,
-    newMemberId,
-    body.customFieldValues,
-  );
+    const saved = await saveMemberCustomFieldValues(
+      auth.systemId,
+      newMemberId,
+      body.customFieldValues,
+      tx,
+    );
+
+    return { member: created, savedCustomFieldValues: saved };
+  });
 
   revalidatePath('/');
   revalidatePath('/members');
   revalidatePath('/front');
 
-  return ok({ ...newMember[0], tags, customFieldValues: savedCustomFieldValues }, 201);
+  return ok({ ...newMember, tags, customFieldValues: savedCustomFieldValues }, 201);
 }

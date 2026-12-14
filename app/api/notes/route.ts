@@ -36,7 +36,10 @@ export async function GET(request: Request) {
 
   return ok(notes, 200, {
     headers: {
-      'Cache-Control': 'private, max-age=0, s-maxage=30, stale-while-revalidate=120',
+      // Personalized payload: no s-maxage (shared caches must never serve
+      // one user's notes to another), Vary keeps any cache per-user.
+      'Cache-Control': 'private, max-age=0, stale-while-revalidate=120',
+      'Vary': 'Cookie',
     },
   });
 }
@@ -78,7 +81,7 @@ export async function POST(request: Request) {
   const note = body.isPinned === true
     ? await db.transaction(async (tx) => {
         const rows = await tx.insert(systemNotes).values(values).returning();
-        await tx.update(systems).set({ pinnedNoteId: rows[0].id })
+        await tx.update(systems).set({ pinnedNoteId: rows[0].id, updatedAt: now })
           .where(eq(systems.id, auth.systemId));
         return rows;
       })

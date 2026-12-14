@@ -11,7 +11,7 @@ import {
 } from "@/lib/db/schema";
 import { and, eq, desc, isNull } from "drizzle-orm";
 import { requireSystemId } from "@/lib/auth/session";
-import { parseMemberIds } from "@/lib/front";
+import { safeParseMemberIds } from "@/lib/front";
 import { parseStoredTags } from "@/lib/members/fields";
 import { parseStoredCustomFieldOptions } from "@/lib/custom-fields";
 import { readMemberCustomFieldValues } from "@/lib/member-custom-fields";
@@ -115,16 +115,17 @@ export default async function MemberDetailPage({
         eq(frontEntries.systemId, systemId),
         isNull(frontEntries.endedAt)
       ),
+      orderBy: [desc(frontEntries.startedAt), desc(frontEntries.id)],
     }),
   ]);
 
   const memberHistory = history
-    .filter((entry) => parseMemberIds(entry.memberIds).includes(member.id))
+    .filter((entry) => safeParseMemberIds(entry.memberIds).includes(member.id))
     .slice(0, 20);
 
   const isFronting =
     currentFront != null &&
-    parseMemberIds(currentFront.memberIds).includes(member.id);
+    safeParseMemberIds(currentFront.memberIds).includes(member.id);
 
   const tags = parseStoredTags(member.tags);
   const memberColor = member.color ?? "#8E8E93";

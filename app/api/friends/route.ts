@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/lib/db';
 import {
@@ -356,13 +356,11 @@ export async function GET() {
     200,
     {
       headers: {
-        // Short edge cache so a returning user (or the polling installed app)
-        // reuses the recent payload while we revalidate in the background.
-        // Friends listings are not persisted client-side (see
-        // `NEVER_PERSIST_PREFIXES` in lib/swr-cache-provider.ts) because they
-        // carry shared real-time state, so the edge cache is the only "warm"
-        // layer — kept short to stay correct when a friend updates.
-        'Cache-Control': 'private, max-age=0, s-maxage=20, stale-while-revalidate=60',
+        // Personalized payload: never shared-cacheable (no s-maxage). The
+        // browser may serve the last copy while revalidating in the
+        // background; Vary: Cookie keeps any intermediate cache per-user.
+        'Cache-Control': 'private, max-age=0, stale-while-revalidate=60',
+        'Vary': 'Cookie',
       },
     },
   );
@@ -448,91 +446,119 @@ export async function POST(request: Request) {
   if (inversePending) {
     const now = new Date();
 
-    await db
-      .update(systemFriendRequests)
-      .set({
-        status: 'accepted',
-        respondedAt: now,
-      })
-      .where(eq(systemFriendRequests.id, inversePending.id));
+    // Claim atomically: the status='pending' guard + RETURNING means a
+    // concurrent decline/cancel can no longer be silently overwritten into
+    // an acceptance (the old update matched by id alone). Losing the claim
+    // falls through to the normal outbound-request flow below.
+    const claimed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(systemFriendRequests)
+        .set({
+          status: 'accepted',
+          respondedAt: now,
+        })
+        .where(and(
+          eq(systemFriendRequests.id, inversePending.id),
+          eq(systemFriendRequests.status, 'pending'),
+        ))
+        .returning({ id: systemFriendRequests.id });
 
-    await db
-      .insert(systemFriendships)
+      if (!row) return false;
+
+      await tx
+        .insert(systemFriendships)
+        .values({
+          id: createId(),
+          systemAId: pair.systemAId,
+          systemBId: pair.systemBId,
+          createdAt: now,
+        })
+        .onConflictDoNothing();
+
+      return true;
+    });
+
+    if (claimed) {
+      // Notify both parties that they are now connected
+      const sender = await db.query.systems.findFirst({
+        columns: { name: true },
+        where: eq(systems.id, auth.systemId),
+      });
+      await Promise.all([
+        createNotification({
+          recipientSystemId: receiver.id,
+          actorSystemId: auth.systemId,
+          type: 'friend_request_accepted',
+          title: 'New friend connection',
+          body: `${sender?.name ?? 'Someone'} accepted your friend request.`,
+          data: { friendSystemId: auth.systemId },
+          push: { url: '/friends' },
+        }),
+        createNotification({
+          recipientSystemId: auth.systemId,
+          actorSystemId: receiver.id,
+          type: 'friend_request_accepted',
+          title: 'New friend connection',
+          body: `You and ${receiver.name} are now connected as friends.`,
+          data: { friendSystemId: receiver.id },
+          push: { url: '/friends' },
+        }),
+      ]);
+
+      revalidatePath('/friends');
+      revalidatePath('/');
+
+      return ok({
+        autoAccepted: true,
+        requestId: inversePending.id,
+        friend: {
+          id: receiver.id,
+          name: receiver.name,
+          accountType: receiver.accountType,
+        },
+      });
+    }
+  }
+
+  // Check-then-insert inside a pair-scoped advisory lock: two concurrent
+  // POSTs can no longer both pass the pending check and create duplicates.
+  const pairKey = `${pair.systemAId}:${pair.systemBId}`;
+  const createdRequest = await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${pairKey}, 0))`,
+    );
+
+    const existingPending = await tx.query.systemFriendRequests.findFirst({
+      where: and(
+        eq(systemFriendRequests.senderSystemId, auth.systemId),
+        eq(systemFriendRequests.receiverSystemId, receiver.id),
+        eq(systemFriendRequests.status, 'pending'),
+      ),
+    });
+    if (existingPending) return null;
+
+    const [row] = await tx
+      .insert(systemFriendRequests)
       .values({
         id: createId(),
-        systemAId: pair.systemAId,
-        systemBId: pair.systemBId,
-        createdAt: now,
+        senderSystemId: auth.systemId,
+        receiverSystemId: receiver.id,
+        status: 'pending',
+        message,
+        createdAt: new Date(),
+        respondedAt: null,
       })
-      .onConflictDoNothing();
+      .returning({
+        id: systemFriendRequests.id,
+        createdAt: systemFriendRequests.createdAt,
+      });
 
-    // Notify both parties that they are now connected
-    const sender = await db.query.systems.findFirst({
-      columns: { name: true },
-      where: eq(systems.id, auth.systemId),
-    });
-    await Promise.all([
-      createNotification({
-        recipientSystemId: receiver.id,
-        actorSystemId: auth.systemId,
-        type: 'friend_request_accepted',
-        title: 'New friend connection',
-        body: `${sender?.name ?? 'Someone'} accepted your friend request.`,
-        data: { friendSystemId: auth.systemId },
-        push: { url: '/friends' },
-      }),
-      createNotification({
-        recipientSystemId: auth.systemId,
-        actorSystemId: receiver.id,
-        type: 'friend_request_accepted',
-        title: 'New friend connection',
-        body: `You and ${receiver.name} are now connected as friends.`,
-        data: { friendSystemId: receiver.id },
-        push: { url: '/friends' },
-      }),
-    ]);
-
-    revalidatePath('/friends');
-    revalidatePath('/');
-
-    return ok({
-      autoAccepted: true,
-      requestId: inversePending.id,
-      friend: {
-        id: receiver.id,
-        name: receiver.name,
-        accountType: receiver.accountType,
-      },
-    });
-  }
-
-  const existingPending = await db.query.systemFriendRequests.findFirst({
-    where: and(
-      eq(systemFriendRequests.senderSystemId, auth.systemId),
-      eq(systemFriendRequests.receiverSystemId, receiver.id),
-      eq(systemFriendRequests.status, 'pending'),
-    ),
+    return row;
   });
 
-  if (existingPending) {
+  if (!createdRequest) {
     return err('A request is already pending with this account.', 409);
   }
-
-  const created = await db
-    .insert(systemFriendRequests)
-    .values({
-      id: createId(),
-      senderSystemId: auth.systemId,
-      receiverSystemId: receiver.id,
-      status: 'pending',
-      message,
-      createdAt: new Date(),
-      respondedAt: null,
-    })
-    .returning({
-      id: systemFriendRequests.id,
-      createdAt: systemFriendRequests.createdAt,
-    });
 
   const senderProfile = await db.query.systems.findFirst({
     columns: { name: true },
@@ -547,15 +573,22 @@ export async function POST(request: Request) {
     body: message
       ? `${senderProfile?.name ?? 'Someone'} wants to connect: "${message}"`
       : `${senderProfile?.name ?? 'Someone'} sent you a friend request.`,
-    data: { requestId: created[0]?.id ?? '' },
-    push: { url: '/friends' },
+    data: { requestId: createdRequest.id ?? '' },
+    // The invite message stays in-app only; push bodies go to lock screens
+    // and third-party push services, so they carry generic copy.
+    push: {
+      url: '/friends',
+      body: message
+        ? 'Someone sent you a friend request. Open Solara to view it.'
+        : `${senderProfile?.name ?? 'Someone'} sent you a friend request.`,
+    },
   });
 
   revalidatePath('/friends');
 
   return ok({
-    requestId: created[0]?.id,
-    createdAt: created[0]?.createdAt ?? new Date(),
+    requestId: createdRequest.id,
+    createdAt: createdRequest.createdAt ?? new Date(),
     to: {
       id: receiver.id,
       name: receiver.name,

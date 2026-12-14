@@ -49,22 +49,24 @@ export async function POST(request: Request) {
     );
   }
 
-  const [resetToken] = await db.update(passwordResetTokens)
-    .set({ usedAt: now })
-    .where(and(
-      eq(passwordResetTokens.tokenHash, tokenHash),
-      isNull(passwordResetTokens.usedAt),
-      gt(passwordResetTokens.expiresAt, now)
-    ))
-    .returning();
-
-  if (!resetToken) {
-    return NextResponse.json({ success: false, code: 'INVALID_TOKEN' }, { status: 400 });
-  }
-
+  // Hash BEFORE claiming the token, and claim + password change in one
+  // transaction. Consuming the token first (the old order) burned it even
+  // when hashing or the password write then failed — the emailed link died
+  // with the password unchanged and a misleading INVALID_TOKEN on retry.
   const passwordHash = await bcrypt.hash(password, 12);
 
-  await db.transaction(async (tx) => {
+  const claimed = await db.transaction(async (tx) => {
+    const [resetToken] = await tx.update(passwordResetTokens)
+      .set({ usedAt: now })
+      .where(and(
+        eq(passwordResetTokens.tokenHash, tokenHash),
+        isNull(passwordResetTokens.usedAt),
+        gt(passwordResetTokens.expiresAt, now)
+      ))
+      .returning();
+
+    if (!resetToken) return null;
+
     await tx.update(systems)
       .set({ passwordHash, updatedAt: now })
       .where(eq(systems.id, resetToken.systemId));
@@ -75,7 +77,13 @@ export async function POST(request: Request) {
         eq(passwordResetTokens.systemId, resetToken.systemId),
         isNull(passwordResetTokens.usedAt)
       ));
+
+    return resetToken;
   });
+
+  if (!claimed) {
+    return NextResponse.json({ success: false, code: 'INVALID_TOKEN' }, { status: 400 });
+  }
 
   return NextResponse.json({ success: true });
 }

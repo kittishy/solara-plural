@@ -15,3 +15,15 @@ export function isDeletionScheduled(system: {
 }) {
   return Boolean(system.deletionRequestedAt && system.deletionScheduledFor);
 }
+
+/** True once a scheduled deletion's recovery window has ended. */
+export function deletionWindowExpired(
+  scheduledFor: Date | string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!scheduledFor) return false;
+  const time = scheduledFor instanceof Date
+    ? scheduledFor.getTime()
+    : new Date(scheduledFor).getTime();
+  return Number.isFinite(time) && time <= now.getTime();
+}

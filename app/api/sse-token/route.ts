@@ -16,7 +16,14 @@ export async function GET() {
     return NextResponse.json({ sseUrl: '', token: '' });
   }
 
-  const secret = new TextEncoder().encode(SECRET);
+  // Fail closed: never sign with an empty/short secret (jose would happily
+  // HS256-sign with a trivially guessable key).
+  const signingSecret = SECRET || process.env.AUTH_SECRET || '';
+  if (signingSecret.length < 32) {
+    return NextResponse.json({ error: 'SSE token signing is not configured' }, { status: 503 });
+  }
+
+  const secret = new TextEncoder().encode(signingSecret);
   const token = await new SignJWT({ systemId })
     .setProtectedHeader({ alg: 'HS256' })
     .setExpirationTime('30m')

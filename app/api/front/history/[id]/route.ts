@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { frontEntries, members } from '@/lib/db/schema';
-import { eq, and, inArray } from 'drizzle-orm';
+import { eq, and, inArray, sql } from 'drizzle-orm';
 import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { CAPS } from '@/lib/api/validate';
 import { parseDatetimeLocalValue, safeParseMemberTiers, serializeMemberIds, serializeMemberTiers, isFrontTier, FRONT_TIERS } from '@/lib/front';
@@ -36,11 +36,16 @@ export async function PUT(request: Request, { params }: RouteContext) {
   if (!startedAt || !endedAt) return err('startedAt and endedAt are required');
   if (endedAt < startedAt) return err('endedAt must be after startedAt');
 
+  const uniqueMemberIds = Array.from(new Set(
+    memberIds.filter((id): id is string => typeof id === 'string'),
+  ));
+  if (uniqueMemberIds.length === 0) return err('memberIds must be a non-empty array');
+
   const availableMembers = await db.query.members.findMany({
-    where: and(eq(members.systemId, auth.systemId), inArray(members.id, memberIds)),
+    where: and(eq(members.systemId, auth.systemId), inArray(members.id, uniqueMemberIds)),
   });
 
-  if (availableMembers.length !== memberIds.length) {
+  if (availableMembers.length !== uniqueMemberIds.length) {
     return err('One or more memberIds are invalid');
   }
 
@@ -52,7 +57,7 @@ export async function PUT(request: Request, { params }: RouteContext) {
     }
     const tiers = body.memberTiers as Record<string, string>;
     for (const [memberId, tier] of Object.entries(tiers)) {
-      if (!memberIds.includes(memberId)) {
+      if (!uniqueMemberIds.includes(memberId)) {
         return err(`memberTiers references member "${memberId}" not in memberIds`);
       }
       if (!isFrontTier(tier)) {
@@ -64,21 +69,32 @@ export async function PUT(request: Request, { params }: RouteContext) {
 
   const resolvedTiers = memberTiers ?? {};
 
-  const updated = await db.update(frontEntries)
-    .set({
-      memberIds: serializeMemberIds(memberIds),
-      memberTiers: serializeMemberTiers(resolvedTiers),
-      startedAt,
-      endedAt,
-      note: note || null,
-    })
-    .where(and(eq(frontEntries.id, id), eq(frontEntries.systemId, auth.systemId)))
-    .returning();
+  // Take the same per-system advisory lock as front POST/DELETE so this
+  // rewrite (which can target the active entry) cannot interleave with a
+  // front switch and resurrect or duplicate the active entry.
+  const updated = await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${auth.systemId}, 0))`,
+    );
+    const [row] = await tx.update(frontEntries)
+      .set({
+        memberIds: serializeMemberIds(uniqueMemberIds),
+        memberTiers: serializeMemberTiers(resolvedTiers),
+        startedAt,
+        endedAt,
+        note: note || null,
+      })
+      .where(and(eq(frontEntries.id, id), eq(frontEntries.systemId, auth.systemId)))
+      .returning();
+    return row ?? null;
+  });
+
+  if (!updated) return err('Front entry not found', 404);
 
   revalidatePath('/');
   revalidatePath('/front');
   revalidatePath('/members');
   revalidatePath('/front/history');
 
-  return ok({ ...updated[0], memberIds, memberTiers: resolvedTiers });
+  return ok({ ...updated, memberIds: uniqueMemberIds, memberTiers: resolvedTiers });
 }

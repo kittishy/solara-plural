@@ -1,10 +1,10 @@
 import { db } from '@/lib/db';
 import { frontEntries, memberExternalLinks, members, systemIntegrations } from '@/lib/db/schema';
-import { eq, and, isNull, inArray, sql } from 'drizzle-orm';
+import { eq, and, desc, isNull, inArray, sql } from 'drizzle-orm';
 import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { CACHE_FRESH_SHORT } from '@/lib/api/cache-headers';
 import { createId } from '@paralleldrive/cuid2';
-import { createFrontSnapshotSignature, parseMemberIds, safeParseMemberTiers, serializeMemberIds, serializeMemberTiers, isFrontTier, FRONT_TIERS } from '@/lib/front';
+import { createFrontSnapshotSignature, safeParseMemberIds, safeParseMemberTiers, serializeMemberIds, serializeMemberTiers, isFrontTier, FRONT_TIERS } from '@/lib/front';
 import { CAPS } from '@/lib/api/validate';
 import type { FrontTier } from '@/lib/front';
 import { revalidatePath } from 'next/cache';
@@ -215,13 +215,15 @@ export async function GET() {
       eq(frontEntries.systemId, auth.systemId),
       isNull(frontEntries.endedAt)
     ),
+    // Deterministic pick even if legacy rows somehow left two actives.
+    orderBy: [desc(frontEntries.startedAt), desc(frontEntries.id)],
   });
 
   if (!current) return ok(null, 200, { headers: { ...CACHE_FRESH_SHORT } });
   return ok(
     {
       ...current,
-      memberIds: parseMemberIds(current.memberIds),
+      memberIds: safeParseMemberIds(current.memberIds),
       memberTiers: safeParseMemberTiers(current.memberTiers),
     },
     200,
@@ -299,7 +301,13 @@ export async function POST(request: Request) {
     columns: {
       id: true,
     },
-    where: and(eq(members.systemId, auth.systemId), inArray(members.id, uniqueMemberIds)),
+    // Archived members are hidden everywhere else (friends profile, members
+    // list) — they must not be frontable through this API either.
+    where: and(
+      eq(members.systemId, auth.systemId),
+      eq(members.isArchived, 0),
+      inArray(members.id, uniqueMemberIds),
+    ),
   });
 
   if (availableMembers.length !== uniqueMemberIds.length) {
@@ -330,7 +338,7 @@ export async function POST(request: Request) {
   const activeSignature = activeFront
     ? createFrontSnapshotSignature({
         id: activeFront.id,
-        memberIds: parseMemberIds(activeFront.memberIds),
+        memberIds: safeParseMemberIds(activeFront.memberIds),
         memberTiers: safeParseMemberTiers(activeFront.memberTiers),
         note: activeFront.note,
         startedAt: activeFront.startedAt,
@@ -345,7 +353,7 @@ export async function POST(request: Request) {
 
   if (activeFront) {
     try {
-      const activeMemberIds = parseMemberIds(activeFront.memberIds);
+      const activeMemberIds = safeParseMemberIds(activeFront.memberIds);
       if (sameMemberList(activeMemberIds, uniqueMemberIds)) {
         const activeTiers = safeParseMemberTiers(activeFront.memberTiers);
         const tiersChanged =
@@ -506,7 +514,7 @@ export async function DELETE(request: Request) {
     if (expectedSignature) {
       const activeSignature = createFrontSnapshotSignature({
         id: activeFront.id,
-        memberIds: parseMemberIds(activeFront.memberIds),
+        memberIds: safeParseMemberIds(activeFront.memberIds),
         memberTiers: safeParseMemberTiers(activeFront.memberTiers),
         note: activeFront.note,
         startedAt: activeFront.startedAt,

@@ -44,7 +44,7 @@ export const resolveAdmin = cache(async (): Promise<
   if (!isAdminEmail(account.email)) return null;
 
   if (account.isAdmin !== 1) {
-    await db.update(systems).set({ isAdmin: 1 }).where(eq(systems.id, systemId));
+    await db.update(systems).set({ isAdmin: 1, updatedAt: new Date() }).where(eq(systems.id, systemId));
   }
 
   return { systemId: account.id, email: account.email };

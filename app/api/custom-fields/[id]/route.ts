@@ -69,14 +69,21 @@ export async function DELETE(_request: Request, { params }: Params) {
   if (auth.error) return auth.error;
 
   const { id } = await params;
-  const deleted = await db.delete(customFields)
-    .where(and(eq(customFields.id, id), eq(customFields.systemId, auth.systemId)))
-    .returning({ id: customFields.id });
+  // Values first, then the field, in one transaction — the old order
+  // deleted the parent first (relying on cascade) and ran the second delete
+  // as an unprotected no-op outside any transaction.
+  const deleted = await db.transaction(async (tx) => {
+    await tx.delete(memberFieldValues)
+      .where(and(eq(memberFieldValues.fieldId, id), eq(memberFieldValues.systemId, auth.systemId)));
 
-  if (!deleted.length) return err('Custom field not found.', 404);
+    const [row] = await tx.delete(customFields)
+      .where(and(eq(customFields.id, id), eq(customFields.systemId, auth.systemId)))
+      .returning({ id: customFields.id });
 
-  await db.delete(memberFieldValues)
-    .where(and(eq(memberFieldValues.fieldId, id), eq(memberFieldValues.systemId, auth.systemId)));
+    return row ?? null;
+  });
+
+  if (!deleted) return err('Custom field not found.', 404);
 
   revalidatePath('/settings');
   revalidatePath('/members');

@@ -122,6 +122,7 @@ export default function FriendsPage() {
   const [removingFriend, setRemovingFriend] = useState<{ id: string; name: string } | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState("");
+  const [respondingId, setRespondingId] = useState<string | null>(null);
 
   async function sendRequest(e: React.FormEvent) {
     e.preventDefault();
@@ -152,7 +153,12 @@ export default function FriendsPage() {
     }
   }
 
-  async function respondRequest(id: string, action: "accept" | "decline") {
+  async function respondRequest(id: string, action: "accept" | "decline" | "cancel") {
+    // In-flight guard: without it, tapping Accept+Decline (or double-tapping)
+    // fires two POSTs for one request. The server now claims atomically, but
+    // the UI should not offer contradictory actions mid-flight either.
+    if (respondingId) return;
+    setRespondingId(id);
     // Accepting a friend is a happy commit; declining is a lighter tick.
     if (action === "accept") success();
     else selection();
@@ -168,6 +174,7 @@ export default function FriendsPage() {
       showToast(t("common.error"));
     }
     void mutate(swrKeys.friends);
+    setRespondingId(null);
   }
 
   async function unblock(systemId: string) {
@@ -370,14 +377,16 @@ export default function FriendsPage() {
                   </div>
                   <button
                     onClick={() => respondRequest(r.friendshipId, "decline")}
-                    className="w-9 h-9 rounded-full bg-secondary flex items-center justify-center ios-press"
+                    disabled={respondingId !== null}
+                    className="w-9 h-9 rounded-full bg-secondary flex items-center justify-center ios-press disabled:opacity-50"
                     aria-label={t("friends.reject")}
                   >
                     <X size={16} />
                   </button>
                   <button
                     onClick={() => respondRequest(r.friendshipId, "accept")}
-                    className="w-9 h-9 rounded-full bg-ios-blue text-white flex items-center justify-center ios-press"
+                    disabled={respondingId !== null}
+                    className="w-9 h-9 rounded-full bg-ios-blue text-white flex items-center justify-center ios-press disabled:opacity-50"
                     aria-label={t("friends.accept")}
                   >
                     <Check size={16} strokeWidth={3} />
@@ -404,8 +413,9 @@ export default function FriendsPage() {
                     </p>
                   </div>
                   <button
-                    onClick={() => respondRequest(r.friendshipId, "decline")}
-                    className="text-subheadline text-ios-red ios-press"
+                    onClick={() => respondRequest(r.friendshipId, "cancel")}
+                    disabled={respondingId !== null}
+                    className="text-subheadline text-ios-red ios-press disabled:opacity-50"
                   >
                     {t("friends.cancel")}
                   </button>

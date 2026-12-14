@@ -1,7 +1,7 @@
 import { and, eq, gt } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { notifications } from '@/lib/db/schema';
-import { getSystemId } from '@/lib/api/helpers';
+import { requireAuth } from '@/lib/api/helpers';
 import { subscribeToNotifications } from '@/lib/notifications/realtime-broker';
 
 // Server-Sent Events stream of new notifications for the current system.
@@ -31,14 +31,18 @@ const POLL_INTERVAL_MS = 30_000;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
 export async function GET() {
-  const systemId = await getSystemId();
-  if (!systemId) {
-    return new Response('Unauthorized', { status: 401 });
-  }
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+  const systemId = auth.systemId;
 
   const encoder = new TextEncoder();
   // Track what we've sent. We dedupe by notification id (cheap & precise).
-  let lastSentAt = new Date();
+  // The cursor starts 10s in the past: EventSource auto-reconnects ~1s after
+  // our 55s auto-close, and a notification created on another instance
+  // during that gap has createdAt <= connect time — the poll's strict `gt`
+  // cursor would miss it forever. The replay window covers the gap and the
+  // per-connection id dedupe below makes the overlap harmless.
+  let lastSentAt = new Date(Date.now() - 10_000);
   const seenIds = new Set<string>();
   let cleanup = () => {};
 

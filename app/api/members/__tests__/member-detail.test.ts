@@ -6,7 +6,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/db', () => ({
-  db: { update: () => ({ set: mocks.set }) },
+  db: {
+    update: () => ({ set: mocks.set }),
+    query: {
+      systems: {
+        findFirst: async () => ({ suspendedAt: null, accountType: 'system' }),
+      },
+    },
+    transaction: async (cb: (tx: unknown) => unknown) =>
+      cb({ update: () => ({ set: mocks.set }) }),
+  },
 }));
 vi.mock('@/lib/auth/config', () => ({ auth: mocks.auth }));
 vi.mock('@/lib/member-custom-fields', () => ({

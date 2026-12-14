@@ -1,9 +1,11 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
   frontEntries,
   members,
+  systemBlocks,
   systemFriendMemberShares,
+  systemFriendships,
   systems,
 } from '@/lib/db/schema';
 
@@ -87,7 +89,29 @@ export function presentFriendFrontRow<T extends FriendFrontListRow>(row: T, live
   return { ...row, title, body, data };
 }
 
-async function loadLiveFront(recipientSystemId: string, ownerSystemId: string): Promise<LiveFront> {
+async function loadLiveFront(recipientSystemId: string, ownerSystemId: string): Promise<LiveFront | null> {
+  // Only current friends may see live front state. After unfriend/block the
+  // shares are deleted (names already filtered), but owner name and
+  // activeness would still leak through this read-time rewrite for as long
+  // as the notification row is retained.
+  const [friendship, block] = await Promise.all([
+    db.query.systemFriendships.findFirst({
+      columns: { id: true },
+      where: or(
+        and(eq(systemFriendships.systemAId, ownerSystemId), eq(systemFriendships.systemBId, recipientSystemId)),
+        and(eq(systemFriendships.systemAId, recipientSystemId), eq(systemFriendships.systemBId, ownerSystemId)),
+      ),
+    }),
+    db.query.systemBlocks.findFirst({
+      columns: { id: true },
+      where: or(
+        and(eq(systemBlocks.blockerSystemId, ownerSystemId), eq(systemBlocks.blockedSystemId, recipientSystemId)),
+        and(eq(systemBlocks.blockerSystemId, recipientSystemId), eq(systemBlocks.blockedSystemId, ownerSystemId)),
+      ),
+    }),
+  ]);
+  if (!friendship || block) return null;
+
   const [owner, activeEntry] = await Promise.all([
     db.query.systems.findFirst({
       columns: { name: true },
@@ -120,7 +144,13 @@ async function loadLiveFront(recipientSystemId: string, ownerSystemId: string): 
     }),
     db.query.members.findMany({
       columns: { id: true, name: true },
-      where: and(eq(members.systemId, ownerSystemId), inArray(members.id, memberIds)),
+      // Archived members are hidden from friend profiles; the live-front
+      // rewrite must not resurrect their names here.
+      where: and(
+        eq(members.systemId, ownerSystemId),
+        eq(members.isArchived, 0),
+        inArray(members.id, memberIds),
+      ),
     }),
   ]);
 
@@ -148,7 +178,7 @@ export async function enrichFriendFrontNotifications<T extends FriendFrontListRo
   }
   if (ownerIds.size === 0) return rows;
 
-  const liveByOwner = new Map<string, LiveFront>();
+  const liveByOwner = new Map<string, LiveFront | null>();
   for (const ownerId of Array.from(ownerIds)) {
     liveByOwner.set(ownerId, await loadLiveFront(recipientSystemId, ownerId));
   }
@@ -157,6 +187,14 @@ export async function enrichFriendFrontNotifications<T extends FriendFrontListRo
     if (row.type !== 'friend_front_changed') return row;
     const ownerId = frontOwnerId(row);
     const live = ownerId ? liveByOwner.get(ownerId) : undefined;
+    if (live === null) {
+      // No longer friends (or blocked): generic copy only — no owner name,
+      // no activeness, no member names from the event-time snapshot.
+      const data = row.data && 'visibleFrontCount' in row.data
+        ? { ...row.data, visibleFrontCount: 0 }
+        : row.data;
+      return { ...row, title: 'A friend updated their front', body: 'Their front changed.', data };
+    }
     return live ? presentFriendFrontRow(row, live) : row;
   });
 }

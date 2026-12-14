@@ -32,17 +32,21 @@ export async function POST(
   const now = new Date();
 
   // Match the self-service flow: only one live reset token per account —
-  // issuing a new one invalidates any unused predecessors.
-  await db
-    .delete(passwordResetTokens)
-    .where(and(eq(passwordResetTokens.systemId, account.id), isNull(passwordResetTokens.usedAt)));
+  // issuing a new one invalidates any unused predecessors. Invalidate +
+  // insert atomically so two concurrent admin issues can never leave two
+  // live tokens.
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(passwordResetTokens)
+      .where(and(eq(passwordResetTokens.systemId, account.id), isNull(passwordResetTokens.usedAt)));
 
-  await db.insert(passwordResetTokens).values({
-    id: createId(),
-    systemId: account.id,
-    tokenHash: hashPasswordResetToken(rawToken),
-    expiresAt: getPasswordResetExpiry(now),
-    createdAt: now,
+    await tx.insert(passwordResetTokens).values({
+      id: createId(),
+      systemId: account.id,
+      tokenHash: hashPasswordResetToken(rawToken),
+      expiresAt: getPasswordResetExpiry(now),
+      createdAt: now,
+    });
   });
 
   await recordAudit({

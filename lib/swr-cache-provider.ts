@@ -28,6 +28,9 @@ const ACTIVE_KEY = `${CACHE_PREFIX}active`;
 const NEVER_PERSIST_PREFIXES = [
   '/api/notifications', // live notifications (SSE drives the realtime push)
   '/api/friends', // friends list + friend member shares (shared, realtime)
+  '/api/notes', // private note content — must not survive on a shared device
+  '/api/account', // profile + deletion state
+  '/api/members/', // member detail (notes + custom fields); list key has no slash
 ];
 
 function storageKeyFor(userId: string): string {

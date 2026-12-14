@@ -55,6 +55,9 @@ export async function notifyFriendsAboutFrontChange(input: {
           columns: { id: true, name: true },
           where: and(
             eq(members.systemId, input.systemId),
+            // Archived members are hidden from friend profiles — never name
+            // them in the event-time snapshot either.
+            eq(members.isArchived, 0),
             inArray(members.id, input.memberIds),
           ),
         })

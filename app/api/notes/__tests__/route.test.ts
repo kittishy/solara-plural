@@ -110,7 +110,10 @@ describe('/api/notes', () => {
     }));
     expect(res.status).toBe(201);
     expect(mocks.transaction).toHaveBeenCalledOnce();
-    expect(mocks.set).toHaveBeenCalledWith({ pinnedNoteId: 'note_1' });
+    expect(mocks.set).toHaveBeenCalledWith(expect.objectContaining({
+      pinnedNoteId: 'note_1',
+      updatedAt: expect.any(Date),
+    }));
   });
 
   it('rejects a linked member id that does not belong to the authenticated system', async () => {

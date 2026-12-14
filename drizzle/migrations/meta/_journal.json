@@ -36,6 +36,13 @@
       "when": 1796663046995,
       "tag": "0004_home_note_pin",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797277944113,
+      "tag": "0005_solara_db_hardening",
+      "breakpoints": true
     }
   ]
 }

@@ -9,7 +9,6 @@ import {
 import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { requireSystemId } from "@/lib/auth/session";
 import {
-  parseMemberIds,
   safeParseMemberIds,
   safeParseMemberTiers,
 } from "@/lib/front";
@@ -34,7 +33,7 @@ export default async function DashboardPage() {
     ),
     db.select().from(frontEntries).where(
       and(eq(frontEntries.systemId, systemId), isNull(frontEntries.endedAt))
-    ).limit(1),
+    ).orderBy(desc(frontEntries.startedAt), desc(frontEntries.id)).limit(1),
     db.select({ value: count() }).from(systemNotes).where(
       eq(systemNotes.systemId, systemId)
     ),
@@ -50,7 +49,7 @@ export default async function DashboardPage() {
       .limit(30),
   ]);
 
-  const frontingIds = activeFront ? parseMemberIds(activeFront.memberIds) : [];
+  const frontingIds = activeFront ? safeParseMemberIds(activeFront.memberIds) : [];
 
   // Compute recently fronted IDs from the history already fetched above.
   const recentlyFrontedIds: string[] = [];

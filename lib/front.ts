@@ -118,7 +118,9 @@ export function createFrontSnapshotSignature(front: {
 
 /** Combine memberIds and memberTiers into a validated entry shape for API responses. */
 export function formatFrontEntry(entry: FrontEntry): FrontEntryWithMemberIds {
-  const memberIds = parseMemberIds(entry.memberIds);
+  // A corrupt stored memberIds row must degrade to an empty list, never throw
+  // and lock the user out of viewing/ending their own front.
+  const memberIds = safeParseMemberIds(entry.memberIds);
   return {
     ...entry,
     memberIds,

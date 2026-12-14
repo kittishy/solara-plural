@@ -9,6 +9,7 @@ export interface ImportedMemberInput {
   role?: string | null;
   tags?: string[] | string | null;
   notes?: string | null;
+  isArchived?: boolean | number | null;
 }
 
 export interface ExistingMemberForDedupe {
@@ -40,7 +41,7 @@ export function normalizeName(name: string): string {
 }
 
 export function normalizeOptionalText(value: string | null | undefined): string | null {
-  if (value == null) return null;
+  if (value == null || typeof value !== 'string') return null;
   const normalized = normalizeBase(value);
   return normalized.length > 0 ? normalized : null;
 }

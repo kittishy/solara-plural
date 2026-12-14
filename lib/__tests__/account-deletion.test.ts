@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   createDeletionWindow,
+  deletionWindowExpired,
   isDeletionScheduled,
   ACCOUNT_DELETION_RECOVERY_HOURS,
 } from '../account-deletion';
@@ -40,5 +41,20 @@ describe('isDeletionScheduled', () => {
 
   it('returns false when both dates are absent', () => {
     expect(isDeletionScheduled({})).toBe(false);
+  });
+});
+
+describe('deletionWindowExpired', () => {
+  const now = new Date('2026-05-15T12:00:00Z');
+
+  it('is false when nothing is scheduled', () => {
+    expect(deletionWindowExpired(null, now)).toBe(false);
+    expect(deletionWindowExpired(undefined, now)).toBe(false);
+  });
+
+  it('is false before the deadline and true at/after it', () => {
+    expect(deletionWindowExpired(new Date('2026-05-16T12:00:00Z'), now)).toBe(false);
+    expect(deletionWindowExpired(new Date('2026-05-15T12:00:00Z'), now)).toBe(true);
+    expect(deletionWindowExpired(new Date('2026-05-14T12:00:00Z'), now)).toBe(true);
   });
 });

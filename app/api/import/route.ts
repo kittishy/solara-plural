@@ -11,6 +11,8 @@ import {
 } from '@/lib/import/member-dedupe';
 import { createId } from '@paralleldrive/cuid2';
 import { eq } from 'drizzle-orm';
+import { CAPS, isValidAvatarUrl, isValidColor } from '@/lib/api/validate';
+import { consumeDurableRateLimit } from '@/lib/rate-limit';
 
 // Shape of each member object we accept from an import file.
 // All fields except `name` are optional — we map whatever is present.
@@ -60,6 +62,41 @@ const SHORT_LIST_LIMIT = 20;
 
 function isImportedMember(v: unknown): v is ImportedMember {
   return typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).name === 'string';
+}
+
+const MAX_IMPORT_MEMBERS = 1000;
+
+/** Trimmed string within cap, or undefined for absent/non-string/oversized values. */
+function optionalImportText(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > max) return undefined;
+  return trimmed;
+}
+
+/**
+ * Import files are untrusted input: a member can carry `pronouns: 123` or a
+ * `javascript:` avatar. Strip every optional field to a validated string (or
+ * drop it) BEFORE dedupe/inserts so one malformed field can neither crash
+ * the loop mid-import nor bypass the avatar/color policy enforced elsewhere.
+ */
+function sanitizeImportedMember(raw: ImportedMember): ImportedMember {
+  const avatarRaw = typeof raw.avatarUrl === 'string' ? raw.avatarUrl.trim() : '';
+  const color = optionalImportText(raw.color, CAPS.color);
+  const coercedTags = coerceImportedTags(raw.tags);
+  return {
+    name: raw.name,
+    pronouns: optionalImportText(raw.pronouns, CAPS.pronouns),
+    avatarUrl: avatarRaw && isValidAvatarUrl(avatarRaw) ? avatarRaw : undefined,
+    description: optionalImportText(raw.description, CAPS.description),
+    color: color && isValidColor(color) ? color : undefined,
+    role: optionalImportText(raw.role, CAPS.role),
+    tags: coercedTags
+      ? coercedTags.filter((tag) => tag.length <= CAPS.tag).slice(0, CAPS.tagCount)
+      : coercedTags,
+    notes: optionalImportText(raw.notes, CAPS.memberNotes),
+    isArchived: raw.isArchived === true || raw.isArchived === 1,
+  };
 }
 
 function parseBooleanWithDefault(value: unknown, fallback: boolean): boolean {
@@ -163,6 +200,14 @@ export async function POST(request: Request) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
+  const rate = await consumeDurableRateLimit(`import:${auth.systemId}`, {
+    limit: 10,
+    windowMs: 60 * 60_000,
+  });
+  if (!rate.allowed) {
+    return err(`Too many imports. Try again in ${rate.retryAfterSeconds}s.`, 429);
+  }
+
   const parsed = await parseJsonBody(request);
   if (parsed.error) return err('Invalid JSON file. Choose a Solara export or a member array.');
   const body = parsed.data;
@@ -187,8 +232,15 @@ export async function POST(request: Request) {
     );
   }
 
+  if (rawMembers.length > MAX_IMPORT_MEMBERS) {
+    return err(
+      `Too many members in import file (max ${MAX_IMPORT_MEMBERS} per import). Split the file and try again.`,
+      413,
+    );
+  }
+
   // Filter to only objects that have a non-empty `name` string; silently skip malformed entries
-  const importedMembers: ImportedMember[] = rawMembers.filter(isImportedMember);
+  const importedMembers: ImportedMember[] = rawMembers.filter(isImportedMember).map(sanitizeImportedMember);
 
   if (importedMembers.length === 0) {
     return ok({
@@ -237,8 +289,11 @@ export async function POST(request: Request) {
   const duplicateNames: string[] = [];
   const acceptedInCurrentImport: ImportedMember[] = [];
 
+  // One transaction for the whole import: a failure at member N must not
+  // leave members 1..N-1 committed with no summary of what landed.
+  await db.transaction(async (tx) => {
   for (const m of importedMembers) {
-    if (!m.name.trim()) {
+    if (!m.name.trim() || m.name.trim().length > CAPS.memberName) {
       skippedNames.push(m.name);
       continue;
     }
@@ -276,7 +331,7 @@ export async function POST(request: Request) {
       const updatedTags = pickUpdatedTags(existingFull.tags, m.tags, options.overrideFields.tags);
       const updatedNotes = pickUpdatedValue(existingFull.notes, m.notes, options.overrideFields.notes);
 
-      await db
+      await tx
         .update(members)
         .set({
           name: updatedName,
@@ -325,7 +380,7 @@ export async function POST(request: Request) {
 
     const coercedInsertTags = coerceImportedTags(m.tags);
 
-    await db.insert(members).values({
+    await tx.insert(members).values({
       id:          createId(),
       systemId:    auth.systemId,
       name:        m.name,
@@ -336,7 +391,9 @@ export async function POST(request: Request) {
       role:        m.role ?? null,
       tags:        coercedInsertTags ? JSON.stringify(coercedInsertTags) : null,
       notes:       m.notes ?? null,
-      isArchived:  0,
+      // A backup/export round-trip must preserve archive status instead of
+      // resurrecting archived members as active.
+      isArchived:  m.isArchived ? 1 : 0,
       createdAt:   now,
       updatedAt:   now,
     });
@@ -352,6 +409,7 @@ export async function POST(request: Request) {
     };
     existingForDedupe.push(insertedDedupeProjection);
   }
+  });
 
   return ok({
     imported: importedNames.length,

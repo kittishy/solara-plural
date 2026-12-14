@@ -3,7 +3,7 @@ import { frontEntries, memberExternalLinks, members, systemIntegrations } from '
 import { requireAuth, ok, err, isRecord, parseJsonRecord } from '@/lib/api/helpers';
 import { consumeDurableRateLimit } from '@/lib/rate-limit';
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { parseMemberIds, serializeMemberIds } from '@/lib/front';
 import { decryptIntegrationToken, encryptIntegrationToken } from '@/lib/integrations/token-crypto';
@@ -95,17 +95,6 @@ export async function POST(request: Request) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
-  // Each sync run can fan out into many external PluralKit calls (8s timeout
-  // each), making this one of the most compute-expensive routes. Budgeted per
-  // system (docs/SYSTEM_DESIGN.md §5).
-  const rate = await consumeDurableRateLimit(`member-sync:${auth.systemId}`, {
-    limit: 3,
-    windowMs: 10 * 60_000,
-  });
-  if (!rate.allowed) {
-    return err(`Too many sync runs. Try again in ${rate.retryAfterSeconds}s.`, 429);
-  }
-
   const parsed = await parseJsonRecord(request);
   if (parsed.error) return parsed.error;
   const body = parsed.data as SyncBody;
@@ -122,6 +111,22 @@ export async function POST(request: Request) {
     if (!token) return err('Integration token is required. Add one in Settings or include it in the sync request.');
 
     const apply = body.apply === true;
+
+    // Each apply run can fan out into many external calls (8s timeout each),
+    // making this one of the most compute-expensive routes. Budgeted per
+    // system (docs/SYSTEM_DESIGN.md §5) — for APPLY runs only: previews are
+    // also the Settings "connection check", which fires on every page mount
+    // and must not burn the apply budget (or fake a disconnect via 429).
+    if (apply) {
+      const rate = await consumeDurableRateLimit(`member-sync:${auth.systemId}`, {
+        limit: 3,
+        windowMs: 10 * 60_000,
+      });
+      if (!rate.allowed) {
+        return err(`Too many sync runs. Try again in ${rate.retryAfterSeconds}s.`, 429);
+      }
+    }
+
     const options = sanitizeSyncOptions(body.options);
     const direction = body.direction === 'export' ? 'export' : 'import';
 
@@ -130,14 +135,15 @@ export async function POST(request: Request) {
       db.select().from(memberExternalLinks).where(eq(memberExternalLinks.systemId, auth.systemId)),
     ]);
 
-    if (providedToken) {
-      await upsertPersistedToken(auth.systemId, provider, providedToken);
-    }
+    // NOTE: a provided token is persisted only AFTER the remote validates it
+    // (below). Persisting it up front let a typo'd token from the Settings
+    // test-connection box overwrite a previously working token.
 
     if (direction === 'export') {
       const localMembers = existingMembers.filter((m) => !m.isArchived);
 
       let pkMemberNameMap: Map<string, string> = new Map();
+      let pkMembersFetchOk = false;
       try {
         const rawPkMembers = await remoteJson(
           `${PLURALKIT_BASE_URL}/systems/@me/members`,
@@ -152,8 +158,13 @@ export async function POST(request: Request) {
             pkMemberNameMap.set(pkName, uuid);
           }
         }
+        pkMembersFetchOk = true;
       } catch {
         // if PK members fetch fails, skip name-based dedup
+      }
+
+      if (providedToken && pkMembersFetchOk) {
+        await upsertPersistedToken(auth.systemId, provider, providedToken);
       }
 
       const exportPlan = planExportToPluralKit(localMembers, existingLinks, pkMemberNameMap);
@@ -179,6 +190,11 @@ export async function POST(request: Request) {
       fetchExternalMembers({ provider, token, includeFrontState: apply }),
     ]);
 
+    // Remote fetch succeeded — the provided token is validated; safe to persist.
+    if (providedToken) {
+      await upsertPersistedToken(auth.systemId, provider, providedToken);
+    }
+
     const plan = planMemberSync({
       existingMembers,
       existingLinks,
@@ -190,6 +206,12 @@ export async function POST(request: Request) {
 
     if (apply) {
       await db.transaction(async (tx) => {
+        // Same per-system front lock as POST/DELETE /api/front: this tx ends
+        // + inserts the active front, and must not interleave with a manual
+        // front switch into two actives (or ending each other's fresh entry).
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${auth.systemId}, 0))`,
+        );
         await applySyncPlan(tx, auth.systemId, plan.operations as SyncOperation[]);
         frontSync = await syncFrontFromPluralKit(
           tx,
@@ -223,14 +245,20 @@ export async function POST(request: Request) {
       return err('PluralKit sync is not ready in this environment. Run database migrations before using integrations.', 503);
     }
 
-    return err('Sync failed before anything was changed. Please try again.', 500);
+    return err('Sync failed partway. Some changes may already have been applied on PluralKit — check PluralKit before retrying.', 500);
   }
 }
 
 function isMissingIntegrationSchemaError(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null
+    ? (error as { code?: unknown }).code
+    : undefined;
+  if (code === '42P01') return true; // Postgres undefined_table
   const message = error instanceof Error ? error.message : String(error);
   return message.includes('no such table: member_external_links')
-    || message.includes('no such table: system_integrations');
+    || message.includes('no such table: system_integrations')
+    || (message.includes('does not exist')
+      && (message.includes('member_external_links') || message.includes('system_integrations')));
 }
 
 async function readPersistedToken(systemId: string, provider: SyncProvider): Promise<string | null> {
@@ -839,7 +867,9 @@ async function applyExportToPluralKit(
               createdAt: now,
               updatedAt: now,
               lastSyncedAt: now,
-            });
+              // Stale existingLinks snapshot / concurrent link creation must
+              // not abort the run after remote writes already happened.
+            }).onConflictDoNothing();
           }
         }
         continue;
@@ -865,7 +895,9 @@ async function applyExportToPluralKit(
             createdAt: now,
             updatedAt: now,
             lastSyncedAt: now,
-          });
+            // Duplicate local names can name-match the same remote member;
+            // the second link insert must be a no-op, not a 500 mid-export.
+          }).onConflictDoNothing();
         }
       }
     } catch (error) {
