@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { GlassCard } from "@/components/glass/GlassCard";
+import { Sunrise } from "@/components/layout/Sunrise";
 import { LanguageSelector } from "@/components/language/LanguageSelector";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
@@ -45,19 +46,17 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex flex-col items-center gap-8 animate-fade-in">
+    <div className="flex flex-col items-center gap-6">
       {/* Language selector top-right */}
       <div className="w-full flex justify-end">
         <LanguageSelector />
       </div>
 
       {/* Logo */}
-      <div className="flex flex-col items-center gap-3">
-        <div className="w-20 h-20 rounded-ios-2xl bg-gradient-to-br from-[#8b5cf6] to-[#ec4899] flex items-center justify-center shadow-md shadow-ios-blue/15">
-          <span className="text-4xl font-extrabold text-white select-none">S</span>
-        </div>
+      <div className="flex flex-col items-center gap-2">
+        <Sunrise className="w-48" />
         <div className="text-center">
-          <h1 className="text-title-1 text-foreground">Solara</h1>
+          <h1 className="large-title text-foreground">Solara</h1>
           <p className="text-subheadline text-muted-foreground mt-0.5">
             {t("auth.login.tagline")}
           </p>
@@ -65,7 +64,7 @@ export default function LoginPage() {
       </div>
 
       {/* Form */}
-      <GlassCard className="w-full" padding="lg">
+      <GlassCard className="solara-surface w-full sm:p-6" padding="lg">
         <form method="post" onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="email">{t("auth.login.email")}</Label>

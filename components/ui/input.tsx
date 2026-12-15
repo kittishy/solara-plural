@@ -14,7 +14,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           "border border-border/70 placeholder:text-muted-foreground/70",
           "focus:outline-none focus:ring-2 focus:ring-ios-blue/60 focus:border-ios-blue/50",
           "disabled:cursor-not-allowed disabled:opacity-40",
-          "transition-all duration-150",
+          "transition-[border-color,box-shadow,background-color] duration-150",
           className
         )}
         ref={ref}

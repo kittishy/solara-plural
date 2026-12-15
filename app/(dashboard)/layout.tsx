@@ -22,7 +22,7 @@ export default async function DashboardLayout({
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--ios-bg)]">
+    <div className="solara-canvas min-h-[100dvh] bg-[var(--ios-bg)]">
       <main className="pb-[calc(env(safe-area-inset-bottom,0px)+128px)]">{children}</main>
       <TabBar />
       <LegacyHistory />

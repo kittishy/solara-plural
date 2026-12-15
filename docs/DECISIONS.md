@@ -1016,3 +1016,15 @@ minute. The OS controls the lifetime of an already delivered banner.
 The profile and friends list use the newest active entry by startedAt and id,
 never a union of stale entries. Refresh on mount, notification and every 30
 seconds while visible. The list wraps names instead of truncating at three.
+
+## [2026-12-15] D053 — Responsive Home and navigation feedback
+
+Keep the same four destinations and the same reading order. From 768px,
+place quick actions beside the current front and use the available width
+for up to five recent members. Other primary lists keep a readable line
+length. The active tab moves within four equal columns without measuring
+the DOM. Its label and icon remain visible throughout the transition.
+
+The sunrise on Home and sign-in is decorative inline SVG. Motion uses
+CSS and respects reduced motion. High contrast and reduced texture hide
+the landscape and ambient wash. No runtime dependencies or data changes.

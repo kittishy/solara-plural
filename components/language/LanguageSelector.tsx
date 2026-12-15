@@ -22,7 +22,7 @@ export function LanguageSelector({ className }: LanguageSelectorProps) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex items-center gap-2 px-3 py-2 rounded-ios-sm glass text-subheadline text-foreground ios-transition ios-press select-none"
+        className="flex min-h-11 items-center gap-2 px-3 py-2 rounded-ios-sm glass text-subheadline text-foreground ios-transition ios-press select-none"
         aria-label={t("common.selectLanguage")}
       >
         <Globe size={15} className="text-ios-blue" />

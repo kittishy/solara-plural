@@ -5,6 +5,12 @@
 
 ---
 
+## [change] - 2026-12-15 - Responsive layout and motion
+
+- Home now places shortcuts beside the current front on tablet and desktop.
+- Refined sign-in, lists and navigation with softer surfaces, larger secondary
+  text and a moving tab indicator that respects reduced motion.
+
 ## [change] - 2026-07-30 - Direct dashboard and navigation restored
 
 ### Changed
