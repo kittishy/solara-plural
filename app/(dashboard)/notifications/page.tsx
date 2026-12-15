@@ -1,6 +1,7 @@
 "use client";
 
 import { TabPage } from "@/components/layout/TabPage";
+import { useListPosition } from "@/components/navigation/useListPosition";
 
 import useSWR from "swr";
 import { useState } from "react";
@@ -52,6 +53,7 @@ export default function NotificationsPage() {
     apiFetcher
   );
 
+  useListPosition("notifications", Boolean(data));
   const [marking, setMarking] = useState(false);
   const [markError, setMarkError] = useState(false);
 

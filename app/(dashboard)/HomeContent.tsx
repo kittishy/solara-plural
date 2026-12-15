@@ -1,6 +1,7 @@
 "use client";
 
 import { TabPage } from "@/components/layout/TabPage";
+import { useListPosition } from "@/components/navigation/useListPosition";
 
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { ArrowRight, FileText, Layers, Pencil, UserPlus, X } from "lucide-react";
@@ -110,6 +111,7 @@ export function HomeContent({
   renderedAt,
 }: Props) {
   const { t, language } = useLanguage();
+  useListPosition("home", true);
   const { showToast } = useToast();
   const {
     selection,

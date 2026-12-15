@@ -1045,3 +1045,10 @@ Cloning images can issue another request when the response is not cacheable.
 Keep list filters and scroll offsets in the existing history entry mechanism.
 Member links use the standard localized navigation to avoid an overlapping
 avatar transition.
+
+## [2026-12-15] D056 — Remember the last scroll position per dashboard tab
+
+Keep one in-memory offset and existing list filters per tab inside the
+dashboard layout. Restore a matching history entry first, then fall back
+to the tab position for that account. Capture only ready screens and wait
+for the destination data before scrolling. No storage or server requests.
