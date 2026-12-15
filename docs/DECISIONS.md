@@ -1034,5 +1034,5 @@ the landscape and ambient wash. No runtime dependencies or data changes.
 Keep the tab bar outside the transition. When two tab roots exchange places
 in one commit, retain an inert visual copy of the outgoing content until
 the incoming page finishes its initial data load. Blend opacity over 260 ms.
-Drop the copy after four seconds if a request stalls, on exit, or when the
+Drop the copy after fifteen seconds if a request stalls, on exit, or when the
 user requests reduced motion. No snapshots are saved to browser storage.

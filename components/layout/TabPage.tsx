@@ -40,7 +40,7 @@ export function TabPage({ busy = false, ...props }: ComponentPropsWithoutRef<"di
     }
 
     // A stalled request must eventually expose the destination's own retry UI.
-    const timeout = outgoing.current ? window.setTimeout(clear, 4000) : undefined;
+    const timeout = outgoing.current ? window.setTimeout(clear, 15_000) : undefined;
     motion.addEventListener?.("change", clear);
     return () => {
       window.clearTimeout(timeout);
