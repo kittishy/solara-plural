@@ -292,7 +292,7 @@ export function HomeContent({
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-6 sm:pt-14 lg:px-10">
+    <div className="solara-tab-page mx-auto w-full max-w-5xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-6 sm:pt-14 lg:px-10">
       <header className="mb-5 flex items-end justify-between gap-3 sm:mb-7">
         <div className="min-w-0">
           <p className="break-words text-subheadline font-semibold text-muted-foreground">

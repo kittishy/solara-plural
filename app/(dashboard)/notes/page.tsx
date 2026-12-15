@@ -58,7 +58,7 @@ export default function NotesPage() {
   }, [notes, categoryFilter, search]);
 
   return (
-    <div className="mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <div className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("notes.title")}</LargeTitle>
         <Button asChild size="icon" className="mb-1 h-12 w-12">
