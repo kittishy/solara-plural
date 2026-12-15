@@ -16,7 +16,6 @@ import { apiFetcher, swrKeys } from "@/lib/swr";
 import DynamicAvatarImage from "@/components/ui/DynamicAvatarImage";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useToast } from "@/components/providers/ToastProvider";
-import { useViewTransitionRouter, HERO_AVATAR } from "@/lib/view-transition";
 import { useHaptics } from "@/lib/haptics";
 import {
   createFrontSnapshotSignature,
@@ -48,24 +47,11 @@ type FrontEntry = {
 export default function MembersPage() {
   const { t } = useLanguage();
   const { showToast } = useToast();
-  const { push } = useViewTransitionRouter();
   const {
     selection,
     success,
     error: errorHaptic,
   } = useHaptics();
-
-  // Navigate to a member with a shared-avatar morph: the tapped avatar grows
-  // into the profile header. Falls back to instant nav on unsupported browsers.
-  const openMember = useCallback(
-    (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      const hero = e.currentTarget.querySelector<HTMLElement>("[data-hero-avatar]");
-      push(`/members/${id}`, { hero });
-    },
-    [push]
-  );
 
   const { data, isLoading, error, mutate: mutateMembers, isValidating } = useSWR<{ data: Member[]; total: number }>(
     swrKeys.members,
@@ -289,12 +275,10 @@ export default function MembersPage() {
                 >
                   <Link
                     href={`/members/${member.id}`}
-                    onClick={(e) => openMember(e, member.id)}
                     className="flex-1 flex items-center gap-3 px-4 py-3 active:bg-muted/50 ios-transition min-w-0 solara-row solara-pressable"
                     style={{ ["--press-scale" as string]: "0.99" }}
                   >
                     <div
-                      data-hero-avatar
                       className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center flex-shrink-0"
                       style={{ background: member.color ? `${member.color}22` : "#8E8E9322" }}
                     >

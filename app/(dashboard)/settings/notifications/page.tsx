@@ -1,5 +1,6 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { useEffect, useState } from "react";
 import { Bell, BellRing, BellOff } from "lucide-react";
@@ -180,7 +181,7 @@ export default function NotificationsSettingsPage() {
           : t("notifications.pushDisabledDesc");
 
   return (
-    <div className="animate-fade-in pb-8">
+    <TabPage className="pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center px-4 h-11">
           <BackLink href="/settings" />
@@ -281,6 +282,6 @@ export default function NotificationsSettingsPage() {
         laterLabel={t("notifications.primer.later")}
         tint="var(--ios-green)"
       />
-    </div>
+    </TabPage>
   );
 }

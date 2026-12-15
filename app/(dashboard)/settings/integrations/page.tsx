@@ -1,5 +1,6 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -195,7 +196,7 @@ export default function IntegrationsPage() {
   }
 
   return (
-    <div className="animate-fade-in">
+    <TabPage>
       {/* Sticky nav bar */}
       <header className="sticky top-0 z-40 flex items-center h-11 px-4 pt-[var(--safe-top)] box-content glass border-b border-border/40">
         <div className="flex-1 flex items-center">
@@ -524,6 +525,6 @@ export default function IntegrationsPage() {
           )}
         </div>
       )}
-    </div>
+    </TabPage>
   );
 }

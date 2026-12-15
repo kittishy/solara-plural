@@ -1,5 +1,6 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import useSWR, { mutate } from "swr";
 import { useState } from "react";
@@ -109,7 +110,7 @@ export default function CustomFieldsSettingsPage() {
   }
 
   return (
-    <div className="animate-fade-in pb-8">
+    <TabPage busy={isLoading} className="pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-4 h-11">
           <BackLink href="/settings" />
@@ -262,6 +263,6 @@ export default function CustomFieldsSettingsPage() {
           </Button>
         </form>
       </BottomSheet>
-    </div>
+    </TabPage>
   );
 }

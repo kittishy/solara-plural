@@ -1,5 +1,6 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { use } from "react";
 import useSWR from "swr";
@@ -43,31 +44,31 @@ export default function ExternalSystemPage({
 
   if (error && !data) {
     return (
-      <div className="px-4 pt-20">
+      <TabPage className="px-4 pt-20">
         <ErrorState onRetry={() => mutate()} retrying={isValidating} />
-      </div>
+      </TabPage>
     );
   }
 
   if (isLoading) {
     return (
-      <div className="px-4 pt-14">
+      <TabPage busy className="px-4 pt-14">
         <Skeleton className="h-32 mb-4" />
         <Skeleton className="h-48 rounded-ios-lg" />
-      </div>
+      </TabPage>
     );
   }
 
   if (!data) {
     return (
-      <div className="px-4 pt-20 text-center">
+      <TabPage className="px-4 pt-20 text-center">
         <p className="text-muted-foreground">{t("systems.notFound")}</p>
-      </div>
+      </TabPage>
     );
   }
 
   return (
-    <div className="animate-fade-in pb-8">
+    <TabPage className="pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center px-4 h-11">
           <BackLink href="/friends" />
@@ -181,6 +182,6 @@ export default function ExternalSystemPage({
           </GlassCard>
         </div>
       )}
-    </div>
+    </TabPage>
   );
 }

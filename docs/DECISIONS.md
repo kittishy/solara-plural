@@ -1036,3 +1036,12 @@ in one commit, retain an inert visual copy of the outgoing content until
 the incoming page finishes its initial data load. Blend opacity over 260 ms.
 Drop the copy after fifteen seconds if a request stalls, on exit, or when the
 user requests reduced motion. No snapshots are saved to browser storage.
+
+## [2026-12-15] D055 — Reuse the outgoing screen on internal routes
+
+Use the same 260 ms crossfade for detail screens, editors and settings.
+The transition only reuses a detached node within the dashboard commit.
+Cloning images can issue another request when the response is not cacheable.
+Keep list filters and scroll offsets in the existing history entry mechanism.
+Member links use the standard localized navigation to avoid an overlapping
+avatar transition.

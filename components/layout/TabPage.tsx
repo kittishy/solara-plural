@@ -2,8 +2,8 @@
 
 import { useLayoutEffect, useRef, type ComponentPropsWithoutRef } from "react";
 
-// Hand off the outgoing frame only within the same React commit. A detail
-// page, logout or hard reload must never inherit a previous tab.
+// Only hand off a frame within one commit under the same dashboard.
+// Logout and hard reloads must never inherit a previous screen.
 const frames = new WeakMap<HTMLElement, { page: HTMLElement; rect: DOMRect }>();
 
 export function TabPage({ busy = false, ...props }: ComponentPropsWithoutRef<"div"> & { busy?: boolean }) {
@@ -24,19 +24,19 @@ export function TabPage({ busy = false, ...props }: ComponentPropsWithoutRef<"di
       page.style.removeProperty("visibility");
     }
 
-    if (previous && previous.page !== page && motion.matches) {
+    if (previous && previous.page !== page && !previous.page.isConnected && motion.matches) {
       const { rect } = previous;
-      // Never mount a second React tree or repeat its data requests.
-      const copy = previous.page.cloneNode(true) as HTMLElement;
-      copy.inert = true;
-      copy.setAttribute("aria-hidden", "true");
-      copy.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-      copy.classList.add("solara-outgoing");
-      Object.assign(copy.style, {
+      // Reuse the detached DOM. Cloning it would request uncached avatars again.
+      const snapshot = previous.page;
+      snapshot.inert = true;
+      snapshot.setAttribute("aria-hidden", "true");
+      snapshot.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+      snapshot.classList.add("solara-outgoing");
+      Object.assign(snapshot.style, {
         top: rect.top + "px", left: rect.left + "px", width: rect.width + "px",
       });
-      main.append(copy);
-      outgoing.current = copy;
+      main.append(snapshot);
+      outgoing.current = snapshot;
     }
 
     // A stalled request must eventually expose the destination's own retry UI.
@@ -56,8 +56,8 @@ export function TabPage({ busy = false, ...props }: ComponentPropsWithoutRef<"di
 
   useLayoutEffect(() => {
     const page = ref.current!;
-    const copy = outgoing.current;
-    if (!copy) return;
+    const snapshot = outgoing.current;
+    if (!snapshot) return;
     if (busy) {
       page.style.visibility = "hidden";
       return;
@@ -65,16 +65,16 @@ export function TabPage({ busy = false, ...props }: ComponentPropsWithoutRef<"di
 
     page.style.removeProperty("visibility");
     if (!page.animate) {
-      copy.remove();
+      snapshot.remove();
       outgoing.current = null;
       return;
     }
     const timing = { duration: 260, easing: "ease-in-out" };
     const enter = page.animate([{ opacity: 0 }, { opacity: 1 }], timing);
-    const fade = copy.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+    const fade = snapshot.animate([{ opacity: 1 }, { opacity: 0 }], timing);
     fade.onfinish = () => {
-      copy.remove();
-      if (outgoing.current === copy) outgoing.current = null;
+      snapshot.remove();
+      if (outgoing.current === snapshot) outgoing.current = null;
     };
     return () => {
       enter.cancel();

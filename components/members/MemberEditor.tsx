@@ -1,5 +1,6 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { useEffect, useState } from "react";
 import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
@@ -175,16 +176,16 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
 
   if (!loaded) {
     return (
-      <div className="px-4 pt-14 pb-6">
+      <TabPage busy className="px-4 pt-14 pb-6">
         <div className="h-8 w-40 rounded bg-muted animate-pulse mb-4" />
         <div className="h-72 rounded-ios-lg bg-muted animate-pulse" />
-      </div>
+      </TabPage>
     );
   }
 
   if (loadFailed) {
     return (
-      <div className="px-4 pt-14">
+      <TabPage className="px-4 pt-14">
         <Button asChild variant="ghost">
           <BackLink href="/members" />
         </Button>
@@ -193,12 +194,12 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
           setLoadFailed(false);
           setLoadAttempt((attempt) => attempt + 1);
         }} />
-      </div>
+      </TabPage>
     );
   }
 
   return (
-    <div className="animate-fade-in pb-[max(var(--safe-bottom),24px)]">
+    <TabPage className="pb-[max(var(--safe-bottom),24px)]">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-3 sm:px-4 h-10 sm:h-11">
           <BackLink href={memberId ? `/members/${memberId}` : "/members"} />
@@ -369,6 +370,6 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
         description={t("members.confirmDeleteDesc", { name })}
         loading={deleting}
       />
-    </div>
+    </TabPage>
   );
 }
