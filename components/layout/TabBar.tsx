@@ -70,6 +70,12 @@ export function TabBar() {
   // route when navigation completes, fails or is superseded.
   function navigate(href: string, index: number) {
     setSheetOpen(false);
+    // Only reselect the exact page. From a profile the tab still opens its list.
+    if (pathname === href && target === index) {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduced ? "instant" : "smooth" });
+      return;
+    }
     startTransition(() => {
       selectTab(index);
       router.push(href);
@@ -107,7 +113,7 @@ export function TabBar() {
               <Link
                 key={href}
                 href={href}
-                prefetch
+                prefetch={current !== "page"}
                 onNavigate={(event) => {
                   event.preventDefault();
                   navigate(href, index);
@@ -164,7 +170,7 @@ export function TabBar() {
               <Link
                 key={href}
                 href={href}
-                prefetch
+                prefetch={pathname !== href}
                 aria-current={getCurrentRoute(pathname, href)}
                 aria-describedby={showBadge ? notificationBadgeId : undefined}
                 onNavigate={(event) => {
