@@ -1,4 +1,6 @@
 "use client";
+
+import { TabPage } from "@/components/layout/TabPage";
 import { normalizeSearchText } from "@/lib/search-text";
 
 import useSWR, { mutate } from "swr";
@@ -103,7 +105,7 @@ export default function FrontPage() {
     swrKeys.members,
     apiFetcher
   );
-  const { data: historyData } = useSWR<FrontEntry[]>(
+  const { data: historyData, isLoading: loadingHistory } = useSWR<FrontEntry[]>(
     swrKeys.frontHistory,
     apiFetcher
   );
@@ -479,7 +481,7 @@ export default function FrontPage() {
   const { rememberPosition } = useListPosition("front", currentFront !== undefined && historyData !== undefined);
 
   return (
-    <div className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <TabPage busy={loadingFront || loadingMembers || loadingHistory} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("front.title")}</LargeTitle>
         <Button
@@ -871,6 +873,6 @@ export default function FrontPage() {
           if (rolePickerFor) setRole(rolePickerFor, tier);
         }}
       />
-    </div>
+    </TabPage>
   );
 }

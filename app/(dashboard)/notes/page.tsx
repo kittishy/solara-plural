@@ -1,5 +1,7 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
+
 import useSWR from "swr";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { Plus, FileText, Lock, Search } from "lucide-react";
@@ -58,7 +60,7 @@ export default function NotesPage() {
   }, [notes, categoryFilter, search]);
 
   return (
-    <div className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <TabPage busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("notes.title")}</LargeTitle>
         <Button asChild size="icon" className="mb-1 h-12 w-12">
@@ -188,6 +190,6 @@ export default function NotesPage() {
           )}
         </div>
       </div>
-    </div>
+    </TabPage>
   );
 }

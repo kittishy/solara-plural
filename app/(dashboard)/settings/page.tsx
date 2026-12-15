@@ -1,5 +1,7 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
+
 import { useSession, signOut } from "next-auth/react";
 import { clearPersistentSwrCache } from "@/lib/swr-cache-provider";
 import { useState } from "react";
@@ -94,7 +96,7 @@ export default function SettingsPage() {
   const { rememberPosition } = useListPosition("settings", true);
 
   return (
-    <div className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <TabPage className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2">
         <LargeTitle className="px-0">{t("settings.title")}</LargeTitle>
       </div>
@@ -358,6 +360,6 @@ export default function SettingsPage() {
           </Button>
         </div>
       </BottomSheet>
-    </div>
+    </TabPage>
   );
 }

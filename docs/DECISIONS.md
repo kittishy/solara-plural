@@ -1028,3 +1028,11 @@ the DOM. Its label and icon remain visible throughout the transition.
 The sunrise on Home and sign-in is decorative inline SVG. Motion uses
 CSS and respects reduced motion. High contrast and reduced texture hide
 the landscape and ambient wash. No runtime dependencies or data changes.
+
+## [2026-12-15] D054 — Crossfade ready tabs
+
+Keep the tab bar outside the transition. When two tab roots exchange places
+in one commit, retain an inert visual copy of the outgoing content until
+the incoming page finishes its initial data load. Blend opacity over 260 ms.
+Drop the copy after fifteen seconds if a request stalls, on exit, or when the
+user requests reduced motion. No snapshots are saved to browser storage.

@@ -1,5 +1,7 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
+
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { ArrowRight, FileText, Layers, Pencil, UserPlus, X } from "lucide-react";
 import useSWR, { mutate } from "swr";
@@ -292,7 +294,7 @@ export function HomeContent({
   }
 
   return (
-    <div className="solara-tab-page mx-auto w-full max-w-5xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-6 sm:pt-14 lg:px-10">
+    <TabPage className="solara-tab-page mx-auto w-full max-w-5xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-6 sm:pt-14 lg:px-10">
       <header className="mb-5 flex items-end justify-between gap-3 sm:mb-7">
         <div className="min-w-0">
           <p className="break-words text-subheadline font-semibold text-muted-foreground">
@@ -429,6 +431,6 @@ export function HomeContent({
           )}
         </section>
       </div>
-    </div>
+    </TabPage>
   );
 }
