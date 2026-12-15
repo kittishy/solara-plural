@@ -243,7 +243,7 @@ export default function MembersPage() {
 
       {/* List */}
       <div className="px-4">
-        <div className="overflow-hidden rounded-ios-lg border border-border bg-card">
+        <div className="solara-surface overflow-hidden rounded-ios-lg border border-border bg-card">
           {error && !data ? (
             <ErrorState onRetry={() => mutateMembers()} retrying={isValidating} />
           ) : isLoading ? (
@@ -288,7 +288,7 @@ export default function MembersPage() {
                   <Link
                     href={`/members/${member.id}`}
                     onClick={(e) => openMember(e, member.id)}
-                    className="flex-1 flex items-center gap-3 px-4 py-3 active:bg-muted/50 ios-transition min-w-0 solara-pressable"
+                    className="flex-1 flex items-center gap-3 px-4 py-3 active:bg-muted/50 ios-transition min-w-0 solara-row solara-pressable"
                     style={{ ["--press-scale" as string]: "0.99" }}
                   >
                     <div
@@ -316,7 +316,7 @@ export default function MembersPage() {
                         {member.name}
                       </p>
                       {member.pronouns && (
-                        <p className="text-caption-1 text-muted-foreground truncate">
+                        <p className="text-sm text-muted-foreground truncate">
                           {member.pronouns}
                         </p>
                       )}

@@ -120,7 +120,7 @@ export default function NotesPage() {
       )}
 
       <div className="px-4">
-        <div className="overflow-hidden rounded-ios-lg border border-border bg-card">
+        <div className="solara-surface overflow-hidden rounded-ios-lg border border-border bg-card">
           {error && !data ? (
             <ErrorState onRetry={() => mutate()} retrying={isValidating} />
           ) : isLoading ? (
@@ -161,7 +161,7 @@ export default function NotesPage() {
               <Link
                 key={note.id}
                 href={`/notes/${note.id}`}
-                className="flex flex-col gap-1.5 px-4 py-3.5 border-b border-border/50 last:border-0 active:bg-muted/50 ios-transition solara-pressable"
+                className="flex flex-col gap-1.5 px-4 py-3.5 border-b border-border/50 last:border-0 active:bg-muted/50 ios-transition solara-row solara-pressable"
                 style={{ ["--press-scale" as string]: "0.99" }}
               >
                 <div className="flex items-center justify-between gap-2">

@@ -101,7 +101,7 @@ export default function NotificationsPage() {
   const unreadCount = data?.unreadCount ?? 0;
 
   return (
-    <div className="animate-fade-in">
+    <div className="mx-auto w-full max-w-3xl sm:px-4 animate-fade-in">
       <div className="flex items-end justify-between gap-3 px-4 pt-14 pb-4">
         <LargeTitle className="px-0">{t("notifications.title")}</LargeTitle>
         <LocalizedLink

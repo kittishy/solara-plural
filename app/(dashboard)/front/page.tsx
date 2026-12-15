@@ -479,7 +479,7 @@ export default function FrontPage() {
   const { rememberPosition } = useListPosition("front", currentFront !== undefined && historyData !== undefined);
 
   return (
-    <div className="animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <div className="mx-auto w-full max-w-3xl sm:px-4 animate-fade-in [overflow-anchor:none]" onClickCapture={rememberPosition}>
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("front.title")}</LargeTitle>
         <Button

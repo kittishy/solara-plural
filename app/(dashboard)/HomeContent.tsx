@@ -7,6 +7,7 @@ import { useState, useEffect, useMemo } from "react";
 import { FrontNotePreview } from "@/components/front/FrontNotePreview";
 import { PinnedHomeNote } from "@/components/notes/PinnedHomeNote";
 import { LargeTitle } from "@/components/layout/NavBar";
+import { Sunrise } from "@/components/layout/Sunrise";
 import DynamicAvatarImage from "@/components/ui/DynamicAvatarImage";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useToast } from "@/components/providers/ToastProvider";
@@ -86,11 +87,11 @@ function QuickActionItem({
   return (
     <Link
       href={href}
-      className="flex min-h-12 items-center gap-3 border-b border-border/60 px-1 py-2.5 font-semibold hover:text-ios-blue focus-visible:text-ios-blue"
+      className="solara-row group flex min-h-12 items-center gap-3 border-b border-border/70 px-1 py-2.5 md:min-h-14"
     >
       <Icon size={19} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-ios-blue" />
-      <span className="min-w-0 flex-1 text-subheadline">{label}</span>
-      <ArrowRight size={15} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 text-subheadline font-semibold">{label}</span>
+      <ArrowRight size={17} aria-hidden="true" className="shrink-0 text-muted-foreground motion-safe:transition-transform motion-safe:group-focus-visible:translate-x-1 motion-safe:[@media(hover:hover)]:group-hover:translate-x-1" />
     </Link>
   );
 }
@@ -291,24 +292,27 @@ export function HomeContent({
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-4 pt-12 sm:px-6 sm:pt-14 lg:px-10">
-      <header className="mb-5 sm:mb-7">
-        <p className="break-words text-subheadline text-muted-foreground">
-          {t("home.greeting", { name: systemName ?? t("home.defaultName") })}
-        </p>
-        <LargeTitle className="px-0 pb-0 pt-1">{t("nav.home")}</LargeTitle>
+    <div className="mx-auto w-full max-w-5xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-6 sm:pt-14 lg:px-10">
+      <header className="mb-5 flex items-end justify-between gap-3 sm:mb-7">
+        <div className="min-w-0">
+          <p className="break-words text-subheadline font-semibold text-muted-foreground">
+            {t("home.greeting", { name: systemName ?? t("home.defaultName") })}
+          </p>
+          <LargeTitle className="px-0 pb-0 pt-1">{t("nav.home")}</LargeTitle>
+        </div>
+        <Sunrise className="w-[38%] max-w-60 shrink-0" />
       </header>
 
-      <div className="grid items-start gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:gap-y-8 lg:gap-x-12">
         <div className="min-w-0">
-          <section aria-labelledby="home-front-title" className="rounded-ios-lg border border-border bg-card text-card-foreground">
-            <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
+          <section aria-labelledby="home-front-title" className="solara-surface rounded-ios-lg border border-border bg-card text-card-foreground">
+            <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-t-ios-lg bg-ios-blue/[0.045] px-4 py-3 sm:px-5">
               <div className="min-w-0">
                 <h2 id="home-front-title" className="text-headline font-bold">
                   {t("home.nowFronting")}
                 </h2>
                 {currentFront?.startedAt && frontingMembers.length > 0 && (
-                  <p className="mt-0.5 text-caption-1 tabular-nums text-muted-foreground">
+                  <p className="mt-0.5 text-sm tabular-nums text-muted-foreground">
                     <time dateTime={currentFront.startedAt}>{formatStartTime(currentFront.startedAt)}</time>
                     {" · "}{formatFrontDuration(currentFront.startedAt)}
                   </p>
@@ -317,7 +321,7 @@ export function HomeContent({
               {frontingMembers.length > 0 && (
                 <Link
                   href="/front"
-                  className="inline-flex min-h-12 min-w-12 items-center gap-2 rounded-ios-sm px-2 text-subheadline font-semibold text-ios-blue hover:bg-ios-blue/10"
+                  className="inline-flex min-h-12 min-w-12 items-center gap-1.5 rounded-ios-sm text-subheadline font-semibold text-ios-blue hover:bg-ios-blue/10 sm:px-2"
                 >
                   <Pencil size={16} aria-hidden="true" />
                   {t("front.editFront")}
@@ -325,7 +329,7 @@ export function HomeContent({
               )}
             </header>
             {frontingMembers.length === 0 ? (
-              <Link href="/front" className="flex min-h-12 items-center justify-between gap-3 border-t border-border/60 px-4 py-3 text-subheadline hover:text-ios-blue sm:px-5">
+              <Link href="/front" className="solara-arrive solara-row flex min-h-12 items-center justify-between gap-3 border-t border-border/60 px-4 py-3 text-subheadline sm:px-5">
                 {t("home.noOneFronting")}
                 <ArrowRight size={17} aria-hidden="true" className="shrink-0 text-ios-blue" />
               </Link>
@@ -336,13 +340,13 @@ export function HomeContent({
                     const tier = currentFront?.memberTiers?.[member.id];
                     const removeLabel = t("front.removeNamedMember", { name: member.name });
                     return (
-                      <li key={member.id} className="flex items-center gap-2 px-4 py-2 sm:px-5">
-                        <Link href={`/members/${member.id}`} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-ios-sm">
+                      <li key={member.id} className="solara-arrive flex items-center gap-2 px-4 py-2 sm:px-5">
+                        <Link href={`/members/${member.id}`} className="solara-row flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-ios-sm">
                           <MemberAvatar member={member} size={44} />
                           <div className="min-w-0">
                             <p className="break-words text-headline font-bold leading-snug [overflow-wrap:anywhere]">{member.name}</p>
                             {(member.pronouns || tier) && (
-                              <p className="mt-0.5 break-words text-caption-1 text-muted-foreground">
+                              <p className="mt-0.5 break-words text-sm text-muted-foreground">
                                 {member.pronouns}
                                 {member.pronouns && tier && " · "}
                                 {tier && t(TIER_CONFIG[tier].labelKey as Parameters<typeof t>[0])}
@@ -374,7 +378,7 @@ export function HomeContent({
                     type="button"
                     onClick={endFront}
                     disabled={updating}
-                    className="min-h-12 rounded-ios-sm px-2 text-caption-1 font-semibold text-muted-foreground hover:text-destructive disabled:opacity-50"
+                    className="min-h-12 rounded-ios-sm px-2 text-sm font-semibold text-muted-foreground hover:text-destructive disabled:opacity-50"
                   >
                     {t("front.endFront")}
                   </button>
@@ -385,19 +389,19 @@ export function HomeContent({
           <PinnedHomeNote />
         </div>
 
-        <nav aria-label={t("dashboard.quickActions")} className="min-w-0 lg:col-start-2 lg:row-span-2">
-          <h2 className="pb-1 text-headline font-bold">{t("dashboard.quickActions")}</h2>
+        <nav aria-label={t("dashboard.quickActions")} className="min-w-0 md:pt-3">
+          <h2 className="pb-1 text-headline font-bold md:pb-3">{t("dashboard.quickActions")}</h2>
           <QuickActionItem icon={Layers} label={t("nav.front")} href="/front" />
           <QuickActionItem icon={FileText} label={t("nav.notes")} href="/notes" />
           <QuickActionItem icon={UserPlus} label={t("members.addMember")} href="/members/new" />
         </nav>
 
-        <section aria-labelledby="home-recent-title" className="min-w-0">
+        <section aria-labelledby="home-recent-title" className="min-w-0 md:col-span-2">
           <header className="flex flex-wrap items-center justify-between gap-x-3">
             <h2 id="home-recent-title" className="text-headline font-bold">
               {hasFrontHistory ? t("home.recentlyFronted") : t("home.recentMembers")}
             </h2>
-            <Link href="/members" className="inline-flex min-h-12 items-center px-1 text-subheadline font-semibold text-ios-blue">
+            <Link href="/members" className="solara-link inline-flex min-h-12 items-center px-1 text-subheadline font-semibold text-ios-blue hover:underline">
               {t("common.seeAll")}
             </Link>
           </header>
@@ -406,16 +410,16 @@ export function HomeContent({
               {t("home.noMembers")}
             </Link>
           ) : (
-            <ul className="divide-y divide-border/60 border-t border-border/60">
+            <ul className="divide-y divide-border/60 border-t border-border/60 md:grid md:grid-cols-5 md:gap-2 md:divide-y-0 md:pt-2">
               {recentMembers.map((member) => {
                 const detail = member.pronouns || parseStoredTags(member.tags).slice(0, 2).join(" · ");
                 return (
                   <li key={member.id}>
-                    <Link href={`/members/${member.id}`} className="flex min-h-12 items-center gap-3 px-1 py-2.5 hover:bg-muted/30">
+                    <Link href={`/members/${member.id}`} className="solara-row flex min-h-12 items-center gap-3 rounded-ios-sm px-1 py-2.5 md:gap-2">
                       <MemberAvatar member={member} size={36} />
                       <div className="min-w-0">
                         <p className="break-words text-body font-semibold [overflow-wrap:anywhere]">{member.name}</p>
-                        {detail && <p className="break-words text-caption-1 text-muted-foreground">{detail}</p>}
+                        {detail && <p className="break-words text-sm text-muted-foreground">{detail}</p>}
                       </div>
                     </Link>
                   </li>

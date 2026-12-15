@@ -26,6 +26,8 @@ function getCurrentRoute(pathname: string, href: string) {
   return undefined;
 }
 
+const tabClass = "solara-tab relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-xs font-bold solara-pressable md:flex-row md:gap-2 md:text-sm";
+
 export function TabBar() {
   const pathname = stripLanguageFromPathname(usePathname() ?? "/");
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -56,7 +58,8 @@ export function TabBar() {
     ? t("nav.unreadNotifications", { n: new Intl.NumberFormat(language).format(unreadCount) })
     : null;
 
-  const isMoreActive = moreItems.some(({ href }) => getCurrentRoute(pathname, href));
+  const isMoreActive = sheetOpen || moreItems.some(({ href }) => getCurrentRoute(pathname, href));
+  const selected = isMoreActive ? tabs.length : tabs.findIndex(({ href }) => getCurrentRoute(pathname, href));
   const isMemberEditor =
     pathname === "/members/new" || /^\/members\/[^/]+\/edit$/.test(pathname);
 
@@ -65,17 +68,24 @@ export function TabBar() {
   return (
     <>
       <div
-        className="fixed left-1/2 -translate-x-1/2 z-50"
+        className="fixed left-1/2 z-50 w-[calc(100%-24px)] max-w-[360px] -translate-x-1/2 md:max-w-[520px]"
         style={{
           bottom: "calc(max(env(safe-area-inset-bottom, 0px), 12px) + 16px)",
         }}
       >
         <nav
           aria-label={t("nav.mobilePrimary")}
-          className="glass-bar flex items-center gap-0.5 px-2 py-2 rounded-full shadow-ios-md dark:shadow-ios-dark"
+          className="glass-bar solara-tabs rounded-full shadow-ios-md dark:shadow-ios-dark"
           style={{ border: "1px solid var(--tabbar-border)" }}
         >
-          {tabs.map(({ href, icon: Icon, label }) => {
+          {selected >= 0 && (
+            <span
+              aria-hidden="true"
+              className="solara-tab-marker"
+              style={{ transform: `translateX(${selected * 100}%)` }}
+            />
+          )}
+          {tabs.map(({ href, icon: Icon, label }, index) => {
             const current = getCurrentRoute(pathname, href);
             return (
               <Link
@@ -84,28 +94,14 @@ export function TabBar() {
                 prefetch
                 aria-current={current}
                 onPointerDown={() => { if (!current) selection(); }}
-                className={cn(
-                  "flex flex-col items-center gap-0.5 px-3.5 py-1.5 rounded-full ios-transition solara-pressable min-w-[58px]",
-                  current
-                    ? "text-ios-blue bg-ios-blue/12"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-                style={{ ["--press-scale" as string]: "0.92" }}
+                className={cn(tabClass, selected === index ? "text-ios-blue" : "text-muted-foreground")}
               >
                 <Icon
                   aria-hidden="true"
                   size={23}
-                  strokeWidth={current ? 2.4 : 1.8}
-                  className={cn("ios-transition", current && "scale-110")}
+                  strokeWidth={selected === index ? 2.4 : 1.8}
                 />
-                <span
-                  className={cn(
-                    "text-xs font-medium ios-transition",
-                    current && "font-bold"
-                  )}
-                >
-                  {label}
-                </span>
+                <span>{label}</span>
               </Link>
             );
           })}
@@ -117,19 +113,12 @@ export function TabBar() {
             aria-haspopup="dialog"
             aria-expanded={sheetOpen}
             aria-describedby={unreadDescription ? moreBadgeId : undefined}
-            className={cn(
-              "flex flex-col items-center gap-0.5 px-3.5 py-1.5 rounded-full ios-transition solara-pressable min-w-[58px]",
-              isMoreActive
-                ? "text-ios-blue bg-ios-blue/12"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-            style={{ ["--press-scale" as string]: "0.92" }}
+            className={cn(tabClass, isMoreActive ? "text-ios-blue" : "text-muted-foreground")}
           >
             <div className="relative" aria-hidden="true">
               <Grid3X3
                 size={23}
                 strokeWidth={isMoreActive ? 2.4 : 1.8}
-                className={cn("ios-transition", isMoreActive && "scale-110")}
               />
               {unreadCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] bg-ios-red rounded-full flex items-center justify-center text-[9px] font-bold text-white px-0.5">
@@ -137,14 +126,7 @@ export function TabBar() {
                 </span>
               )}
             </div>
-            <span
-              className={cn(
-                "text-xs font-medium ios-transition",
-                isMoreActive && "font-bold"
-              )}
-            >
-              {t("nav.more")}
-            </span>
+            <span>{t("nav.more")}</span>
             {unreadDescription && <span hidden id={moreBadgeId}>{unreadDescription}</span>}
           </button>
         </nav>
@@ -166,7 +148,7 @@ export function TabBar() {
                 aria-current={getCurrentRoute(pathname, href)}
                 aria-describedby={showBadge ? notificationBadgeId : undefined}
                 onClick={() => setSheetOpen(false)}
-                className="rounded-ios-xl border border-border/50 bg-[var(--ios-bg-secondary)]/75 p-4 flex flex-col items-center gap-2.5 ios-press active:scale-95 ios-transition"
+                className="solara-row rounded-ios-xl border border-border/50 bg-[var(--ios-bg-secondary)]/75 p-4 flex flex-col items-center gap-2.5 ios-press active:scale-95 ios-transition"
               >
                 <div className="relative" aria-hidden="true">
                   <div className="w-12 h-12 rounded-ios flex items-center justify-center bg-ios-blue/10 text-ios-blue">
@@ -178,7 +160,7 @@ export function TabBar() {
                     </span>
                   )}
                 </div>
-                <span className="text-caption-1 font-semibold text-foreground text-center">
+                <span className="text-sm font-semibold text-foreground text-center [overflow-wrap:anywhere]">
                   {label}
                 </span>
                 {showBadge && <span hidden id={notificationBadgeId}>{unreadDescription}</span>}
