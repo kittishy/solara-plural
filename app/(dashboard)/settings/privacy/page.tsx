@@ -1,5 +1,6 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { Shield, Eye, UserCheck } from "lucide-react";
 import { GlassCard, GroupedSection, GroupedRow } from "@/components/glass/GlassCard";
@@ -15,7 +16,7 @@ export default function PrivacySettingsPage() {
   const copy = previewCopy[language];
 
   return (
-    <div className="animate-fade-in pb-8">
+    <TabPage className="pb-8">
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center px-4 h-11">
           <BackLink href="/settings" />
@@ -85,6 +86,6 @@ export default function PrivacySettingsPage() {
           </p>
         </div>
       </div>
-    </div>
+    </TabPage>
   );
 }

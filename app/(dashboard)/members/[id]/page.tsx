@@ -1,3 +1,4 @@
+import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { notFound } from "next/navigation";
@@ -131,7 +132,7 @@ export default async function MemberDetailPage({
   const memberColor = member.color ?? "#8E8E93";
 
   return (
-    <div className="animate-fade-in pb-8">
+    <TabPage className="pb-8">
       {/* Nav */}
       <div className="sticky top-0 z-40 glass border-b border-border/40 pt-[var(--safe-top)]">
         <div className="flex items-center justify-between px-4 h-11">
@@ -158,9 +159,6 @@ export default async function MemberDetailPage({
           style={{
             background: `${memberColor}22`,
             border: `3px solid ${memberColor}66`,
-            // Shared-element target: matches the list avatar tagged by
-            // lib/view-transition.ts (HERO_AVATAR), so it morphs in on nav.
-            ["viewTransitionName" as string]: "solara-hero",
           }}
         >
           {member.avatarUrl ? (
@@ -324,6 +322,6 @@ export default async function MemberDetailPage({
           )}
         </GlassCard>
       </div>
-    </div>
+    </TabPage>
   );
 }
