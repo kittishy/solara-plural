@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { useLinkStatus } from "next/link";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { usePathname } from "next/navigation";
 import {
@@ -27,6 +28,18 @@ function getCurrentRoute(pathname: string, href: string) {
 }
 
 const tabClass = "solara-tab relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-xs font-bold solara-pressable md:flex-row md:gap-2 md:text-sm";
+
+// Keep the current page visible while Next resolves the destination.
+// Link status resets on completion and on superseded navigations.
+function TabFeedback() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 rounded-full bg-ios-blue/10 ring-1 ring-inset ring-ios-blue/40 motion-safe:animate-pulse"
+    />
+  ) : null;
+}
 
 export function TabBar() {
   const pathname = stripLanguageFromPathname(usePathname() ?? "/");
@@ -96,6 +109,7 @@ export function TabBar() {
                 onPointerDown={() => { if (!current) selection(); }}
                 className={cn(tabClass, selected === index ? "text-ios-blue" : "text-muted-foreground")}
               >
+                <TabFeedback />
                 <Icon
                   aria-hidden="true"
                   size={23}
