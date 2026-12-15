@@ -1,5 +1,6 @@
+import { indexLatestFronts, visibleFrontMembers } from '@/lib/friend-front';
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/lib/db';
 import {
@@ -37,15 +38,6 @@ function parseMemberTags(value: string | null): string[] {
   try {
     const parsed = JSON.parse(value);
     return Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function parseMemberIds(value: string): string[] {
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     return [];
   }
@@ -169,6 +161,7 @@ export async function GET() {
           orderBy: (member, { asc }) => [asc(member.name)],
         }),
         db.query.frontEntries.findMany({
+          orderBy: [desc(frontEntries.startedAt), desc(frontEntries.id)],
           columns: {
             id: true,
             systemId: true,
@@ -195,7 +188,6 @@ export async function GET() {
     tags: string[];
     visibility: FriendMemberVisibility;
   }>>();
-  const visibleMemberIdsByFriendId = new Map<string, Set<string>>();
 
   for (const member of sharedMemberRows) {
     if (member.isArchived === 1) continue;
@@ -219,13 +211,9 @@ export async function GET() {
     const existing = sharedMembersByFriendId.get(member.systemId) ?? [];
     existing.push(visibleMember);
     sharedMembersByFriendId.set(member.systemId, existing);
-
-    const visibleIds = visibleMemberIdsByFriendId.get(member.systemId) ?? new Set<string>();
-    visibleIds.add(member.id);
-    visibleMemberIdsByFriendId.set(member.systemId, visibleIds);
   }
 
-  const activeFrontByFriendId = new Map(activeFrontRows.map((row) => [row.systemId, row]));
+  const activeFrontByFriendId = indexLatestFronts(activeFrontRows);
 
   const friends = friendships
     .map((friendship) => {
@@ -248,17 +236,16 @@ export async function GET() {
           const activeFront = activeFrontByFriendId.get(profile.id);
           if (!activeFront) return null;
 
-          const visibleIds = visibleMemberIdsByFriendId.get(profile.id) ?? new Set<string>();
-          const parsedFrontMemberIds = parseMemberIds(activeFront.memberIds);
-          const frontMemberIds = parsedFrontMemberIds.filter((id) => visibleIds.has(id));
-          const visibleFrontMembers = (sharedMembersByFriendId.get(profile.id) ?? [])
-            .filter((member) => frontMemberIds.includes(member.id));
+          const visibleMembers = visibleFrontMembers(
+            activeFront.memberIds,
+            sharedMembersByFriendId.get(profile.id) ?? [],
+          );
 
-          if (visibleFrontMembers.length === 0) return null;
+          if (visibleMembers.length === 0) return null;
 
           return {
             startedAt: activeFront.startedAt,
-            members: visibleFrontMembers,
+            members: visibleMembers,
           };
         })(),
       };

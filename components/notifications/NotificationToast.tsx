@@ -5,6 +5,7 @@ import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
 import { Bell } from "lucide-react";
 import { mutate } from "swr";
 import { swrKeys } from "@/lib/swr";
+import { frontSystemId } from "@/lib/notifications/front-signal";
 import {
   SOLARA_NOTIFICATION_EVENT,
   type SolaraNotificationPayload,
@@ -35,12 +36,13 @@ export function NotificationToast() {
       if (!detail?.id || !detail.title) return;
       // Don't toast while the user is looking at the notifications page
       // — they're already there and the badge would be misleading.
-      if (window.location.pathname.endsWith("/notifications")) return;
+      const front = frontSystemId(detail.id);
+      if (!front && window.location.pathname.endsWith("/notifications")) return;
 
       setToasts((prev) => {
-        if (prev.some((toast) => toast.id === detail.id)) return prev;
+        if (!front && prev.some((toast) => toast.id === detail.id)) return prev;
         return [
-          ...prev,
+          ...prev.filter((toast) => toast.id !== detail.id),
           {
             id: detail.id,
             title: detail.title,
@@ -79,6 +81,8 @@ export function NotificationToast() {
           type="button"
           onClick={() => {
             setToasts((prev) => prev.filter((t) => t.id !== toast.id));
+            const owner = frontSystemId(toast.id);
+            if (owner) return router.push(`/systems/${owner}`);
             void mutate(swrKeys.notifications);
             router.push("/notifications");
           }}
@@ -93,9 +97,9 @@ export function NotificationToast() {
         >
           <Bell size={18} className="text-ios-blue mt-0.5 flex-shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="text-subheadline font-semibold text-foreground truncate">{toast.title}</p>
+            <p className="text-subheadline font-semibold text-foreground break-words">{toast.title}</p>
             {toast.body && (
-              <p className="text-caption-1 text-muted-foreground line-clamp-2">{toast.body}</p>
+              <p className="text-caption-1 text-muted-foreground break-words max-h-[35dvh] overflow-y-auto">{toast.body}</p>
             )}
           </div>
         </button>

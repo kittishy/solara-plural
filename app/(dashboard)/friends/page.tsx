@@ -106,7 +106,8 @@ export default function FriendsPage() {
   const { success, selection } = useHaptics();
   const { data, isLoading } = useSWR<FriendsPayload>(
     swrKeys.friends,
-    apiFetcher
+    apiFetcher,
+    { revalidateOnMount: true, dedupingInterval: 0, keepPreviousData: false, refreshInterval: 30_000 }
   );
   const { rememberPosition } = useListPosition("friends", Boolean(data));
 
@@ -306,9 +307,9 @@ export default function FriendsPage() {
                       {f.currentFront && f.currentFront.members.length > 0 ? (
                         <div className="flex items-center gap-1 mt-0.5">
                           <Layers size={10} className="text-ios-green flex-shrink-0" />
-                          <div className="flex items-center gap-1.5 overflow-hidden">
-                            {f.currentFront.members.slice(0, 3).map((m) => (
-                              <div key={m.id} className="flex items-center gap-0.5 flex-shrink-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            {f.currentFront.members.map((m) => (
+                              <div key={m.id} className="flex items-center gap-0.5 max-w-full">
                                 {m.avatarUrl ? (
                                   <div className="w-3.5 h-3.5 rounded-full overflow-hidden flex-shrink-0">
                                     <DynamicAvatarImage src={m.avatarUrl} alt={m.name} className="w-full h-full object-cover" />
@@ -319,16 +320,11 @@ export default function FriendsPage() {
                                     style={{ background: m.color ?? "#8E8E93" }}
                                   />
                                 )}
-                                <span className="text-caption-2 text-ios-green font-medium">
-                                  {m.name.split(" ")[0]}
+                                <span className="text-caption-2 text-ios-green font-medium break-words">
+                                  {m.name}
                                 </span>
                               </div>
                             ))}
-                            {f.currentFront.members.length > 3 && (
-                              <span className="text-caption-2 text-muted-foreground">
-                                +{f.currentFront.members.length - 3}
-                              </span>
-                            )}
                           </div>
                         </div>
                       ) : f.description ? (

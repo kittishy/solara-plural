@@ -1,31 +1,19 @@
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
+  frontEntries,
   members,
   systemFriendMemberShares,
   systemFriendships,
   systems,
 } from '@/lib/db/schema';
 import { createNotification } from '@/lib/notifications/create-notification';
+import { liveFrontFromParts, formatFront } from './front-list-presentation';
 
-// Notifies every friend of `input.systemId` about a front change.
-//
-// All friends are notified by default — this is the core social signal of the
-// app. Member-level visibility (systemFriendMemberShares) only controls how
-// much detail the notification body includes:
-//
-//   - Friend can see one or more of the fronting members:
-//       body mentions those names ("Alex, Sam are in front")
-//   - Friend has no shared members or none in front:
-//       body uses a generic message ("Their front changed.")
-//
-// This restores notifications for the common case where two systems become
-// friends but haven't manually configured per-member sharing yet.
 export async function notifyFriendsAboutFrontChange(input: {
   systemId: string;
   memberIds: string[];
-  event: 'started' | 'ended';
-}) {
+} & ({ event: 'started'; entryId: string } | { event: 'ended'; entryId?: never })) {
   const friendships = await db.query.systemFriendships.findMany({
     where: or(
       eq(systemFriendships.systemAId, input.systemId),
@@ -75,32 +63,23 @@ export async function notifyFriendsAboutFrontChange(input: {
     visibleByFriend.set(share.friendSystemId, set);
   }
 
+  // An older background job may resume after another switch has committed.
+  const active = await db.query.frontEntries.findFirst({
+    columns: { id: true },
+    where: and(eq(frontEntries.systemId, input.systemId), isNull(frontEntries.endedAt)),
+    orderBy: [desc(frontEntries.startedAt), desc(frontEntries.id)],
+  });
+  if (active?.id !== input.entryId) return;
+
   await Promise.all(friendIds.map(async (friendSystemId) => {
     const visibleMemberIds = visibleByFriend.get(friendSystemId) ?? new Set<string>();
 
-    const visibleFrontNames = input.memberIds
-      .filter((memberId) => visibleMemberIds.has(memberId))
-      .map((memberId) => memberNameById.get(memberId))
-      .filter((name): name is string => Boolean(name));
-
-    let title: string;
-    let body: string;
-    let pushBody: string;
-
-    if (input.event === 'ended') {
-      title = `${ownerName} ended their front`;
-      body = 'They are not listing anyone in front right now.';
-      pushBody = body;
-    } else {
-      title = `${ownerName} updated their front`;
-      if (visibleFrontNames.length > 0) {
-        body = `${visibleFrontNames.join(', ')} ${visibleFrontNames.length === 1 ? 'is' : 'are'} in front.`;
-        pushBody = body;
-      } else {
-        body = 'Their front changed.';
-        pushBody = 'Open Solara to see the update.';
-      }
-    }
+    const { title, body } = formatFront(liveFrontFromParts({
+      ownerName,
+      activeEntryMemberIds: active ? input.memberIds : null,
+      visibleMemberIds,
+      nameById: memberNameById,
+    }));
 
     await createNotification({
       recipientSystemId: friendSystemId,
@@ -108,16 +87,7 @@ export async function notifyFriendsAboutFrontChange(input: {
       type: 'friend_front_changed',
       title,
       body,
-      data: {
-        ownerSystemId: input.systemId,
-        event: input.event,
-        visibleFrontCount: visibleFrontNames.length,
-      },
-      push: {
-        title,
-        body: pushBody,
-        url: '/friends',
-      },
+      push: { url: `/systems/${input.systemId}` },
     });
   }));
 }

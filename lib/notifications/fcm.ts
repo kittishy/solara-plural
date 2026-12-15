@@ -132,6 +132,9 @@ export async function sendFcmMessages(messages: FcmMessage[]): Promise<FcmSendRe
       },
       android: {
         priority: 'high',
+        ...(message.notificationId.startsWith('front:')
+          ? { collapseKey: message.notificationId, ttl: 60_000 }
+          : {}),
         notification: {
           tag: message.notificationId,
         },

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import webPush from 'web-push';
 
 type PushMessage = {
@@ -56,7 +57,9 @@ async function sendOnePushMessage(message: PushMessage): Promise<PushResult> {
       {
         // Keep undelivered pushes queued for a day (offline device) and ask
         // Android/FCM not to defer delivery to a batching window.
-        TTL: 60 * 60 * 24,
+        ...(message.notificationId.startsWith('front:')
+          ? { TTL: 60, topic: createHash('sha256').update(message.notificationId).digest('base64url').slice(0, 32) }
+          : { TTL: 60 * 60 * 24 }),
         urgency: 'high',
       },
     );

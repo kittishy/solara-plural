@@ -4,6 +4,8 @@ import { notifications } from '@/lib/db/schema';
 import { requireAuth } from '@/lib/api/helpers';
 import { subscribeToNotifications } from '@/lib/notifications/realtime-broker';
 
+import { loadLiveFront, formatFront } from '@/lib/notifications/front-list-presentation';
+
 // Server-Sent Events stream of new notifications for the current system.
 //
 // Two-layer delivery, designed for serverless:
@@ -57,8 +59,10 @@ export async function GET() {
       const sendNotification = (
         notification: { id: string; type: string; title: string; body: string; createdAt: string }
       ) => {
-        if (seenIds.has(notification.id)) return;
-        seenIds.add(notification.id);
+        const key = notification.type === 'friend_front_changed'
+          ? notification.id + '/' + notification.createdAt : notification.id;
+        if (seenIds.has(key)) return;
+        seenIds.add(key);
         // Bound seenIds to avoid unbounded growth on a long-lived connection.
         if (seenIds.size > 500) {
           const iter = seenIds.values();
@@ -80,6 +84,7 @@ export async function GET() {
       const pollDb = async () => {
         try {
           const rows = await db.select({
+            actorSystemId: notifications.actorSystemId,
             id: notifications.id,
             type: notifications.type,
             title: notifications.title,
@@ -99,6 +104,14 @@ export async function GET() {
               ? row.createdAt
               : new Date((row.createdAt as unknown as number) * 1000);
             if (createdAt > lastSentAt) lastSentAt = createdAt;
+            if (row.type === 'friend_front_changed') {
+              if (!row.actorSystemId || seenIds.has(row.id + '/' + createdAt.toISOString())) continue;
+              const live = await loadLiveFront(systemId, row.actorSystemId);
+              if (!live) continue;
+              const current = formatFront(live);
+              row.title = current.title;
+              row.body = current.body;
+            }
             sendNotification({
               id: row.id,
               type: row.type,

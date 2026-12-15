@@ -37,7 +37,8 @@ export default function ExternalSystemPage({
   const { t } = useLanguage();
   const { data, isLoading, error, mutate, isValidating } = useSWR<FriendSystemData>(
     `/api/friends/${systemId}`,
-    apiFetcher
+    apiFetcher,
+    { revalidateOnMount: true, dedupingInterval: 0, keepPreviousData: false, refreshInterval: 30_000 }
   );
 
   if (error && !data) {

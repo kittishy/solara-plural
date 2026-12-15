@@ -1,4 +1,5 @@
-import { and, eq, isNull, or } from 'drizzle-orm';
+import { visibleFrontMembers } from '@/lib/friend-front';
+import { and, desc, eq, isNull, or } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/lib/db';
 import {
@@ -18,15 +19,6 @@ import {
 } from '@/lib/friends';
 
 type Params = { params: Promise<{ friendSystemId: string }> };
-
-function parseMemberIds(value: string): string[] {
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 function visibleField<T>(
   value: T,
@@ -86,6 +78,7 @@ export async function GET(_request: Request, { params }: Params) {
       orderBy: (m, { asc }) => [asc(m.name)],
     }),
     db.query.frontEntries.findFirst({
+      orderBy: [desc(frontEntries.startedAt), desc(frontEntries.id)],
       columns: { memberIds: true, startedAt: true },
       where: and(eq(frontEntries.systemId, friendSystemId), isNull(frontEntries.endedAt)),
     }),
@@ -93,7 +86,6 @@ export async function GET(_request: Request, { params }: Params) {
 
   const shareByMemberId = new Map(shareRows.map((row) => [row.memberId, row]));
   const sharedMembers: { id: string; name: string; pronouns: string | null; avatarUrl: string | null; color: string | null }[] = [];
-  const visibleIds = new Set<string>();
 
   for (const member of friendMembers) {
     if (member.isArchived === 1) continue;
@@ -110,17 +102,11 @@ export async function GET(_request: Request, { params }: Params) {
       avatarUrl: visibleField(member.avatarUrl, fieldVis, 'avatarUrl'),
       color: visibleField(member.color, fieldVis, 'color'),
     });
-    visibleIds.add(member.id);
   }
-
-  const sharedMembersById = new Map(sharedMembers.map((m) => [m.id, m]));
 
   let currentFront: { members: { id: string; name: string; avatarUrl: string | null; color: string | null }[] } | null = null;
   if (activeFront) {
-    const frontMemberIds = parseMemberIds(activeFront.memberIds).filter((id) => visibleIds.has(id));
-    const frontMembers = frontMemberIds
-      .map((id) => sharedMembersById.get(id))
-      .filter((m): m is NonNullable<typeof m> => Boolean(m))
+    const frontMembers = visibleFrontMembers(activeFront.memberIds, sharedMembers)
       .map((m) => ({ id: m.id, name: m.name, avatarUrl: m.avatarUrl, color: m.color }));
     if (frontMembers.length > 0) {
       currentFront = { members: frontMembers };

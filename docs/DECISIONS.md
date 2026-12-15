@@ -1002,3 +1002,17 @@ signature captured when the editor opens.
 - Five parallel read-only agents (explore, reviewer, security, qa, dba) hunted bugs on master@42f9602; every finding was re-measured in the orchestrating session before fixing. Fixed: friend-request accept/decline races (transactional claim + RETURNING, auto-accept pending guard, pair advisory lock on create), password-reset token claimed atomically with the password change (hash first), account-deletion cancel refused after the 72h window, corrupt front memberIds degrading to [] instead of 500 everywhere (safeParseMemberIds), archived members hidden from front POST and notification enrichment, live-front rewrite gated to current friends, history pagination sanitized (NaN/negative no longer reach Postgres), import sanitization + caps + single transaction + archive-preserving round-trip, PluralKit token persisted only after remote validation and sync rate limit applied to apply-runs only, member create/update + custom fields atomic, member delete cleans the active front, push endpoint allowlist (SSRF), personalized GETs dropped s-maxage, notes/account/member-detail removed from persisted SWR cache with admin sign-out clearing it, register caps + unique-violation 409, login dummy bcrypt compare, cron secret compared in constant time, SSE reconnect replay window, and DB-backed session validity in requireAuth/requireSystemId (suspension, deletion, and account-type changes effective immediately).
 - Migration journal repaired forward-only: 0005_solara_db_hardening re-states the manually-applied 0003 hardening idempotently (guarded PK promotion, IF NOT EXISTS indexes, schema_version marker) so fresh databases migrate correctly. Production already has these objects, so no production migration run is required for this change. Verified offline with drizzle-kit check + generate (no schema drift). The orphan 0003 file stays in place as history.
 - Deferred with reasons: a session-version column to revoke JWTs on password change (needs migration + design; suspension/deletion/type are DB-checked now), partial unique indexes for one-active-front and one-pending-request (advisory locks added at writers instead; indexes need a production duplicate check first), admin allowlist-email squatting (needs owner confirmation that allowlisted emails are already registered before refusing those registrations), account-enumeration response uniformity (deliberate UX tradeoffs, rate-limited), deferred PluralKit front-sync ordering across instances (needs a version stamp), and CSRF Origin checks (must not break Android APK origins; SameSite=Lax covers cross-site today).
+
+## 2026-12-15 - Transient friend front changes
+
+Use one replaceable notification per owner and recipient. The app shows a
+five-second toast linking to the profile. Front events (including older rows)
+are excluded from inbox history and unread counts. Cross-instance SSE polling
+uses one read marker per pair, without title, body or member data. The poll
+checks friendship, blocks and visibility before resolving the current names.
+Existing maintenance removes aged read markers. Push queue expiry is one
+minute. The OS controls the lifetime of an already delivered banner.
+
+The profile and friends list use the newest active entry by startedAt and id,
+never a union of stale entries. Refresh on mount, notification and every 30
+seconds while visible. The list wraps names instead of truncating at three.

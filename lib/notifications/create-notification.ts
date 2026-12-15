@@ -10,6 +10,7 @@ import {
 import { decryptPushSubscription } from '@/lib/notifications/tokens';
 import { sendFcmMessages, shouldRevokeFcmToken } from '@/lib/notifications/fcm';
 import { sendPushMessages, shouldRevokePushSubscription } from '@/lib/notifications/web-push';
+import { frontSignalId } from './front-signal';
 import { publishNotification } from '@/lib/notifications/realtime-broker';
 
 export type CreateNotificationInput = {
@@ -28,8 +29,11 @@ export type CreateNotificationInput = {
 
 export async function createNotification(input: CreateNotificationInput) {
   const now = new Date();
-  const [notification] = await db.insert(notifications).values({
-    id: createId(),
+  // Keep only a read, content-free signal for the cross-instance SSE poll.
+  // Its stable key also replaces the previous banner on Android and web.
+  const front = input.type === 'friend_front_changed' && input.actorSystemId;
+  const values = {
+    id: front ? frontSignalId(front, input.recipientSystemId) : createId(),
     recipientSystemId: input.recipientSystemId,
     actorSystemId: input.actorSystemId ?? null,
     type: input.type,
@@ -38,7 +42,15 @@ export async function createNotification(input: CreateNotificationInput) {
     data: input.data ? JSON.stringify(input.data) : null,
     readAt: null,
     createdAt: now,
-  }).returning();
+  };
+  const [stored] = front
+    ? await db.insert(notifications).values({
+        ...values, title: '', body: '', data: null, readAt: now,
+      }).onConflictDoUpdate({
+        target: notifications.id, set: { createdAt: now, readAt: now },
+      }).returning()
+    : await db.insert(notifications).values(values).returning();
+  const notification = front ? { ...stored, title: input.title, body: input.body } : stored;
 
   // 1. Wake any in-app listeners for this recipient immediately. Same process
   //    only, but for the most common case (a single Vercel function handles
@@ -162,17 +174,19 @@ async function deliverPushForNotification(input: {
     const tokenRow = delivery.tokenRow;
     if (!tokenRow) return;
 
-    await db.insert(notificationDeliveries).values({
-      id: createId(),
-      notificationId: input.notificationId,
-      pushTokenId: tokenRow.id,
-      status: delivery.result.success ? 'sent' : 'failed',
-      errorCode: delivery.result.errorCode,
-      attempts: 1,
-      sentAt: delivery.result.success ? now : null,
-      createdAt: now,
-      updatedAt: now,
-    });
+    if (!input.notificationId.startsWith('front:')) {
+      await db.insert(notificationDeliveries).values({
+        id: createId(),
+        notificationId: input.notificationId,
+        pushTokenId: tokenRow.id,
+        status: delivery.result.success ? 'sent' : 'failed',
+        errorCode: delivery.result.errorCode,
+        attempts: 1,
+        sentAt: delivery.result.success ? now : null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
 
     if (!delivery.result.success && delivery.revoke) {
       await db.update(notificationPushTokens)

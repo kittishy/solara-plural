@@ -475,6 +475,7 @@ export async function POST(request: Request) {
     systemId: auth.systemId,
     memberIds: uniqueMemberIds,
     event: 'started',
+    entryId: writeResult.entry.id,
   }).catch((error) => {
     console.error('[notifications] front change notification failed', {
       event: 'friend_front_notification_failed',

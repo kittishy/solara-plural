@@ -1,7 +1,8 @@
 "use client";
 
+import { frontSystemId, acceptFrontEvent } from "@/lib/notifications/front-signal";
 import { useEffect } from "react";
-import { mutate } from "swr";
+import { useSWRConfig } from "swr";
 import { swrKeys } from "@/lib/swr";
 import { isCapacitorNative } from "@/lib/notifications/native-push";
 import { shouldOpenSseStream } from "@/lib/notifications/sse-gate";
@@ -34,6 +35,7 @@ export type SolaraNotificationPayload = {
 export const SOLARA_NOTIFICATION_EVENT = "solara:notification";
 
 export function NotificationRuntime() {
+  const { mutate } = useSWRConfig();
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -69,7 +71,9 @@ export function NotificationRuntime() {
       } catch { /* ignore — we'll retry on next load */ }
     })();
 
+    const seenFronts = new Map<string, number>();
     const dispatchNotification = (payload: SolaraNotificationPayload) => {
+      if (frontSystemId(payload.id) && !acceptFrontEvent(seenFronts, payload.id, payload.createdAt)) return;
       window.dispatchEvent(
         new CustomEvent<SolaraNotificationPayload>(SOLARA_NOTIFICATION_EVENT, { detail: payload }),
       );
@@ -102,9 +106,9 @@ export function NotificationRuntime() {
         source = new EventSource("/api/notifications/stream", { withCredentials: true });
 
         source.addEventListener("notification", (event) => {
-          refreshNotifications();
           try {
             const parsed = JSON.parse((event as MessageEvent).data ?? "{}") as SolaraNotificationPayload;
+            if (!frontSystemId(parsed.id)) refreshNotifications();
             if (parsed.id && parsed.title) dispatchNotification(parsed);
           } catch { /* ignore malformed event */ }
         });
@@ -149,10 +153,16 @@ export function NotificationRuntime() {
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    const onNativeNotification = () => {
-      if (isCapacitorNative()) refreshNotifications();
+    const refreshFront = (systemId: string) => {
+      void mutate(swrKeys.friends);
+      void mutate(`/api/friends/${systemId}`);
     };
-    window.addEventListener(SOLARA_NOTIFICATION_EVENT, onNativeNotification);
+    const onNotification = (event: Event) => {
+      const owner = frontSystemId((event as CustomEvent<SolaraNotificationPayload>).detail?.id);
+      if (owner) refreshFront(owner);
+      else if (isCapacitorNative()) refreshNotifications();
+    };
+    window.addEventListener(SOLARA_NOTIFICATION_EVENT, onNotification);
 
     // --- React to permission changes without waiting for a tab switch ---
     // Chromium fires this when the user grants/revokes notifications while
@@ -180,7 +190,9 @@ export function NotificationRuntime() {
     if (navigator.serviceWorker) {
       const onMessage = (event: MessageEvent) => {
         if (event.data?.type === "solara-push") {
-          refreshNotifications();
+          const owner = frontSystemId(event.data.notificationId);
+          if (owner) refreshFront(owner);
+          else refreshNotifications();
         }
       };
       navigator.serviceWorker.addEventListener("message", onMessage);
@@ -192,11 +204,11 @@ export function NotificationRuntime() {
       if (retryTimer) window.clearTimeout(retryTimer);
       closeSource();
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener(SOLARA_NOTIFICATION_EVENT, onNativeNotification);
+      window.removeEventListener(SOLARA_NOTIFICATION_EVENT, onNotification);
       if (permissionStatus) permissionStatus.removeEventListener("change", onPermissionChange);
       if (removeSwListener) removeSwListener();
     };
-  }, []);
+  }, [mutate]);
 
   return null;
 }
