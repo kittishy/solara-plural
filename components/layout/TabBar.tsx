@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
-import { useLinkStatus } from "next/link";
+import { startTransition, useId, useOptimistic, useState } from "react";
+import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { usePathname } from "next/navigation";
 import {
@@ -28,18 +28,6 @@ function getCurrentRoute(pathname: string, href: string) {
 }
 
 const tabClass = "solara-tab relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-xs font-bold solara-pressable md:flex-row md:gap-2 md:text-sm";
-
-// Keep the current page visible while Next resolves the destination.
-// Link status resets on completion and on superseded navigations.
-function TabFeedback() {
-  const { pending } = useLinkStatus();
-  return pending ? (
-    <span
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 rounded-full bg-ios-blue/10 ring-1 ring-inset ring-ios-blue/40 motion-safe:animate-pulse"
-    />
-  ) : null;
-}
 
 export function TabBar() {
   const pathname = stripLanguageFromPathname(usePathname() ?? "/");
@@ -71,8 +59,23 @@ export function TabBar() {
     ? t("nav.unreadNotifications", { n: new Intl.NumberFormat(language).format(unreadCount) })
     : null;
 
-  const isMoreActive = sheetOpen || moreItems.some(({ href }) => getCurrentRoute(pathname, href));
-  const selected = isMoreActive ? tabs.length : tabs.findIndex(({ href }) => getCurrentRoute(pathname, href));
+  const router = useLocalizedRouter();
+  const onMoreRoute = moreItems.some(({ href }) => getCurrentRoute(pathname, href));
+  const routeIndex = onMoreRoute ? tabs.length : tabs.findIndex(({ href }) => getCurrentRoute(pathname, href));
+  const [target, selectTab] = useOptimistic(routeIndex);
+  const selected = sheetOpen ? tabs.length : target;
+  const isMoreActive = selected === tabs.length;
+
+  // Paint the selection immediately. React reconciles it with the actual
+  // route when navigation completes, fails or is superseded.
+  function navigate(href: string, index: number) {
+    setSheetOpen(false);
+    startTransition(() => {
+      selectTab(index);
+      router.push(href);
+    });
+  }
+
   const isMemberEditor =
     pathname === "/members/new" || /^\/members\/[^/]+\/edit$/.test(pathname);
 
@@ -105,11 +108,14 @@ export function TabBar() {
                 key={href}
                 href={href}
                 prefetch
+                onNavigate={(event) => {
+                  event.preventDefault();
+                  navigate(href, index);
+                }}
                 aria-current={current}
                 onPointerDown={() => { if (!current) selection(); }}
                 className={cn(tabClass, selected === index ? "text-ios-blue" : "text-muted-foreground")}
               >
-                <TabFeedback />
                 <Icon
                   aria-hidden="true"
                   size={23}
@@ -161,7 +167,10 @@ export function TabBar() {
                 prefetch
                 aria-current={getCurrentRoute(pathname, href)}
                 aria-describedby={showBadge ? notificationBadgeId : undefined}
-                onClick={() => setSheetOpen(false)}
+                onNavigate={(event) => {
+                  event.preventDefault();
+                  navigate(href, tabs.length);
+                }}
                 className="solara-row rounded-ios-xl border border-border/50 bg-[var(--ios-bg-secondary)]/75 p-4 flex flex-col items-center gap-2.5 ios-press active:scale-95 ios-transition"
               >
                 <div className="relative" aria-hidden="true">
