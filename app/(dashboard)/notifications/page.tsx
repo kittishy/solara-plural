@@ -1,5 +1,7 @@
 "use client";
 
+import { TabPage } from "@/components/layout/TabPage";
+
 import useSWR from "swr";
 import { useState } from "react";
 import { Bell, Check, CheckCheck, Settings } from "lucide-react";
@@ -101,7 +103,7 @@ export default function NotificationsPage() {
   const unreadCount = data?.unreadCount ?? 0;
 
   return (
-    <div className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4">
+    <TabPage busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4">
       <div className="flex items-end justify-between gap-3 px-4 pt-14 pb-4">
         <LargeTitle className="px-0">{t("notifications.title")}</LargeTitle>
         <LocalizedLink
@@ -193,6 +195,6 @@ export default function NotificationsPage() {
           )}
         </GlassCard>
       </div>
-    </div>
+    </TabPage>
   );
 }
