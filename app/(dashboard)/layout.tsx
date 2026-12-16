@@ -1,3 +1,4 @@
+import { MemberThemeRuntime } from "@/components/providers/MemberThemeRuntime";
 import { redirect } from "next/navigation";
 import { TabBar } from "@/components/layout/TabBar";
 import { TabPositionProvider } from "@/components/navigation/TabPositions";
@@ -13,7 +14,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  await requireSystemId();
+  const systemId = await requireSystemId();
 
   // While maintenance mode is on, only admins keep access to the main app;
   // everyone else is parked on the maintenance screen.
@@ -24,6 +25,7 @@ export default async function DashboardLayout({
 
   return (
     <div className="solara-canvas min-h-[100dvh] bg-[var(--ios-bg)]">
+      <MemberThemeRuntime systemId={systemId} />
       <TabPositionProvider>
         <main className="pb-[calc(env(safe-area-inset-bottom,0px)+128px)]">{children}</main>
       </TabPositionProvider>

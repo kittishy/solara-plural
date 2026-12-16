@@ -1,3 +1,4 @@
+import { isShareActive } from '@/lib/friend-visibility';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
@@ -101,7 +102,7 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
 
   const [visibleShares, memberRows] = await Promise.all([
     db.query.systemFriendMemberShares.findMany({
-      columns: { memberId: true, visibility: true },
+      columns: { memberId: true, visibility: true, fieldVisibility: true },
       where: and(
         eq(systemFriendMemberShares.ownerSystemId, ownerSystemId),
         eq(systemFriendMemberShares.friendSystemId, recipientSystemId),
@@ -120,7 +121,7 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
   ]);
 
   const visibleMemberIds = new Set(
-    visibleShares.filter((share) => share.visibility !== 'hidden').map((share) => share.memberId),
+    visibleShares.filter((share) => isShareActive(share)).map((share) => share.memberId),
   );
   const nameById = new Map(memberRows.map((member) => [member.id, member.name]));
   return liveFrontFromParts({ ownerName, activeEntryMemberIds: memberIds, visibleMemberIds, nameById });

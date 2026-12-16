@@ -49,6 +49,13 @@
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
+      "name": "Continuidade",
+      "short_name": "Meu dia",
+      "description": "Abrir o resumo do dia e os recados",
+      "url": "/continuity?source=shortcut",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
       "name": "Notifications",
       "short_name": "Notifs",
       "description": "View notifications",

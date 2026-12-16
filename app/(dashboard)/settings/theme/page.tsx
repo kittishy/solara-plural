@@ -1,4 +1,5 @@
 "use client";
+import { MemberThemeSettings } from "@/components/providers/MemberThemeSettings";
 import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { useEffect, useState, useCallback } from "react";
@@ -38,7 +39,7 @@ import {
 type ColorField = keyof SolaraCustomColors;
 
 export default function ThemeSettingsPage() {
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, forcedTheme } = useTheme();
   const { t } = useLanguage();
 
   const COLOR_ROWS: { field: ColorField; label: string }[] = [
@@ -137,7 +138,7 @@ export default function ThemeSettingsPage() {
 
     // Custom colours replace the light/dark palettes entirely; restoring the
     // defaults removes every override so the selected mode takes effect again.
-    if (isCustomTheme(colors)) {
+    if (!forcedTheme && isCustomTheme(colors)) {
       applyCustomTheme(colors);
     } else {
       clearCustomTheme();
@@ -146,7 +147,7 @@ export default function ThemeSettingsPage() {
 
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
-  }, [colors, appearance, wallpaperInput]);
+  }, [colors, appearance, wallpaperInput, forcedTheme]);
 
   const activePickerColor = pickerField ? colors[pickerField] : "#000000";
 
@@ -188,6 +189,8 @@ export default function ThemeSettingsPage() {
             })}
           </div>
         </div>
+
+        <MemberThemeSettings />
 
         {/* B) Custom colors */}
         <div>

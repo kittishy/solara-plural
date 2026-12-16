@@ -11,7 +11,7 @@ import { CAPS, firstCapViolation, tagsCapViolation, isValidAvatarUrl, isValidCol
 
 // GET /api/members — list all members for current system
 export async function GET(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(request);
   if (auth.error) return auth.error;
 
   const url = new URL(request.url);

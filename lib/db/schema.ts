@@ -1,4 +1,5 @@
-import { text, integer, timestamp, pgTable, index, uniqueIndex, primaryKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { text, integer, timestamp, pgTable, pgPolicy, index, uniqueIndex, primaryKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 // Systems
 export const systems = pgTable('systems', {
@@ -385,6 +386,28 @@ export const systemJournal = pgTable('system_journal', {
   systemIdx:  index('idx_system_journal_system_id').on(t.systemId),
   createdIdx: index('idx_system_journal_created_at').on(t.createdAt),
 }));
+
+// Continuity records — private, system-scoped activity/context entries.
+// `extra` is a JSON object string (same text-JSON convention as members.tags).
+export const continuityRecords = pgTable('continuity_records', {
+  id:        text('id').primaryKey(),
+  systemId:  text('system_id').notNull().references(() => systems.id, { onDelete: 'cascade' }),
+  memberId:  text('member_id').references(() => members.id, { onDelete: 'set null' }),
+  kind:      text('kind').notNull(),
+  title:     text('title').notNull(),
+  body:      text('body').notNull().default(''),
+  date:      text('date'),
+  extra:     text('extra').notNull().default('{}'),
+  createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
+}, (t) => ({
+  systemCreatedIdx: index('idx_continuity_records_system_created').on(t.systemId, t.createdAt),
+  systemKindIdx:    index('idx_continuity_records_system_kind').on(t.systemId, t.kind),
+  memberIdx:        index('idx_continuity_records_member_id').on(t.memberId),
+  serverPolicy: pgPolicy('continuity_server', {
+    for: 'all', to: 'solara_app', using: sql`true`, withCheck: sql`true`,
+  }),
+})).enableRLS();
 
 // System Chat Channels — Discord-style channels within a system's chat
 export const systemChatChannels = pgTable('system_chat_channels', {

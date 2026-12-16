@@ -1052,3 +1052,23 @@ Keep one in-memory offset and existing list filters per tab inside the
 dashboard layout. Restore a matching history entry first, then fall back
 to the tab position for that account. Capture only ready screens and wait
 for the destination data before scrolling. No storage or server requests.
+
+## [2026-12-16] D057 — Keep Continuity records private to each system
+
+Migration 0006_continuity_records adds a dedicated table for voluntary entries,
+preferences and member references. The API scopes reads and writes to the
+authenticated system and validates member ownership. References to a member
+do not create a separate access boundary inside that system.
+
+Uncertain front and co-awareness are self-reported diary entries. They do
+not change the active front or infer identity, location or activity. The day
+view can display read-only references to recent front history and non-private
+notes. These references are excluded from the Continuity backup and trash.
+
+A quick note may stay in memory while the page remains open. On reconnect
+the client checks the active session before transmitting the text. The server
+checks the system again and derives the same opaque record ID on retries.
+
+The optional neutral push setting uses a reserved internal record excluded
+from the public record list and mutations. Only delivery payloads are
+redacted. Failed preference lookups default to a generic alert.

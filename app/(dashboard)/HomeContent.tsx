@@ -4,7 +4,7 @@ import { TabPage } from "@/components/layout/TabPage";
 import { useListPosition } from "@/components/navigation/useListPosition";
 
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { ArrowRight, FileText, Layers, Pencil, UserPlus, X } from "lucide-react";
+import { ArrowRight, BookOpen, FileText, Layers, Pencil, UserPlus, X } from "lucide-react";
 import useSWR, { mutate } from "swr";
 import { useState, useEffect, useMemo } from "react";
 import { FrontNotePreview } from "@/components/front/FrontNotePreview";
@@ -395,6 +395,7 @@ export function HomeContent({
 
         <nav aria-label={t("dashboard.quickActions")} className="min-w-0 md:pt-3">
           <h2 className="pb-1 text-headline font-bold md:pb-3">{t("dashboard.quickActions")}</h2>
+          <QuickActionItem icon={BookOpen} label={language === "en" ? "Continuity" : language === "es" ? "Continuidad" : "Continuidade"} href="/continuity" />
           <QuickActionItem icon={Layers} label={t("nav.front")} href="/front" />
           <QuickActionItem icon={FileText} label={t("nav.notes")} href="/notes" />
           <QuickActionItem icon={UserPlus} label={t("members.addMember")} href="/members/new" />

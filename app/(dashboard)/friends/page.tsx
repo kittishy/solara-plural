@@ -4,6 +4,8 @@ import { TabPage } from "@/components/layout/TabPage";
 
 import useSWR, { mutate } from "swr";
 import { useState } from "react";
+import { useShareExpiry } from "@/lib/use-share-expiry";
+import type { FriendSharePresetId, VisibleFriendMember } from "@/lib/friend-visibility";
 import {
   UserPlus,
   Check,
@@ -44,7 +46,7 @@ type SystemSummary = {
   avatarUrl?: string | null;
 };
 
-type FrontMember = { id: string; name: string; avatarUrl?: string | null; color?: string | null };
+type FrontMember = { expiresAt?: string | null; id: string; name: string; avatarUrl?: string | null; color?: string | null };
 
 type FriendsPayload = {
   friends: (SystemSummary & {
@@ -223,7 +225,13 @@ export default function FriendsPage() {
     }
   }
 
-  const friends = data?.friends ?? [];
+  const currentShare = useShareExpiry(data?.friends.flatMap((f) => f.currentFront?.members ?? []) ?? []);
+  const friends = (data?.friends ?? []).map((friend) => ({
+    ...friend,
+    currentFront: friend.currentFront && {
+      ...friend.currentFront, members: friend.currentFront.members.filter(currentShare),
+    },
+  }));
   const incoming = data?.incomingRequests ?? [];
   const outgoing = data?.outgoingRequests ?? [];
   const blockedByMe = data?.blocks?.blockedByMe ?? [];
@@ -564,6 +572,8 @@ type SharingMember = {
 type SharingPayload = {
   friend: { id: string; name: string };
   members: SharingMember[];
+  preview: VisibleFriendMember[];
+  frontIds: string[];
 };
 
 function SharingSheet({
@@ -573,38 +583,37 @@ function SharingSheet({
   friend: { id: string; name: string };
   onClose: () => void;
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { showToast } = useToast();
-  const { data, isLoading } = useSWR<SharingPayload>(
-    `/api/friends/sharing/${friend.id}`,
-    apiFetcher
+  const endpoint = `/api/friends/sharing/${friend.id}`;
+  const { data, error, isLoading, mutate: reload } = useSWR<SharingPayload>(
+    endpoint, apiFetcher, { refreshInterval: 30000, revalidateOnMount: true }
   );
   const [saving, setSaving] = useState(false);
+  const [memberId, setMemberId] = useState("");
+  const [duration, setDuration] = useState("24");
+  const [preset, setPreset] = useState<FriendSharePresetId | null>(null);
+  const active = (data?.members ?? []).filter((m) => !m.isArchived);
+  const currentShare = useShareExpiry(data?.preview ?? []);
+  const preview = (data?.preview ?? []).filter(currentShare);
 
-  const activeMembers = (data?.members ?? []).filter((m) => !m.isArchived);
-  const currentVisibility: "hidden" | "profile" | "full" = (() => {
-    if (activeMembers.length === 0) return "hidden";
-    const visibilities = new Set(activeMembers.map((m) => m.visibility));
-    if (visibilities.size === 1) return activeMembers[0].visibility;
-    return "hidden";
-  })();
-
-  async function setGlobalVisibility(visibility: "hidden" | "profile" | "full") {
+  async function save() {
+    if (!preset || saving) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/friends/sharing/${friend.id}`, {
-        method: "PATCH",
+      const response = await fetch(endpoint, {
+        method: memberId ? "PUT" : "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ visibility }),
+        body: JSON.stringify({
+          preset, memberId: memberId || undefined,
+          durationHours: preset === "private" || !duration ? null : Number(duration),
+        }),
       });
-      if (!res.ok) {
-        showToast(t("common.saveError"));
-        return;
-      }
-      void mutate(`/api/friends/sharing/${friend.id}`);
+      if (!response.ok) throw new Error();
+      await reload();
+      setPreset(null);
       void mutate(swrKeys.friends);
-      onClose();
     } catch {
       showToast(t("common.saveError"));
     } finally {
@@ -612,74 +621,77 @@ function SharingSheet({
     }
   }
 
-  const options: { value: "hidden" | "profile" | "full"; label: string; desc: string; icon: React.ReactNode; activeColor: string }[] = [
-    { value: "hidden", label: t("sharing.hidden"), desc: t("sharing.hiddenDesc"), icon: <EyeOff size={20} />, activeColor: "border-muted-foreground bg-muted/40" },
-    { value: "profile", label: t("sharing.profile"), desc: t("sharing.profileDesc"), icon: <Eye size={20} />, activeColor: "border-ios-green bg-ios-green/10" },
-    { value: "full", label: t("sharing.full"), desc: t("sharing.fullDesc"), icon: <Eye size={20} />, activeColor: "border-ios-blue bg-ios-blue/10" },
-  ];
+  const choices = [
+    ["private", t("sharing.hidden"), t("sharing.hiddenDesc")],
+    ["essential", t("sharing.essential"), t("sharing.essentialDesc")],
+    ["profile", t("sharing.profile"), t("sharing.profileDesc")],
+    ["full", t("sharing.full"), t("sharing.fullDesc")],
+  ] as const;
+  const selectClass = "w-full rounded-ios-lg min-h-12 bg-secondary px-3 text-body text-foreground";
 
   return (
-    <BottomSheet
-      open
-      onClose={onClose}
-      title={t("sharing.title")}
-    >
-      <div className="flex flex-col gap-3">
-        <p className="text-caption-1 text-muted-foreground text-center -mt-1">
-          {t("sharing.subtitle", { name: friend.name })}
-        </p>
-
-        {isLoading ? (
-          <div className="flex flex-col gap-2">
-            {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-16 rounded-ios-lg" />
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {options.map((opt) => {
-              const isActive = currentVisibility === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  onClick={() => setGlobalVisibility(opt.value)}
-                  disabled={saving}
-                  className={cn(
-                    "flex items-center gap-3 px-4 py-3.5 rounded-ios-lg border ios-transition ios-press text-left disabled:opacity-50",
-                    isActive ? opt.activeColor : "border-border/50 bg-secondary/50"
-                  )}
-                >
-                  <span className={cn(
-                    "flex-shrink-0",
-                    isActive
-                      ? opt.value === "hidden" ? "text-foreground" : opt.value === "profile" ? "text-ios-green" : "text-ios-blue"
-                      : "text-muted-foreground"
-                  )}>
-                    {opt.icon}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className={cn(
-                      "text-body font-semibold",
-                      isActive
-                        ? opt.value === "hidden" ? "text-foreground" : opt.value === "profile" ? "text-ios-green" : "text-ios-blue"
-                        : "text-foreground"
-                    )}>
-                      {opt.label}
+    <BottomSheet open onClose={onClose} title={t("sharing.title")}>
+      {isLoading ? <Skeleton className="h-16 rounded-ios-lg" /> : error || !data ? (
+        <Button onClick={() => void reload()}>{t("common.retry")}</Button>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <section aria-live="polite" className="rounded-ios-lg bg-secondary/60 p-3">
+            <h3 className="font-semibold text-body">{t("sharing.preview", { name: friend.name })}</h3>
+            {!preview.length && <p className="text-muted-foreground text-footnote">{t("sharing.empty")}</p>}
+            <ul className="max-h-48 overflow-auto divide-y divide-border/50">
+              {preview.map((m) => (
+                <li key={m.id} className="flex items-start gap-3 py-2 text-footnote">
+                  {m.avatarUrl && <DynamicAvatarImage src={m.avatarUrl} alt="" className="rounded-full w-10 h-10 object-cover" />}
+                  <div className="min-w-0 break-words">
+                    <p className="font-semibold">{m.name} {m.pronouns}
+                      {data.frontIds?.includes(m.id) && <span className="ml-2 text-ios-green">{t("sharing.front")}</span>}
                     </p>
-                    <p className="text-caption-1 text-muted-foreground">{opt.desc}</p>
+                    {m.description && <p>{m.description}</p>}
+                    <p className="text-muted-foreground">{[m.role, ...m.tags, m.color].filter(Boolean).join(" · ")}</p>
+                    {m.expiresAt && <p>{t("sharing.until", { date: new Date(m.expiresAt).toLocaleString(language) })}</p>}
                   </div>
-                  {isActive && (
-                    <Check size={18} className={cn(
-                      "flex-shrink-0",
-                      opt.value === "hidden" ? "text-foreground" : opt.value === "profile" ? "text-ios-green" : "text-ios-blue"
-                    )} />
-                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <fieldset disabled={saving} className="flex flex-col gap-3 min-w-0">
+            <label className="flex flex-col gap-1 text-footnote font-semibold">{t("sharing.scope")}
+              <select className={selectClass} value={memberId} onChange={(e) => { setMemberId(e.target.value); setPreset(null); }}>
+                <option value="">{t("sharing.all")} ({active.length})</option>
+                {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </label>
+            <div className="grid gap-2">
+              {choices.map(([id, label, description]) => (
+                <button key={id} type="button" aria-pressed={preset === id} onClick={() => setPreset(id)}
+                  className={cn("flex items-center gap-3 px-4 py-3 rounded-ios-lg border ios-transition ios-press text-left",
+                    preset === id ? "border-ios-green bg-ios-green/10" : "border-border/50")}>
+                  {id === "private" ? <EyeOff size={19} /> : <Eye size={19} />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-body font-semibold">{label}</span>
+                    <span className="block text-caption-1 text-muted-foreground">{description}</span>
+                  </span>
+                  {preset === id && <Check size={18} />}
                 </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+              ))}
+            </div>
+            {preset !== "private" && (
+              <label className="flex flex-col gap-1 text-footnote font-semibold">{t("sharing.duration")}
+                <select className={selectClass} value={duration} onChange={(e) => setDuration(e.target.value)}>
+                  <option value="1">{t("sharing.hour")}</option>
+                  <option value="24">{t("sharing.day")}</option>
+                  <option value="168">{t("sharing.week")}</option>
+                  <option value="">{t("sharing.permanent")}</option>
+                </select>
+              </label>
+            )}
+            <p className="text-footnote text-muted-foreground">{t("sharing.warning")}</p>
+            <Button disabled={!preset || saving || (!active.length && preset !== "private")} onClick={save}>
+              {t("common.save")}
+            </Button>
+          </fieldset>
+        </div>
+      )}
     </BottomSheet>
   );
 }

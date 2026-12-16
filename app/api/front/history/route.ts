@@ -11,7 +11,7 @@ import { revalidatePath } from 'next/cache';
 
 // GET /api/front/history — front history
 export async function GET(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(request);
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(request.url);

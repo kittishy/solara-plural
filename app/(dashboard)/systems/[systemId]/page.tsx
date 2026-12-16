@@ -3,6 +3,8 @@
 import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
 import { use } from "react";
+import { useShareExpiry } from "@/lib/use-share-expiry";
+import type { VisibleFriendMember } from "@/lib/friend-visibility";
 import useSWR from "swr";
 import { Layers } from "lucide-react";
 import { GlassCard } from "@/components/glass/GlassCard";
@@ -19,13 +21,7 @@ type FriendSystemData = {
   avatarMode?: string;
   avatarEmoji?: string;
   avatarUrl?: string | null;
-  sharedMembers?: {
-    id: string;
-    name: string;
-    pronouns?: string | null;
-    color?: string | null;
-    avatarUrl?: string | null;
-  }[];
+  sharedMembers?: VisibleFriendMember[];
   currentFront?: { members: { id: string; name: string; avatarUrl?: string | null; color?: string | null }[] } | null;
 };
 
@@ -42,7 +38,12 @@ export default function ExternalSystemPage({
     { revalidateOnMount: true, dedupingInterval: 0, keepPreviousData: false, refreshInterval: 30_000 }
   );
 
-  if (error && !data) {
+  const currentShare = useShareExpiry(data?.sharedMembers ?? []);
+  const visible = (data?.sharedMembers ?? []).filter(currentShare);
+  const visibleIds = new Set(visible.map((member) => member.id));
+  const front = (data?.currentFront?.members ?? []).filter((member) => visibleIds.has(member.id));
+
+  if (error) {
     return (
       <TabPage className="px-4 pt-20">
         <ErrorState onRetry={() => mutate()} retrying={isValidating} />
@@ -97,13 +98,13 @@ export default function ExternalSystemPage({
         )}
       </div>
 
-      {data.currentFront && data.currentFront.members.length > 0 && (
+      {front.length > 0 && (
         <div className="px-4 mb-6">
           <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
             {t("front.currentlyFronting")}
           </p>
           <GlassCard padding="none" className="overflow-hidden">
-            {data.currentFront.members.map((m) => (
+            {front.map((m) => (
               <div
                 key={m.id}
                 className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
@@ -137,13 +138,13 @@ export default function ExternalSystemPage({
         </div>
       )}
 
-      {data.sharedMembers && data.sharedMembers.length > 0 && (
+      {visible.length > 0 && (
         <div className="px-4 mb-6">
           <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
             {t("systems.sharedMembers")}
           </p>
           <GlassCard padding="none" className="overflow-hidden">
-            {data.sharedMembers.map((m) => (
+            {visible.map((m) => (
               <div
                 key={m.id}
                 className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
@@ -171,6 +172,10 @@ export default function ExternalSystemPage({
                   <p className="text-body font-semibold text-foreground truncate">
                     {m.name}
                   </p>
+                  {m.description && <p className="text-footnote break-words">{m.description}</p>}
+                  {(m.role || m.tags?.length > 0) && (
+                    <p className="text-footnote text-muted-foreground break-words">{[m.role, ...(m.tags ?? [])].filter(Boolean).join(" · ")}</p>
+                  )}
                   {m.pronouns && (
                     <p className="text-caption-1 text-muted-foreground truncate">
                       {m.pronouns}

@@ -10,6 +10,7 @@ import {
 import { decryptPushSubscription } from '@/lib/notifications/tokens';
 import { sendFcmMessages, shouldRevokeFcmToken } from '@/lib/notifications/fcm';
 import { sendPushMessages, shouldRevokePushSubscription } from '@/lib/notifications/web-push';
+import { deliveryContent } from './push-privacy';
 import { frontSignalId } from './front-signal';
 import { publishNotification } from '@/lib/notifications/realtime-broker';
 
@@ -139,20 +140,15 @@ async function deliverPushForNotification(input: {
     }
   });
 
+  const { notificationId, title, body, url } = await deliveryContent(input.recipientSystemId, input);
   const [webResults, fcmResults] = await Promise.all([
     sendPushMessages(webSendable.map((item) => ({
       subscription: item.subscription,
-      title: input.title,
-      body: input.body,
-      notificationId: input.notificationId,
-      url: input.url,
+      title, body, notificationId, url,
     }))),
     sendFcmMessages(fcmSendable.map((item) => ({
       token: item.token,
-      title: input.title,
-      body: input.body,
-      notificationId: input.notificationId,
-      url: input.url,
+      title, body, notificationId, url,
     }))),
   ]);
 

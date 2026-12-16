@@ -51,11 +51,16 @@ export async function parseJsonRecord(
   return { data: parsed.data };
 }
 
-export async function requireAuth(): Promise<
+export async function requireAuth(request?: Request): Promise<
   { systemId: string; error?: never } | { systemId?: never; error: NextResponse }
 > {
   const systemId = await getSystemId();
   if (!systemId) return { error: err('Unauthorized', 401) };
+
+  // A tab opened under another account must never mix snapshots or save a
+  // pending mutation under the new session. This only constrains the JWT.
+  const expected = request?.headers.get('X-Solara-System');
+  if (expected != null && expected !== systemId) return { error: err('Account changed', 403) };
 
   // The JWT alone is stale state: suspension, deletion, and account-type
   // changes after login must take effect immediately, not at token expiry.

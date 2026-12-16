@@ -1,15 +1,19 @@
+import { visibleFrontMembers } from '@/lib/friend-front';
+import {
+  friendSharePresets, parseFriendSharePreset, parseShareDurationHours, resolveShare,
+  serializeShareFieldVisibility, shareExpiryFromHours, visibleMemberFromShare,
+} from '@/lib/friend-visibility';
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, or } from 'drizzle-orm';
+import { and, desc, eq, or, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/lib/db';
-import { members, systemBlocks, systemFriendMemberShares, systemFriendships, systems } from '@/lib/db/schema';
+import { frontEntries, members, systemBlocks, systemFriendMemberShares, systemFriendships, systems } from '@/lib/db/schema';
 import { err, ok, requireAuth, parseJsonRecord } from '@/lib/api/helpers';
 import {
   canonicalFriendPair,
   defaultFieldVisibilityForLevel,
   parseFriendMemberFieldVisibility,
   parseFriendMemberVisibility,
-  parseStoredFieldVisibilityJson,
 } from '@/lib/friends';
 
 type Params = { params: Promise<{ friendSystemId: string }> };
@@ -70,9 +74,9 @@ export async function GET(_request: Request, { params }: Params) {
   const relationship = await ensureActiveFriendship(auth.systemId, friendSystemId);
   if ('error' in relationship) return relationship.error;
 
-  const [ownedMembers, shareRows] = await Promise.all([
+  const [ownedMembers, shareRows, activeFront] = await Promise.all([
     db.query.members.findMany({
-      columns: { id: true, name: true, isArchived: true },
+      columns: { id: true, name: true, isArchived: true, pronouns: true, description: true, role: true, tags: true, color: true, avatarUrl: true },
       where: eq(members.systemId, auth.systemId),
       orderBy: (member, { asc }) => [asc(member.name)],
     }),
@@ -83,28 +87,57 @@ export async function GET(_request: Request, { params }: Params) {
         eq(systemFriendMemberShares.friendSystemId, friendSystemId),
       ),
     }),
+    db.query.frontEntries.findFirst({
+      columns: { memberIds: true },
+      where: and(eq(frontEntries.systemId, auth.systemId), isNull(frontEntries.endedAt)),
+      orderBy: [desc(frontEntries.startedAt), desc(frontEntries.id)],
+    }),
   ]);
 
   const shareByMemberId = new Map(shareRows.map((row) => [row.memberId, row]));
 
+  const now = new Date();
+  const preview = ownedMembers.flatMap((member) => {
+    const visible = visibleMemberFromShare(member, shareByMemberId.get(member.id), now);
+    return visible ? [visible] : [];
+  });
   return ok({
     friend: relationship.friend,
-    members: ownedMembers.map((member) => ({
-      id: member.id,
-      name: member.name,
-      isArchived: member.isArchived === 1,
-      visibility: shareByMemberId.get(member.id)?.visibility ?? 'hidden',
-      fieldVisibility: parseStoredFieldVisibilityJson(
-        shareByMemberId.get(member.id)?.fieldVisibility ?? null,
-        (shareByMemberId.get(member.id)?.visibility as 'hidden' | 'profile' | 'full' | undefined) ?? 'hidden',
-      ),
-      updatedAt: shareByMemberId.get(member.id)?.updatedAt ?? null,
-    })),
-  });
+    preview,
+    frontIds: activeFront ? visibleFrontMembers(activeFront.memberIds, preview).map((m) => m.id) : [],
+    members: ownedMembers.map((member) => {
+      const row = shareByMemberId.get(member.id);
+      const resolved = resolveShare(row, now);
+      return {
+        id: member.id,
+        name: member.name,
+        isArchived: member.isArchived === 1,
+        visibility: resolved.effectiveVisibility,
+        fieldVisibility: resolved.fieldVisibility,
+        expiresAt: resolved.expiresAt,
+        updatedAt: row?.updatedAt ?? null,
+      };
+    }),
+  }, 200, { headers: { 'Cache-Control': 'private, no-store' } });
+}
+
+function sharingOptions(body: Record<string, unknown>, individual = false) {
+  const presetId = parseFriendSharePreset(body.preset);
+  if ('preset' in body && !presetId) return null;
+  const preset = presetId && friendSharePresets[presetId];
+  const visibility = preset?.visibility ?? parseFriendMemberVisibility(body.visibility);
+  const duration = parseShareDurationHours(body.durationHours);
+  if (!visibility || !duration.ok || (preset && 'visibility' in body && body.visibility !== visibility)) return null;
+
+  const individualFields = individual ? parseFriendMemberFieldVisibility(body.fieldVisibility) : null;
+  if ('fieldVisibility' in body && (!individualFields || preset)) return null;
+  const fieldVisibility = preset?.fieldVisibility ?? individualFields ?? defaultFieldVisibilityForLevel(visibility);
+  const expiresAt = visibility !== 'hidden' && duration.hours ? shareExpiryFromHours(duration.hours) : null;
+  return { visibility, fieldVisibility, expiresAt, stored: serializeShareFieldVisibility(fieldVisibility, expiresAt) };
 }
 
 // PATCH /api/friends/sharing/[friendSystemId]
-// Body: { visibility: "hidden" | "profile" | "full" }
+// Body: { preset, durationHours? } or legacy { visibility }
 // Sets ALL non-archived members to the given visibility level atomically.
 export async function PATCH(request: Request, { params }: Params) {
   const auth = await requireAuth();
@@ -121,10 +154,9 @@ export async function PATCH(request: Request, { params }: Params) {
   if (parsed.error) return parsed.error;
   const body = parsed.data;
 
-  const visibility = parseFriendMemberVisibility(body.visibility);
-  if (!visibility) {
-    return err('Invalid visibility. Use "hidden", "profile", or "full".', 400);
-  }
+  const options = sharingOptions(body);
+  if (!options) return err('Invalid sharing settings.', 400);
+  const { visibility, stored, expiresAt } = options;
 
   const ownedMembers = await db.query.members.findMany({
     columns: { id: true },
@@ -139,7 +171,6 @@ export async function PATCH(request: Request, { params }: Params) {
         eq(systemFriendMemberShares.friendSystemId, friendSystemId),
       ));
   } else {
-    const fieldVisibility = defaultFieldVisibilityForLevel(visibility);
     const now = new Date();
 
     await db.transaction(async (tx) => {
@@ -159,7 +190,7 @@ export async function PATCH(request: Request, { params }: Params) {
             friendSystemId,
             memberId: member.id,
             visibility,
-            fieldVisibility: JSON.stringify(fieldVisibility),
+            fieldVisibility: stored,
             createdAt: now,
             updatedAt: now,
           })));
@@ -169,7 +200,7 @@ export async function PATCH(request: Request, { params }: Params) {
 
   revalidatePath('/friends');
 
-  return ok({ visibility, count: ownedMembers.length });
+  return ok({ visibility, expiresAt, count: ownedMembers.length });
 }
 
 // PUT /api/friends/sharing/[friendSystemId]
@@ -196,12 +227,9 @@ export async function PUT(request: Request, { params }: Params) {
   const memberId = typeof body.memberId === 'string' ? body.memberId.trim() : '';
   if (!memberId) return err('memberId is required.', 400);
 
-  const visibility = parseFriendMemberVisibility(body.visibility);
-  if (!visibility) {
-    return err('Invalid visibility. Use "hidden", "profile", or "full".', 400);
-  }
-  const parsedFieldVisibility = parseFriendMemberFieldVisibility(body.fieldVisibility);
-  const effectiveFieldVisibility = parsedFieldVisibility ?? defaultFieldVisibilityForLevel(visibility);
+  const options = sharingOptions(body, true);
+  if (!options) return err('Invalid sharing settings.', 400);
+  const { visibility, fieldVisibility, expiresAt, stored } = options;
 
   const ownedMember = await db.query.members.findFirst({
     columns: { id: true, name: true },
@@ -234,7 +262,7 @@ export async function PUT(request: Request, { params }: Params) {
         friendSystemId,
         memberId,
         visibility,
-        fieldVisibility: JSON.stringify(effectiveFieldVisibility),
+        fieldVisibility: stored,
         createdAt: now,
         updatedAt: now,
       })
@@ -246,7 +274,7 @@ export async function PUT(request: Request, { params }: Params) {
         ],
         set: {
           visibility,
-          fieldVisibility: JSON.stringify(effectiveFieldVisibility),
+          fieldVisibility: stored,
           updatedAt: now,
         },
       });
@@ -261,6 +289,7 @@ export async function PUT(request: Request, { params }: Params) {
       name: ownedMember.name,
     },
     visibility,
-    fieldVisibility: effectiveFieldVisibility,
+    fieldVisibility,
+    expiresAt,
   });
 }

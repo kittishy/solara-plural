@@ -61,3 +61,10 @@ describe('requireAuth (DB-backed session validity)', () => {
     expect(res.error?.status).toBe(403);
   });
 });
+
+it('refuses a stale continuity tab after a system switch', async () => {
+  mocks.auth.mockResolvedValue({ user: { id: 'system_b' } });
+  mocks.findSystem.mockResolvedValue({ suspendedAt: null });
+  const res = await requireAuth(new Request('https://solara.local/api/notes', { headers: { 'X-Solara-System': 'system_a' } }));
+  expect(res.error?.status).toBe(403);
+});

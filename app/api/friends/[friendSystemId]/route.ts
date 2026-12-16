@@ -11,22 +11,10 @@ import {
   systems,
 } from '@/lib/db/schema';
 import { err, ok, requireAuth } from '@/lib/api/helpers';
-import {
-  canonicalFriendPair,
-  parseStoredFieldVisibilityJson,
-  type FriendMemberFieldVisibility,
-  type FriendMemberVisibility,
-} from '@/lib/friends';
+import { canonicalFriendPair } from '@/lib/friends';
+import { visibleMemberFromShare } from '@/lib/friend-visibility';
 
 type Params = { params: Promise<{ friendSystemId: string }> };
-
-function visibleField<T>(
-  value: T,
-  fieldVisibility: FriendMemberFieldVisibility,
-  key: keyof FriendMemberFieldVisibility,
-): T | null {
-  return fieldVisibility[key] ? value : null;
-}
 
 // GET /api/friends/[friendSystemId]
 // Returns a friend's public profile, their shared members, and current front.
@@ -73,7 +61,7 @@ export async function GET(_request: Request, { params }: Params) {
       ),
     }),
     db.query.members.findMany({
-      columns: { id: true, name: true, pronouns: true, avatarUrl: true, description: true, color: true, isArchived: true },
+      columns: { id: true, name: true, pronouns: true, avatarUrl: true, description: true, color: true, role: true, tags: true, isArchived: true },
       where: eq(members.systemId, friendSystemId),
       orderBy: (m, { asc }) => [asc(m.name)],
     }),
@@ -85,24 +73,10 @@ export async function GET(_request: Request, { params }: Params) {
   ]);
 
   const shareByMemberId = new Map(shareRows.map((row) => [row.memberId, row]));
-  const sharedMembers: { id: string; name: string; pronouns: string | null; avatarUrl: string | null; color: string | null }[] = [];
-
-  for (const member of friendMembers) {
-    if (member.isArchived === 1) continue;
-    const share = shareByMemberId.get(member.id);
-    if (!share || share.visibility === 'hidden') continue;
-
-    const visibility = share.visibility as FriendMemberVisibility;
-    const fieldVis = parseStoredFieldVisibilityJson(share.fieldVisibility, visibility);
-
-    sharedMembers.push({
-      id: member.id,
-      name: member.name,
-      pronouns: visibleField(member.pronouns, fieldVis, 'pronouns'),
-      avatarUrl: visibleField(member.avatarUrl, fieldVis, 'avatarUrl'),
-      color: visibleField(member.color, fieldVis, 'color'),
-    });
-  }
+  const sharedMembers = friendMembers.flatMap((member) => {
+    const visible = visibleMemberFromShare(member, shareByMemberId.get(member.id));
+    return visible ? [visible] : [];
+  });
 
   let currentFront: { members: { id: string; name: string; avatarUrl: string | null; color: string | null }[] } | null = null;
   if (activeFront) {
@@ -123,7 +97,7 @@ export async function GET(_request: Request, { params }: Params) {
     avatarUrl: friendSystem.avatarUrl,
     sharedMembers,
     currentFront,
-  });
+  }, 200, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 // DELETE /api/friends/[friendSystemId]

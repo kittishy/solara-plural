@@ -43,6 +43,13 @@
       "when": 1797277944113,
       "tag": "0005_solara_db_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797431254680,
+      "tag": "0006_continuity_records",
+      "breakpoints": true
     }
   ]
 }

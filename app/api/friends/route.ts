@@ -1,3 +1,4 @@
+import { visibleMemberFromShare, type VisibleFriendMember } from '@/lib/friend-visibility';
 import { indexLatestFronts, visibleFrontMembers } from '@/lib/friend-front';
 import { createId } from '@paralleldrive/cuid2';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
@@ -17,9 +18,6 @@ import { consumeDurableRateLimit } from '@/lib/rate-limit';
 import {
   canonicalFriendPair,
   normalizeEmail,
-  parseStoredFieldVisibilityJson,
-  type FriendMemberFieldVisibility,
-  type FriendMemberVisibility,
 } from '@/lib/friends';
 import { createNotification } from '@/lib/notifications/create-notification';
 
@@ -31,24 +29,6 @@ function mapRequestPayload(body: Record<string, unknown>): { email: string; mess
     email,
     message: message.length > 0 ? message : null,
   };
-}
-
-function parseMemberTags(value: string | null): string[] {
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function visibleField<T>(
-  value: T,
-  fieldVisibility: FriendMemberFieldVisibility,
-  key: keyof FriendMemberFieldVisibility,
-): T | null {
-  return fieldVisibility[key] ? value : null;
 }
 
 // GET /api/friends
@@ -177,36 +157,13 @@ export async function GET() {
     : [[], [], []];
 
   const shareByMemberId = new Map(incomingShareRows.map((row) => [row.memberId, row]));
-  const sharedMembersByFriendId = new Map<string, Array<{
-    id: string;
-    name: string;
-    pronouns: string | null;
-    avatarUrl: string | null;
-    description: string | null;
-    color: string | null;
-    role: string | null;
-    tags: string[];
-    visibility: FriendMemberVisibility;
-  }>>();
+  const sharedMembersByFriendId = new Map<string, VisibleFriendMember[]>();
 
   for (const member of sharedMemberRows) {
-    if (member.isArchived === 1) continue;
     const share = shareByMemberId.get(member.id);
-    if (!share || share.visibility === 'hidden') continue;
-
-    const visibility = share.visibility as FriendMemberVisibility;
-    const fieldVisibility = parseStoredFieldVisibilityJson(share.fieldVisibility, visibility);
-    const visibleMember = {
-      id: member.id,
-      name: member.name,
-      pronouns: visibleField(member.pronouns, fieldVisibility, 'pronouns'),
-      avatarUrl: visibleField(member.avatarUrl, fieldVisibility, 'avatarUrl'),
-      description: visibleField(member.description, fieldVisibility, 'description'),
-      color: visibleField(member.color, fieldVisibility, 'color'),
-      role: visibleField(member.role, fieldVisibility, 'role'),
-      tags: fieldVisibility.tags ? parseMemberTags(member.tags) : [],
-      visibility,
-    };
+    if (share?.ownerSystemId !== member.systemId) continue;
+    const visibleMember = visibleMemberFromShare(member, share);
+    if (!visibleMember) continue;
 
     const existing = sharedMembersByFriendId.get(member.systemId) ?? [];
     existing.push(visibleMember);
@@ -343,10 +300,7 @@ export async function GET() {
     200,
     {
       headers: {
-        // Personalized payload: never shared-cacheable (no s-maxage). The
-        // browser may serve the last copy while revalidating in the
-        // background; Vary: Cookie keeps any intermediate cache per-user.
-        'Cache-Control': 'private, max-age=0, stale-while-revalidate=60',
+        'Cache-Control': 'private, no-store',
         'Vary': 'Cookie',
       },
     },

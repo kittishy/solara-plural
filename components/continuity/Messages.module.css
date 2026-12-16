@@ -1,0 +1,50 @@
+.canvas,
+.drawing {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2;
+  background: #faf7ff center/contain no-repeat;
+  border-radius: 12px;
+  margin-bottom: 8px;
+}
+.canvas {
+  touch-action: none;
+  cursor: crosshair;
+}
+.envelope {
+  background: var(--theme-soft);
+  color: var(--theme-deep);
+  border-radius: 16px;
+  overflow: hidden;
+  align-self: start;
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 35%, transparent);
+}
+.envelope summary {
+  list-style: none;
+  display: grid;
+  gap: 3px;
+  padding: 18px 16px;
+  background: linear-gradient(150deg, transparent 70%, #ffffff55 70%);
+  min-height: 114px;
+}
+.envelope summary:focus-visible {
+  outline-offset: -4px;
+}
+.envelope summary strong {
+  font-size: 19px;
+}
+.envelope summary span {
+  font-size: 14px;
+}
+.envelope > div {
+  padding: 16px;
+  border-top: 1px dashed var(--theme-accent);
+}
+button.vote {
+  justify-content: space-between;
+  text-align: left;
+}
+.vote span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

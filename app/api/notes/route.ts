@@ -11,7 +11,7 @@ import { CAPS, firstCapViolation } from '@/lib/api/validate';
 // Bounded like every other list route (members 500, journal 50, history 100).
 // The response stays a plain array so existing clients keep working.
 export async function GET(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(request);
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(request.url);

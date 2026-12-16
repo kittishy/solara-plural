@@ -37,6 +37,29 @@ try {
     // The previous release checks the same marker. Verify this additive
     // migration independently so deploying it also remains rollback-compatible.
     await sql`select pinned_note_id from public.systems limit 0`;
+    await sql`select id, system_id, member_id, kind, title, body, date, extra, created_at, updated_at
+              from public.continuity_records limit 0`;
+    const [protection] = await sql`
+      select c.relrowsecurity
+        and has_table_privilege(current_user, c.oid, 'SELECT')
+        and has_table_privilege(current_user, c.oid, 'INSERT')
+        and has_table_privilege(current_user, c.oid, 'UPDATE')
+        and has_table_privilege(current_user, c.oid, 'DELETE')
+        and (not row_security_active(c.oid) or exists (
+          select 1 from pg_policies p
+          where p.schemaname = 'public' and p.tablename = 'continuity_records'
+            and p.policyname = 'continuity_server' and p.cmd = 'ALL'
+            and p.roles = array['solara_app']::name[]
+            and pg_has_role(current_user, 'solara_app', 'USAGE')
+            and p.qual = 'true' and p.with_check = 'true'
+        ))
+        and not exists (
+          select 1 from pg_roles r where r.rolname in ('anon', 'authenticated')
+            and has_table_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+        ) as safe
+      from pg_class c where c.oid = 'public.continuity_records'::regclass
+    `;
+    if (protection?.safe !== true) throw new Error('Unsafe or inaccessible continuity_records');
     console.log(`[schema-gate] production schema ${actual} confirmed`);
   }
 } catch (error) {

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect } from "react";
+import { useTheme } from "next-themes";
 import {
   readStoredCustomTheme,
   applyCustomTheme,
@@ -10,10 +11,11 @@ import {
 } from "@/lib/theme";
 
 export function ThemeRuntime() {
+  const { forcedTheme } = useTheme();
   useEffect(() => {
     const colors = readStoredCustomTheme();
 
-    if (isCustomTheme(colors)) {
+    if (!forcedTheme && isCustomTheme(colors)) {
       applyCustomTheme(colors);
     } else {
       // No customization: make sure stale inline overrides never linger so
@@ -23,7 +25,7 @@ export function ThemeRuntime() {
 
     const appearance = readStoredSolaraAppearance();
     applySolaraAppearance(appearance);
-  }, []);
+  }, [forcedTheme]);
 
   return null;
 }

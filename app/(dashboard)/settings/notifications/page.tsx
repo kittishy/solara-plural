@@ -2,6 +2,8 @@
 
 import { TabPage } from "@/components/layout/TabPage";
 import { BackLink } from "@/components/navigation/BackLink";
+import useSWR from "swr";
+import { apiFetcher } from "@/lib/swr";
 import { useEffect, useState } from "react";
 import { Bell, BellRing, BellOff } from "lucide-react";
 import { GlassCard, GroupedSection, GroupedRow } from "@/components/glass/GlassCard";
@@ -27,6 +29,59 @@ const errorKeyMap: Record<string, TranslationKey> = {
   subscription_save_failed: "notifications.errors.saveFailed",
   token_save_failed: "notifications.errors.saveFailed",
 };
+
+const privacyPath = "/api/notifications/privacy";
+
+function PushPrivacy() {
+  const { t } = useLanguage();
+  const { data, error, mutate } = useSWR<{ neutral: boolean }>(privacyPath, apiFetcher);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function toggle() {
+    if (saving || !data || error) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      const neutral = !data.neutral;
+      const response = await fetch(privacyPath, {
+        method: "PUT",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ neutral }),
+      });
+      const result = await response.json();
+      if (!response.ok || result?.data?.neutral !== neutral) throw new Error();
+      await mutate({ neutral }, { revalidate: false });
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <GlassCard>
+      <div className="p-4">
+        <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
+          <span className="text-headline font-semibold">{t("notifications.neutralPush")}</span>
+          {data && !error && <input
+            type="checkbox"
+            role="switch"
+            className="h-6 w-6 shrink-0 accent-ios-blue"
+            aria-describedby="neutral-push-hint"
+            checked={data.neutral}
+            disabled={saving}
+            onChange={toggle}
+          />}
+        </label>
+        <p id="neutral-push-hint" className="text-subheadline text-muted-foreground">{t("notifications.neutralPushHint")}</p>
+        {(error || failed) && <p role="alert" className="mt-2 text-subheadline text-ios-red">{t("notifications.neutralPushError")}</p>}
+        {error && <Button variant="secondary" onClick={() => void mutate()}>{t("notifications.neutralPushRetry")}</Button>}
+      </div>
+    </GlassCard>
+  );
+}
 
 export default function NotificationsSettingsPage() {
   const { t } = useLanguage();
@@ -252,6 +307,8 @@ export default function NotificationsSettingsPage() {
             )}
           </div>
         </GlassCard>
+
+        <PushPrivacy />
 
         <div>
           <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">

@@ -1,3 +1,4 @@
+import { isShareActive, parseShareExpiresAt } from '@/lib/friend-visibility';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
@@ -55,14 +56,6 @@ export async function notifyFriendsAboutFrontChange(input: {
   const ownerName = owner?.name ?? 'A friend';
   const memberNameById = new Map(frontMemberRows.map((member) => [member.id, member.name]));
 
-  const visibleByFriend = new Map<string, Set<string>>();
-  for (const share of visibleShares) {
-    if (share.visibility === 'hidden') continue;
-    const set = visibleByFriend.get(share.friendSystemId) ?? new Set<string>();
-    set.add(share.memberId);
-    visibleByFriend.set(share.friendSystemId, set);
-  }
-
   // An older background job may resume after another switch has committed.
   const active = await db.query.frontEntries.findFirst({
     columns: { id: true },
@@ -70,6 +63,15 @@ export async function notifyFriendsAboutFrontChange(input: {
     orderBy: [desc(frontEntries.startedAt), desc(frontEntries.id)],
   });
   if (active?.id !== input.entryId) return;
+
+  const visibleByFriend = new Map<string, Set<string>>();
+  for (const share of visibleShares) {
+    // A delayed OS banner must never carry a name after the share has expired.
+    if (!isShareActive(share)) continue;
+    const set = visibleByFriend.get(share.friendSystemId) ?? new Set<string>();
+    set.add(share.memberId);
+    visibleByFriend.set(share.friendSystemId, set);
+  }
 
   await Promise.all(friendIds.map(async (friendSystemId) => {
     const visibleMemberIds = visibleByFriend.get(friendSystemId) ?? new Set<string>();
@@ -81,13 +83,17 @@ export async function notifyFriendsAboutFrontChange(input: {
       nameById: memberNameById,
     }));
 
+    const temporaryName = visibleShares.some((share) =>
+      share.friendSystemId === friendSystemId && visibleMemberIds.has(share.memberId)
+      && input.memberIds.includes(share.memberId) && parseShareExpiresAt(share.fieldVisibility)
+    );
     await createNotification({
       recipientSystemId: friendSystemId,
       actorSystemId: input.systemId,
       type: 'friend_front_changed',
       title,
       body,
-      push: { url: `/systems/${input.systemId}` },
+      push: { url: `/systems/${input.systemId}`, ...(temporaryName ? { body: 'Their front changed.' } : {}) },
     });
   }));
 }
