@@ -1,4 +1,6 @@
 "use client";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { panelCopy, panelLabels, type PanelKey } from "./WorldsCopy";
 
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { useState } from "react";
@@ -29,23 +31,23 @@ import c from "./Worlds.module.css";
 
 type Kind = w.WorldKind;
 type Records = ReturnType<typeof useRecords>;
-const labels: Record<Kind, string> = {
-  relationship: "Constelação",
-  profile: "Perfis",
-  garden: "Jardim",
-  space: "Espaços",
-  memory: "Memórias",
-  capsule: "Cápsulas",
-  year: "Nosso ano",
+const labels: Record<Kind, PanelKey> = {
+  relationship: "constellation",
+  profile: "profiles",
+  garden: "garden",
+  space: "spaces",
+  memory: "memories",
+  capsule: "capsules",
+  year: "ourYear",
 };
-const add: Record<Kind, string> = {
-  relationship: "Criar laço",
-  profile: "Criar perfil",
-  garden: "Plantar",
-  space: "Criar espaço",
-  memory: "Guardar",
-  capsule: "Escrever",
-  year: "Registrar",
+const add: Record<Kind, PanelKey> = {
+  relationship: "makeBond",
+  profile: "makeProfile",
+  garden: "plantAction",
+  space: "makeSpace",
+  memory: "keep",
+  capsule: "write",
+  year: "record",
 };
 const icons: Record<Kind, LucideIcon> = {
   relationship: Orbit,
@@ -56,19 +58,14 @@ const icons: Record<Kind, LucideIcon> = {
   capsule: Hourglass,
   year: Stars,
 };
-const hints: Record<Kind, string> = {
-  relationship:
-    "Toque em uma estrela para conhecer o espaço de um membro. Crie laços para ligar as estrelas.",
-  profile:
-    "Monte uma página com seus interesses, formas de se comunicar e história.",
-  garden:
-    "Plante uma flor com uma mensagem. O jardim fica aqui mesmo quando vocês saem.",
-  space:
-    "Crie um cantinho com sua cor, objetos favoritos e um link para uma música ou imagem.",
-  memory: "Guarde um momento, uma foto ou uma conquista de vocês.",
-  capsule:
-    "A mensagem fica fechada nesta tela até a data escolhida. Os dados continuam acessíveis na conta.",
-  year: "Escolha o que vocês querem lembrar deste ano.",
+const hints: Record<Kind, PanelKey> = {
+  relationship: "constellationHint",
+  profile: "profileHint",
+  garden: "gardenHint",
+  space: "spaceHint",
+  memory: "memoryHint",
+  capsule: "capsuleHint",
+  year: "yearHint",
 };
 function Compose({
   kind,
@@ -83,6 +80,9 @@ function Compose({
   selected: string;
   year: number;
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const item = records.editing;
   const extra = item?.extra ?? {};
   const [member, choose] = useState<string | null>(
@@ -118,17 +118,16 @@ function Compose({
     </label>
   );
   function submit() {
-    if (!data.title.trim()) return "Escolha um título para salvar.";
+    if (!data.title.trim()) return tr("needTitle");
     if (kind === "relationship" && (!other || !member || member === other))
-      return "Escolha dois membros diferentes.";
+      return tr("needPair");
     if (
       kind === "capsule" &&
       (!data.body.trim() || (!item && data.date <= todayIso()))
     )
-      return "Escreva a carta e escolha uma data futura.";
+      return tr("needLetter");
     const link = w.safeExternalHref(data.link);
-    if (data.link.trim() && !link)
-      return "Escolha um link http ou https sem credenciais.";
+    if (data.link.trim() && !link) return tr("needLink");
     const payload = {
       relationship: { members: [member, other] },
       garden: { flower, color },
@@ -156,11 +155,11 @@ function Compose({
   return (
     <Editor
       records={records}
-      title={(item ? "Editar" : "Novo registro") + " · " + labels[kind]}
+      title={(item ? tr("edit") : tr("newRecord")) + " · " + tr(labels[kind])}
       submit={submit}
     >
       <label>
-        {kind === "relationship" ? "Nome do laço" : "Título"}
+        {kind === "relationship" ? tr("bondName") : tr("title")}
         <input
           value={data.title}
           required
@@ -172,10 +171,10 @@ function Compose({
         <MemberField
           label={
             kind === "relationship"
-              ? "Entre"
+              ? tr("between")
               : kind === "capsule"
-                ? "Para"
-                : "De quem?"
+                ? tr("to")
+                : tr("whose")
           }
           members={members}
           value={member}
@@ -188,7 +187,7 @@ function Compose({
       )}
       {kind === "relationship" && (
         <MemberField
-          label="E"
+          label={tr("and")}
           members={members.filter((m) => m.id !== member)}
           value={other}
           onChange={(id) => setOther(id || "")}
@@ -199,24 +198,24 @@ function Compose({
         <>
           <Blossom flower={flower} color={color} />
           <label>
-            Planta
+            {tr("plant")}
             <select
               value={flower}
               onChange={(e) => pickFlower(w.flowerKind(e.target.value))}
             >
               {w.FLOWER_KINDS.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.label}
+                  {tr(f.label)}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            Cor
+            {tr("color")}
             <select value={color} onChange={(e) => pickColor(e.target.value)}>
               {w.FLOWER_COLORS.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.label}
+                  {tr(f.label)}
                 </option>
               ))}
             </select>
@@ -226,7 +225,7 @@ function Compose({
       {kind === "year" && (
         <>
           <label>
-            Ano
+            {tr("year")}
             <input
               type="number"
               required
@@ -236,24 +235,20 @@ function Compose({
               onChange={(e) => set({ ...data, year: e.target.value })}
             />
           </label>
-          {text("highlights", "Destaques, um por linha")}
+          {text("highlights", tr("highlightsHint"))}
         </>
       )}
       {kind === "profile" && (
         <>
-          {text("interests", "Interesses favoritos")}
-          {text("contact", "Como conversar comigo")}
-          {text(
-            "history",
-            "Minha história e nomes anteriores (opcional)",
-            3000,
-          )}
+          {text("interests", tr("favorites"))}
+          {text("contact", tr("communication"))}
+          {text("history", tr("historyHint"), 3000)}
         </>
       )}
-      {kind === "space" && text("objects", "Objetos e detalhes deste lugar")}
+      {kind === "space" && text("objects", tr("objects"))}
       {(kind === "capsule" || kind === "memory") && (
         <label>
-          {kind === "memory" ? "Data da lembrança" : "Abrir em"}
+          {kind === "memory" ? tr("memoryDate") : tr("openOn")}
           <input
             type="date"
             required
@@ -265,17 +260,17 @@ function Compose({
       {["profile", "memory", "space"].includes(kind) && (
         <>
           <label>
-            Tema
+            {tr("theme")}
             <select value={theme} onChange={(e) => pickTheme(e.target.value)}>
               {w.WORLD_THEMES.map((t) => (
                 <option value={t.id} key={t.id}>
-                  {t.label}
+                  {tr(t.label)}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            Link para foto ou música (opcional)
+            {tr("mediaLink")}
             <input
               type="url"
               maxLength={1800}
@@ -287,19 +282,18 @@ function Compose({
       )}
       {text(
         "body",
-        kind === "capsule" ? "Carta para o futuro" : "Mensagem",
+        kind === "capsule" ? tr("futureLetter") : tr("message"),
         20000,
       )}
-      <small>
-        {kind === "capsule"
-          ? hints.capsule
-          : "Este registro fica visível para todo o sistema."}
-      </small>
+      <small>{kind === "capsule" ? tr(hints.capsule) : tr("shared")}</small>
     </Editor>
   );
 }
 
 export default function Worlds(props: PanelProps) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const [kind, setKind] = useState<Kind>("relationship");
   const [selected, select] = useState("");
   const [year, chooseYear] = useState(new Date().getFullYear());
@@ -328,14 +322,14 @@ export default function Worlds(props: PanelProps) {
       kind === "relationship"
         ? w
             .extraStringArray(extra, "members")
-            .map((id) => w.memberName(members, id))
+            .map((id) => w.memberName(members, id, language))
             .join(" + ")
         : item.memberId
-          ? w.memberName(members, item.memberId)
-          : "Todo o sistema";
+          ? w.memberName(members, item.memberId, language)
+          : tr("everyone");
     const sealed =
       later && w.capsuleState(item, Date.parse(todayIso())) === "sealed";
-    const date = w.formatDateLong(item.date);
+    const date = w.formatDateLong(item.date, language);
     const themed = ["profile", "memory", "space"].includes(kind);
     return (
       <article key={item.id} className={s.card} id={"registro-" + item.id}>
@@ -353,7 +347,7 @@ export default function Worlds(props: PanelProps) {
           <h3>{item.title}</h3>
           {date && (
             <span>
-              {sealed ? "Abrir em " : ""}
+              {sealed ? tr("openOn") + " " : ""}
               {date}
             </span>
           )}
@@ -363,18 +357,18 @@ export default function Worlds(props: PanelProps) {
             {item.body &&
               (later ? (
                 <details>
-                  <summary>Ler carta</summary>
+                  <summary>{tr("readLetter")}</summary>
                   <p>{item.body}</p>
                 </details>
               ) : (
                 <p>{item.body}</p>
               ))}
             {Object.entries({
-              interests: "Interesses",
-              contact: "Como conversar comigo",
-              history: "Minha história",
-              objects: "Neste espaço",
-              highlights: "Destaques",
+              interests: tr("interests"),
+              contact: tr("communication"),
+              history: tr("myHistory"),
+              objects: tr("inSpace"),
+              highlights: tr("highlights"),
             }).map(
               ([key, label]) =>
                 w.extraString(extra, key) && (
@@ -386,7 +380,7 @@ export default function Worlds(props: PanelProps) {
             )}
             {href && (
               <a href={href} target="_blank" rel="noopener noreferrer">
-                Abrir {w.linkHostname(href)}
+                {tr("open")} {w.linkHostname(href)}
               </a>
             )}
           </>
@@ -397,12 +391,12 @@ export default function Worlds(props: PanelProps) {
   }
   return (
     <Section
-      title="Mundos"
-      subtitle="Histórias, vínculos e lugares de vocês."
+      title={tr("worlds")}
+      subtitle={tr("worldsSub")}
       icon={Sparkles}
       kind={kind}
-      options={labels}
-      add={add[kind]}
+      options={panelLabels(labels, language)}
+      add={tr(add[kind])}
       unavailable={
         (kind === "relationship" && members.length < 2) ||
         (kind === "profile" && !members.length)
@@ -426,11 +420,11 @@ export default function Worlds(props: PanelProps) {
         <div className={s.row}>
           <div className={s.picker}>
             <select
-              aria-label="Filtrar perfis"
+              aria-label={tr("filterProfiles")}
               value={selected}
               onChange={(e) => select(e.target.value)}
             >
-              <option value="">Todos os perfis</option>
+              <option value="">{tr("allProfiles")}</option>
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
@@ -440,7 +434,7 @@ export default function Worlds(props: PanelProps) {
           </div>
           {selected && (
             <Link href={"/members/" + encodeURIComponent(selected)}>
-              Ver membro
+              {tr("viewMember")}
             </Link>
           )}
         </div>
@@ -448,7 +442,7 @@ export default function Worlds(props: PanelProps) {
       {summary && (
         <div className={s.card}>
           <label>
-            Ano
+            {tr("year")}
             <select
               value={year}
               onChange={(e) => chooseYear(Number(e.target.value))}
@@ -460,11 +454,11 @@ export default function Worlds(props: PanelProps) {
           </label>
           {summary.moments.length > 0 && (
             <>
-              <h3>Nosso ano em lembranças</h3>
+              <h3>{tr("yearMemories")}</h3>
               <ul>
                 {summary.moments.map((m) => (
                   <li key={m.id}>
-                    {w.KIND_LABELS[m.kind]} · {m.title}
+                    {tr(w.KIND_LABELS[m.kind])} · {m.title}
                   </li>
                 ))}
               </ul>
@@ -473,22 +467,18 @@ export default function Worlds(props: PanelProps) {
         </div>
       )}
       {items.length || kind === "garden" || kind === "relationship" ? (
-        <p className={s.muted}>{hints[kind]}</p>
+        <p className={s.muted}>{tr(hints[kind])}</p>
       ) : (
         <div className={s.empty}>
           <Icon size={32} aria-hidden />
-          <p>{hints[kind]}</p>
+          <p>{tr(hints[kind])}</p>
         </div>
       )}
       {((kind === "relationship" && members.length < 2) ||
         (kind === "profile" && !members.length)) && (
         <div className={s.stack}>
-          <p>
-            {kind === "relationship"
-              ? "São necessários dois membros para criar um laço."
-              : "Adicione um membro para personalizar o perfil."}
-          </p>
-          <Link href="/members/new">Adicionar membro</Link>
+          <p>{kind === "relationship" ? tr("pairHint") : tr("memberHint")}</p>
+          <Link href="/members/new">{tr("addMember")}</Link>
         </div>
       )}
       <div className={s.grid}>{items.map(renderItem)}</div>

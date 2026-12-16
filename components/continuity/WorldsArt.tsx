@@ -1,3 +1,5 @@
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { panelCopy } from "./WorldsCopy";
 import { useState } from "react";
 import type { RecordItem } from "./types";
 import * as w from "./Worlds.helpers";
@@ -69,6 +71,9 @@ export function Constellation({
   frontIds: string[];
   select: (id: string) => void;
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   // Keep the touch targets spaced out for larger systems. Move the chosen
   // member's direct connections into view first, ahead of unrelated stars.
   const [focus, setFocus] = useState("");
@@ -101,7 +106,7 @@ export function Constellation({
     <>
       {paged && (
         <label>
-          Ver laços de
+          {tr("viewBonds")}
           <select
             value={center.id}
             onChange={(e) => {
@@ -148,9 +153,7 @@ export function Constellation({
               />
             ))}
           </svg>
-          {map.nodes.length === 0 && (
-            <p>Adicione membros para ver suas estrelas.</p>
-          )}
+          {map.nodes.length === 0 && <p>{tr("starsPrompt")}</p>}
           {map.nodes.map((node) => (
             <button
               key={node.id}
@@ -160,7 +163,7 @@ export function Constellation({
                 top: (node.y / (size * 0.7)) * 100 + "%",
               }}
               onClick={() => select(node.id)}
-              aria-label={"Perfil de " + node.name}
+              aria-label={tr("profileOf") + " " + node.name}
             >
               <svg aria-hidden width="34" height="34" viewBox="0 0 40 40">
                 <circle
@@ -183,16 +186,16 @@ export function Constellation({
       {paged && (
         <div className={c.pager}>
           <button disabled={current === 0} onClick={() => setPage(current - 1)}>
-            Anterior
+            {tr("previous")}
           </button>
           <span aria-live="polite">
-            {current + 1} de {pages}
+            {current + 1} {tr("of")} {pages}
           </span>
           <button
             disabled={current + 1 >= pages}
             onClick={() => setPage(current + 1)}
           >
-            Próxima
+            {tr("next")}
           </button>
         </div>
       )}
@@ -269,6 +272,9 @@ export function Blossom({
   );
 }
 export function Garden({ items }: { items: RecordItem[] }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const plants = items.slice(0, 30);
   const spots = w.plantLayout(plants);
   return (
@@ -278,7 +284,7 @@ export function Garden({ items }: { items: RecordItem[] }) {
         <path d="M0 117Q80 154 200 98T360 114V176H0" fill="#95b77a" />
         <path d="M0 137Q80 110 200 139T360 137V176H0" fill="#7d9f61" />
       </svg>
-      {!plants.length && <p>Um jardim para cultivar juntos</p>}
+      {!plants.length && <p>{tr("gardenTitle")}</p>}
       {spots.map((spot, i) => (
         <a
           key={spot.id}

@@ -14,7 +14,6 @@ import {
 import type { ItemInput, PanelProps } from "./types";
 import {
   CARE_KINDS,
-  CARE_KIND_LABELS,
   SENSORY_TAGS,
   groupByCareKind,
   normalizeComfortUrl,
@@ -27,26 +26,12 @@ import {
 } from "./CareLogic";
 import styles from "./Care.module.css";
 
-const KIND_EMPTY: Record<CareKind, { title: string; description: string }> = {
-  comfort: {
-    title: "Nenhum link de conforto ainda",
-    description: "Playlist, vídeo, som ou página que ajuda a acalmar. Nada abre sozinho.",
-  },
-  phrase: {
-    title: "Nenhuma frase ainda",
-    description: "Frases curtas para mostrar em tela cheia quando falar for difícil.",
-  },
-  orientation: {
-    title: "Sem orientação registrada",
-    description: "Um lembrete gentil de quem está na frente e do que ajuda agora.",
-  },
-  sensory: {
-    title: "Sem preferências sensoriais",
-    description: "Luz, som e toque: o que deixa o momento mais suportável.",
-  },
-};
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { careMessages, sensoryLabel, type CareMessage } from "./CareCopy";
 
 export default function Care({ items, create, update, remove }: PanelProps) {
+  const { language } = useLanguage();
+  const text = (key: CareMessage) => careMessages[key][language];
   const [activeKind, setActiveKind] = React.useState<CareKind>("comfort");
   const [titleDraft, setTitleDraft] = React.useState("");
   const [bodyDraft, setBodyDraft] = React.useState("");
@@ -54,7 +39,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
   const [sensoryDraft, setSensoryDraft] = React.useState<string | null>(null);
   const [tagsDraft, setTagsDraft] = React.useState<string[] | null>(null);
   const [pendingKey, setPendingKey] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<CareMessage | null>(null);
   const [savedKind, setSavedKind] = React.useState<CareKind | null>(null);
   const [confirmId, setConfirmId] = React.useState<string | null>(null);
   const [openPhrase, setOpenPhrase] = React.useState<string | null>(null);
@@ -88,7 +73,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
       await action();
       return true;
     } catch {
-      setError("Não foi possível salvar agora. Seus dados continuam seguros; tente de novo.");
+      setError("saveError");
       return false;
     } finally {
       setPendingKey(null);
@@ -108,12 +93,12 @@ export default function Care({ items, create, update, remove }: PanelProps) {
     event.preventDefault();
     const title = titleDraft.trim();
     if (!title) {
-      setError("Dê um nome curto para esse link.");
+      setError("linkNameError");
       return;
     }
     const link = normalizeComfortUrl(bodyDraft);
     if (!link.ok) {
-      setError(link.reason === "empty" ? "Cole o endereço do link." : "Use apenas links http ou https.");
+      setError(link.reason === "empty" ? "linkMissing" : "linkProtocol");
       return;
     }
     const ok = await run("comfort-create", () => create({ kind: "comfort", title, body: link.url }));
@@ -128,7 +113,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
     event.preventDefault();
     const title = titleDraft.trim();
     if (!title) {
-      setError("Escreva a frase que quer mostrar.");
+      setError("phraseMissing");
       return;
     }
     const ok = await run("phrase-create", () => create({ kind: "phrase", title }));
@@ -150,9 +135,12 @@ export default function Care({ items, create, update, remove }: PanelProps) {
     const existing = kind === "orientation" ? orientationRecord : sensoryRecord;
     const value = kind === "orientation" ? orientationValue : sensoryValue;
     const input: ItemInput = upsertSettingInput(kind, value);
-    if (kind === "sensory") {
-      input.extra = { ...(existing?.extra ?? {}), tags: selectedTags };
-    }
+    if (existing) input.title = existing.title;
+    input.extra = {
+      ...existing?.extra,
+      ...(!existing ? { generatedTitle: kind } : {}),
+      ...(kind === "sensory" ? { tags: selectedTags } : {}),
+    };
     const ok = await run(`setting-${kind}`, () =>
       existing ? update(existing.id, input) : create(input)
     );
@@ -173,17 +161,17 @@ export default function Care({ items, create, update, remove }: PanelProps) {
           onClick={() => void handleRemove(id)}
           disabled={pendingKey === `remove-${id}`}
         >
-          Remover
+          {text("remove")}
         </button>
         <button type="button" className={styles.quietButton} onClick={() => setConfirmId(null)}>
-          Cancelar
+          {text("cancel")}
         </button>
       </span>
     ) : (
       <button
         type="button"
         className={styles.iconButton}
-        aria-label={`Remover ${label}`}
+        aria-label={`${text("remove")} ${label}`}
         onClick={() => setConfirmId(id)}
       >
         <Trash2 size={18} aria-hidden />
@@ -198,15 +186,15 @@ export default function Care({ items, create, update, remove }: PanelProps) {
         </span>
         <div>
           <h1 id="care-title" className={styles.title}>
-            Cuidado
+            {text("title")}
           </h1>
           <p className={styles.subtitle}>
-            Conforto, frases e ajustes sensoriais. Nada carrega ou abre sozinho.
+            {text("subtitle")}
           </p>
         </div>
       </header>
 
-      <div className={styles.tabs} role="tablist" aria-label="Categorias de cuidado">
+      <div className={styles.tabs} role="tablist" aria-label={text("categories")}>
         {CARE_KINDS.map((kind) => (
           <button
             key={kind}
@@ -218,19 +206,19 @@ export default function Care({ items, create, update, remove }: PanelProps) {
             className={styles.tab}
             onClick={() => switchKind(kind)}
           >
-            {CARE_KIND_LABELS[kind]}
+            {text(kind)}
           </button>
         ))}
       </div>
 
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          {text(error)}
         </p>
       )}
       {savedKind && !error && (
         <p className={styles.status} role="status">
-          <Check size={15} aria-hidden /> Salvo neste sistema.
+          <Check size={15} aria-hidden /> {text("saved")}
         </p>
       )}
 
@@ -244,8 +232,8 @@ export default function Care({ items, create, update, remove }: PanelProps) {
           <>
             {grouped.comfort.length === 0 ? (
               <div className={styles.empty}>
-                <p className={styles.emptyTitle}>{KIND_EMPTY.comfort.title}</p>
-                <p className={styles.emptyText}>{KIND_EMPTY.comfort.description}</p>
+                <p className={styles.emptyTitle}>{text("emptyComfort")}</p>
+                <p className={styles.emptyText}>{text("emptyComfortHint")}</p>
               </div>
             ) : (
               <ul className={styles.list}>
@@ -265,7 +253,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
                         </a>
                       ) : (
                         <span className={styles.linkText}>
-                          {item.title} · link inválido
+                          {item.title} · {text("invalidLink")}
                         </span>
                       )}
                       {renderRemoveAction(item.id, item.title)}
@@ -277,7 +265,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
 
             <form className={styles.form} onSubmit={(event) => void handleAddComfort(event)}>
               <label className={styles.label} htmlFor="care-comfort-title">
-                Nome do link
+                {text("linkName")}
               </label>
               <input
                 id="care-comfort-title"
@@ -285,11 +273,11 @@ export default function Care({ items, create, update, remove }: PanelProps) {
                 value={titleDraft}
                 maxLength={120}
                 onChange={(event) => setTitleDraft(event.target.value)}
-                placeholder="Playlist calma"
+                placeholder={text("linkExample")}
                 autoComplete="off"
               />
               <label className={styles.label} htmlFor="care-comfort-url">
-                Endereço
+                {text("linkUrl")}
               </label>
               <input
                 id="care-comfort-url"
@@ -307,7 +295,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
                 className={styles.primaryButton}
                 disabled={pendingKey === "comfort-create"}
               >
-                <Plus size={18} aria-hidden /> Adicionar link
+                <Plus size={18} aria-hidden /> {text("addLink")}
               </button>
             </form>
           </>
@@ -318,8 +306,8 @@ export default function Care({ items, create, update, remove }: PanelProps) {
             {phrases.length === 0 ? (
               <div className={styles.empty}>
                 <MessageCircle size={24} aria-hidden className={styles.emptyIcon} />
-                <p className={styles.emptyTitle}>{KIND_EMPTY.phrase.title}</p>
-                <p className={styles.emptyText}>{KIND_EMPTY.phrase.description}</p>
+                <p className={styles.emptyTitle}>{text("emptyPhrase")}</p>
+                <p className={styles.emptyText}>{text("emptyPhraseHint")}</p>
               </div>
             ) : (
               <ul className={styles.phraseList}>
@@ -340,7 +328,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
 
             <form className={styles.form} onSubmit={(event) => void handleAddPhrase(event)}>
               <label className={styles.label} htmlFor="care-phrase-title">
-                Nova frase
+                {text("newPhrase")}
               </label>
               <input
                 id="care-phrase-title"
@@ -348,7 +336,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
                 value={titleDraft}
                 maxLength={160}
                 onChange={(event) => setTitleDraft(event.target.value)}
-                placeholder="Estou aqui. Sem pressa."
+                placeholder={text("phraseExample")}
                 autoComplete="off"
               />
               <button
@@ -356,7 +344,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
                 className={styles.primaryButton}
                 disabled={pendingKey === "phrase-create"}
               >
-                <Plus size={18} aria-hidden /> Adicionar frase
+                <Plus size={18} aria-hidden /> {text("addPhrase")}
               </button>
             </form>
           </>
@@ -365,10 +353,10 @@ export default function Care({ items, create, update, remove }: PanelProps) {
         {activeKind === "orientation" && (
           <div className={styles.form}>
             <label className={styles.label} htmlFor="care-orientation">
-              Orientação de agora
+              {text("orientationLabel")}
             </label>
             <p className={styles.hint}>
-              Um lembrete curto sobre quem está na frente e o que ajuda neste momento.
+              {text("orientationHint")}
             </p>
             <textarea
               id="care-orientation"
@@ -376,7 +364,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
               value={orientationValue}
               maxLength={600}
               onChange={(event) => setOrientationDraft(event.target.value)}
-              placeholder="Ex.: Agora é a Ana. Podem falar devagar."
+              placeholder={text("orientationExample")}
             />
             <button
               type="button"
@@ -384,34 +372,34 @@ export default function Care({ items, create, update, remove }: PanelProps) {
               onClick={() => void handleSaveSetting("orientation")}
               disabled={pendingKey === "setting-orientation"}
             >
-              Salvar orientação
+              {text("saveOrientation")}
             </button>
           </div>
         )}
 
         {activeKind === "sensory" && (
           <div className={styles.form}>
-            <p className={styles.label}>O que ajuda agora</p>
-            <p className={styles.hint}>Toque para marcar. Vale como lembrete, não como regra.</p>
+            <p className={styles.label}>{text("sensoryLabel")}</p>
+            <p className={styles.hint}>{text("sensoryHint")}</p>
             <div className={styles.tags}>
               {tagOptions.map((tag) => {
                 const selected = selectedTags.includes(tag);
                 return (
                   <button
-                    key={tag}
+                    key={sensoryLabel(tag, language)}
                     type="button"
                     className={selected ? `${styles.tag} ${styles.tagSelected}` : styles.tag}
                     aria-pressed={selected}
                     onClick={() => setTagsDraft(toggleTag(selectedTags, tag))}
                   >
                     {selected && <Check size={15} aria-hidden />}
-                    {tag}
+                    {sensoryLabel(tag, language)}
                   </button>
                 );
               })}
             </div>
             <label className={styles.label} htmlFor="care-sensory-note">
-              Observação sensorial (opcional)
+              {text("sensoryNote")}
             </label>
             <textarea
               id="care-sensory-note"
@@ -419,7 +407,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
               value={sensoryValue}
               maxLength={600}
               onChange={(event) => setSensoryDraft(event.target.value)}
-              placeholder="Ex.: luz indireta, sem música alta."
+              placeholder={text("sensoryExample")}
             />
             <button
               type="button"
@@ -427,18 +415,18 @@ export default function Care({ items, create, update, remove }: PanelProps) {
               onClick={() => void handleSaveSetting("sensory")}
               disabled={pendingKey === "setting-sensory"}
             >
-              <Sparkles size={18} aria-hidden /> Salvar sensorial
+              <Sparkles size={18} aria-hidden /> {text("saveSensory")}
             </button>
           </div>
         )}
 
         {activeKind !== "comfort" && activeKind !== "phrase" && (
-          <p className={styles.hint}>Visível apenas para o seu sistema.</p>
+          <p className={styles.hint}>{text("private")}</p>
         )}
       </div>
 
       <p className={styles.footer}>
-        Links só abrem quando você toca. Frases ficam em tela cheia até você fechar.
+        {text("footer")}
       </p>
 
       {openPhrase !== null && (
@@ -446,19 +434,19 @@ export default function Care({ items, create, update, remove }: PanelProps) {
           className={styles.phraseOverlay}
           role="dialog"
           aria-modal="true"
-          aria-label="Frase em tela cheia"
+          aria-label={text("fullScreen")}
         >
           <button
             ref={closePhraseRef}
             type="button"
             className={styles.overlayClose}
             onClick={() => setOpenPhrase(null)}
-            aria-label="Fechar frase"
+            aria-label={text("closePhrase")}
           >
             <X size={22} aria-hidden />
           </button>
           <p className={styles.overlayText}>{openPhrase}</p>
-          <p className={styles.overlayHint}>Toque em fechar quando terminar</p>
+          <p className={styles.overlayHint}>{text("closeHint")}</p>
         </div>
       )}
     </section>

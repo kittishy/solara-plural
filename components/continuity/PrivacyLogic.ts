@@ -1,3 +1,4 @@
+import { BackupIssue, privacyMessages, type PrivacyMessage } from "./PrivacyCopy";
 /**
  * PrivacyLogic — pure helpers and WebCrypto primitives behind the Privacy
  * section.
@@ -84,7 +85,7 @@ export interface EncryptedBackup {
   payload: string;
 }
 
-export type ValidationResult = { ok: true } | { ok: false; reason: string };
+export type ValidationResult = { ok: true } | { ok: false; reason: PrivacyMessage };
 
 /* -------------------------------------------------------------------------- */
 /* Preferences                                                                */
@@ -109,7 +110,7 @@ export function buildPreferencesInput(
 ): PreferencesInput {
   return {
     kind: PREFERENCES_KIND,
-    title: "Preferências",
+    title: existing?.title ?? privacyMessages.preferences["pt-BR"],
     body: existing?.body ?? "",
     extra: {
       ...(existing?.extra ?? {}),
@@ -186,14 +187,14 @@ function isBackupDocument(value: unknown): value is BackupDocument {
 }
 
 export function validateBackupDocument(value: unknown): ValidationResult {
-  if (!isRecord(value)) return { ok: false, reason: "O backup não é um objeto válido." };
-  if (value.format !== BACKUP_FORMAT) return { ok: false, reason: "Formato de backup desconhecido." };
-  if (value.version !== BACKUP_VERSION) return { ok: false, reason: "Versão de backup não suportada." };
+  if (!isRecord(value)) return { ok: false, reason: "invalidBackup" };
+  if (value.format !== BACKUP_FORMAT) return { ok: false, reason: "invalidFormat" };
+  if (value.version !== BACKUP_VERSION) return { ok: false, reason: "invalidVersion" };
   if (typeof value.exportedAt !== "string" || Number.isNaN(Date.parse(value.exportedAt))) {
-    return { ok: false, reason: "Data de exportação inválida." };
+    return { ok: false, reason: "invalidDate" };
   }
-  if (!Array.isArray(value.items)) return { ok: false, reason: "Lista de registros ausente." };
-  if (!value.items.every(isBackupItem)) return { ok: false, reason: "Há registros com formato inválido." };
+  if (!Array.isArray(value.items)) return { ok: false, reason: "missingRecords" };
+  if (!value.items.every(isBackupItem)) return { ok: false, reason: "invalidRecords" };
   return { ok: true };
 }
 
@@ -245,7 +246,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
 export function base64ToBytes(input: string): Uint8Array {
   const normalized = input.trim();
   if (!normalized || normalized.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) {
-    throw new Error("Base64 inválido.");
+    throw new BackupIssue("invalidEncoding");
   }
 
   const padding = normalized.endsWith("==") ? 2 : normalized.endsWith("=") ? 1 : 0;
@@ -259,7 +260,7 @@ export function base64ToBytes(input: string): Uint8Array {
       const char = chunk[offset];
       if (!char || char === "=") continue;
       const decoded = BASE64_ALPHABET.indexOf(char);
-      if (decoded < 0) throw new Error("Base64 inválido.");
+      if (decoded < 0) throw new BackupIssue("invalidEncoding");
       values[offset] = decoded;
     }
 
@@ -279,7 +280,7 @@ export function base64ToBytes(input: string): Uint8Array {
 function getSubtle(): SubtleCrypto {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) {
-    throw new Error("Este ambiente não oferece WebCrypto; o backup criptografado não está disponível.");
+    throw new BackupIssue("cryptoUnavailable");
   }
   return subtle;
 }
@@ -287,7 +288,7 @@ function getSubtle(): SubtleCrypto {
 function randomBytes(length: number): Uint8Array {
   const cryptoApi = globalThis.crypto;
   if (!cryptoApi?.getRandomValues) {
-    throw new Error("Este ambiente não oferece geração segura de números aleatórios.");
+    throw new BackupIssue("cryptoUnavailable");
   }
   const bytes = new Uint8Array(length);
   cryptoApi.getRandomValues(bytes);
@@ -320,7 +321,7 @@ async function deriveKey(password: string, salt: Uint8Array, iterations: number)
 
 function assertPassword(password: string): void {
   if (password.length < MIN_PASSWORD_LENGTH) {
-    throw new Error(`A senha precisa ter pelo menos ${MIN_PASSWORD_LENGTH} caracteres.`);
+    throw new BackupIssue("shortPassword", MIN_PASSWORD_LENGTH);
   }
 }
 
@@ -374,11 +375,11 @@ export async function encryptBackup(
 ): Promise<EncryptedBackup> {
   assertPassword(password);
   const validation = validateBackupDocument(document);
-  if (!validation.ok) throw new Error(validation.reason);
+  if (!validation.ok) throw new BackupIssue(validation.reason);
 
   const plaintext = new TextEncoder().encode(JSON.stringify(document));
   if (plaintext.byteLength > MAX_PAYLOAD_BYTES) {
-    throw new Error("O backup é grande demais para ser criptografado neste dispositivo.");
+    throw new BackupIssue("backupLarge");
   }
 
   const salt = randomBytes(SALT_BYTES);
@@ -412,7 +413,7 @@ export async function encryptBackup(
  */
 export async function decryptBackup(envelope: unknown, password: string): Promise<BackupDocument> {
   if (!validateEncryptedBackup(envelope)) {
-    throw new Error("Arquivo de backup inválido ou incompatível.");
+    throw new BackupIssue("invalidEnvelope");
   }
   assertPassword(password);
 
@@ -429,18 +430,18 @@ export async function decryptBackup(envelope: unknown, password: string): Promis
       ciphertext as BufferSource
     );
   } catch {
-    throw new Error("Não foi possível decriptar. Verifique a senha e o arquivo.");
+    throw new BackupIssue("decryptFailed");
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(plaintext));
   } catch {
-    throw new Error("O conteúdo decriptado não é um backup válido.");
+    throw new BackupIssue("invalidContent");
   }
 
   if (!isBackupDocument(parsed)) {
-    throw new Error("O conteúdo decriptado não é um backup válido.");
+    throw new BackupIssue("invalidContent");
   }
 
   return parsed;

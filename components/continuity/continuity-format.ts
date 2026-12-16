@@ -1,37 +1,5 @@
-/**
- * Shared date formatting and validation for the Continuidade feature.
- * Pure functions, no side effects, pt-BR locale.
- */
-
-const PT_MONTHS_SHORT = [
-  "jan",
-  "fev",
-  "mar",
-  "abr",
-  "mai",
-  "jun",
-  "jul",
-  "ago",
-  "set",
-  "out",
-  "nov",
-  "dez",
-];
-
-const PT_MONTHS_LONG = [
-  "janeiro",
-  "fevereiro",
-  "março",
-  "abril",
-  "maio",
-  "junho",
-  "julho",
-  "agosto",
-  "setembro",
-  "outubro",
-  "novembro",
-  "dezembro",
-];
+import type { Language } from "@/lib/i18n";
+import { panelCopy } from "./WorldsCopy";
 
 /**
  * Checks if a string is a valid ISO date (YYYY-MM-DD) representing a real calendar date.
@@ -73,43 +41,48 @@ export function normalizeIsoDate(
   return isIsoDate(trimmed) ? trimmed : null;
 }
 
-/**
- * Formats an ISO date as "DD MMM" in pt-BR (e.g., "12 mar").
- * Returns null for invalid or null dates.
- */
-export function formatShortDate(value: string | null): string | null {
-  const norm = normalizeIsoDate(value);
-  if (!norm) return null;
-  const day = Number(norm.slice(8, 10));
-  const month = Number(norm.slice(5, 7)) - 1;
-  return `${day} ${PT_MONTHS_SHORT[month]}`;
+/** ISO calendar dates never shift with the device time zone. */
+export function formatShortDate(
+  value: string | null,
+  language: Language = "pt-BR",
+) {
+  const date = normalizeIsoDate(value);
+  if (!date) return null;
+  const parts = new Intl.DateTimeFormat(language, {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).formatToParts(new Date(date));
+  return parts
+    .filter((p) => p.type === "day" || p.type === "month")
+    .map((p) => p.value.replace(/\.$/, ""))
+    .join(" ");
 }
-
-/**
- * Formats an ISO date as "DD de MMMM de YYYY" in pt-BR (e.g., "12 de março de 2026").
- * Returns null for invalid or null dates.
- */
-export function formatLongDate(value: string | null): string | null {
-  const norm = normalizeIsoDate(value);
-  if (!norm) return null;
-  const day = Number(norm.slice(8, 10));
-  const month = Number(norm.slice(5, 7)) - 1;
-  const year = norm.slice(0, 4);
-  return `${day} de ${PT_MONTHS_LONG[month]} de ${year}`;
+export function formatLongDate(
+  value: string | null,
+  language: Language = "pt-BR",
+) {
+  const date = normalizeIsoDate(value);
+  return date
+    ? new Intl.DateTimeFormat(language, {
+        dateStyle: "long",
+        timeZone: "UTC",
+      }).format(new Date(date))
+    : null;
 }
+export function dayLabel(
+  target: string,
+  reference: string,
+  language: Language = "pt-BR",
+): string {
+  const tr = panelCopy(language);
 
-/**
- * Returns a friendly day label relative to a reference date (both ISO strings).
- * "Hoje", "Amanhã", "Ontem", or short date for other days.
- * If the reference date is invalid, falls back to short date of the target.
- */
-export function dayLabel(target: string, reference: string): string {
   const ref = normalizeIsoDate(reference);
   const tgt = normalizeIsoDate(target);
   if (!tgt) return "";
-  if (!ref) return formatShortDate(tgt) ?? "";
+  if (!ref) return formatShortDate(tgt, language) ?? "";
 
-  if (tgt === ref) return "Hoje";
+  if (tgt === ref) return tr("today");
 
   const [refY, refM, refD] = ref.split("-").map(Number);
   const [tgtY, tgtM, tgtD] = tgt.split("-").map(Number);
@@ -119,10 +92,10 @@ export function dayLabel(target: string, reference: string): string {
 
   const diff = Math.round((tgtDate.getTime() - refDate.getTime()) / 86400000);
 
-  if (diff === 1) return "Amanhã";
-  if (diff === -1) return "Ontem";
+  if (diff === 1) return tr("tomorrow");
+  if (diff === -1) return tr("yesterday");
 
-  return formatShortDate(tgt) ?? "";
+  return formatShortDate(tgt, language) ?? "";
 }
 
 /**

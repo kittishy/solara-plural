@@ -260,6 +260,7 @@ export const translations = {
       noCurrentFront: 'No one is listed as fronting right now.',
       startFront: 'Start front',
       quickActions: 'Quick actions',
+      continuity: 'Continuity',
       addMember: 'Add member',
       startFrontSession: 'Start front session',
       writeNote: 'Write note',
@@ -571,6 +572,7 @@ export const translations = {
     notifications: {
       title: 'Notifications',
       pushEnabled: 'Push enabled',
+      neutralPushBody: 'You have a new update.',
       neutralPush: 'Hide push details',
       neutralPushHint: 'For every device on this account, show only a generic alert. Open the app for details.',
       neutralPushError: 'Could not read or save the notification setting.',
@@ -905,6 +907,7 @@ export const translations = {
       noCurrentFront: 'Ninguém está registrado no front agora.',
       startFront: 'Iniciar front',
       quickActions: 'Ações rápidas',
+      continuity: 'Continuidade',
       addMember: 'Adicionar membro',
       startFrontSession: 'Iniciar sessão de front',
       writeNote: 'Escrever nota',
@@ -1216,6 +1219,7 @@ export const translations = {
     notifications: {
       title: 'Notificações',
       pushEnabled: 'Push ativado',
+      neutralPushBody: 'Você tem uma nova atualização.',
       neutralPush: 'Ocultar detalhes no push',
       neutralPushHint: 'Em todos os dispositivos desta conta, mostre apenas um aviso genérico. Abra o app para ver os detalhes.',
       neutralPushError: 'Não foi possível consultar ou salvar a preferência.',
@@ -1550,6 +1554,7 @@ export const translations = {
       noCurrentFront: 'Nadie aparece en front ahora mismo.',
       startFront: 'Iniciar front',
       quickActions: 'Acciones rápidas',
+      continuity: 'Continuidad',
       addMember: 'Añadir miembro',
       startFrontSession: 'Iniciar sesión de front',
       writeNote: 'Escribir nota',
@@ -1861,6 +1866,7 @@ export const translations = {
     notifications: {
       title: 'Notificaciones',
       pushEnabled: 'Push activado',
+      neutralPushBody: 'Tienes una nueva actualización.',
       neutralPush: 'Ocultar detalles en las notificaciones push',
       neutralPushHint: 'En todos los dispositivos de esta cuenta, muestra solo un aviso genérico. Abre la aplicación para ver los detalles.',
       neutralPushError: 'No se pudo consultar o guardar la preferencia.',

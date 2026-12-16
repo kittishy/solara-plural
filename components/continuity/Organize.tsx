@@ -1,4 +1,8 @@
 "use client";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { panelCopy, panelLabels } from "./WorldsCopy";
+
+import { displayTitle } from "./today-i18n";
 import { useState } from "react";
 import {
   BookOpen,
@@ -28,42 +32,14 @@ import s from "./WorldsPanels.module.css";
 
 const labels = h.organizeLabels;
 const prompts = {
-  event: [
-    "Novo evento",
-    "O próximo compromisso",
-    "Anote a data, o horário e quem pode acompanhar.",
-  ],
-  task: [
-    "Nova tarefa",
-    "Por onde começar?",
-    "Anote uma tarefa e mova entre as etapas quando quiser.",
-  ],
-  agreement: [
-    "Novo acordo",
-    "Combinados do sistema",
-    "Escrevam uma decisão e escolham uma data para revê-la.",
-  ],
-  inventory: [
-    "Novo item",
-    "Onde ficou?",
-    "Registre um objeto e o lugar onde foi guardado.",
-  ],
-  wish: [
-    "Novo desejo",
-    "O que vocês gostariam de realizar?",
-    "Guarde um desejo individual ou de todo o sistema.",
-  ],
-  library: [
-    "Adicionar",
-    "Leituras e referências",
-    "Guarde livros, links e guias úteis para o dia a dia.",
-  ],
-  diary: [
-    "Escrever",
-    "Uma página para hoje",
-    "Registre um acontecimento ou como foi o dia.",
-  ],
-};
+  event: ["newEvent", "nextEvent", "eventHint"],
+  task: ["newTask", "taskPrompt", "taskHint"],
+  agreement: ["newAgreement", "agreementPrompt", "agreementHint"],
+  inventory: ["newItem", "itemPrompt", "itemHint"],
+  wish: ["newWish", "wishPrompt", "wishHint"],
+  library: ["add", "references", "libraryHint"],
+  diary: ["write", "pageToday", "diaryHint"],
+} as const;
 const icons = {
   event: CalendarDays,
   task: ClipboardList,
@@ -75,31 +51,34 @@ const icons = {
 };
 
 export default function Organize(props: PanelProps) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const [kind, change] = useState<h.OrganizeKind>("event");
   const records = useRecords(props);
   const entries = props.items.filter((item) => item.kind === kind);
-  const [add, empty, hint] = prompts[kind];
+  const [add, empty, hint] = prompts[kind].map(tr);
   const Icon = icons[kind];
   const today = todayIso();
   const groups = () => {
     if (kind === "task") {
       const grouped = h.groupTasks(entries);
       return h.statuses.map((status) => ({
-        label: h.taskStatusLabel(status),
+        label: h.taskStatusLabel(status, language),
         items: grouped[status],
       }));
     }
     if (kind === "event")
-      return h.groupAgenda(entries, today).map((g) => ({
+      return h.groupAgenda(entries, today, language).map((g) => ({
         ...g,
         label:
           g.date && g.date.slice(0, 4) !== today.slice(0, 4)
-            ? formatLongDate(g.date)
+            ? formatLongDate(g.date, language)
             : g.label,
       }));
     if (kind === "inventory")
       return h
-        .groupInventory(entries)
+        .groupInventory(entries, language)
         .map((g) => ({ label: g.location, items: g.items }));
     return [
       {
@@ -129,45 +108,54 @@ export default function Organize(props: PanelProps) {
       void records.patch(item, updates);
     return (
       <article key={item.id} className={s.card}>
-        {kind === "event" && time && <strong>{time}</strong>}
-        <h4>{done ? <s>{item.title}</s> : item.title}</h4>
+        {kind === "event" && time && (
+          <strong>{h.localizedTime(time, language)}</strong>
+        )}
+        <h4>
+          {done ? (
+            <s>{displayTitle(item, language)}</s>
+          ) : (
+            displayTitle(item, language)
+          )}
+        </h4>
         {item.memberId && (
           <small>
             {kind === "diary"
-              ? "Por "
+              ? tr("by") + " "
               : kind === "event" || kind === "task"
-                ? "Responsável · "
+                ? tr("assigned") + " "
                 : ""}
-            {memberName(props.members, item.memberId)}
+            {memberName(props.members, item.memberId, language)}
           </small>
         )}
         {kind !== "event" && item.date && (
           <small>
             {kind === "agreement"
-              ? "Revisar em "
+              ? tr("reviewOn") + " "
               : kind === "task"
-                ? "Prazo · "
+                ? tr("due") + " "
                 : ""}
-            {formatLongDate(item.date)}
+            {formatLongDate(item.date, language)}
           </small>
         )}
         {kind === "wish" && (
           <small>
-            Prioridade {h.priorities[h.readWishPriority(extra)].toLowerCase()}
+            {tr("priority")}{" "}
+            {tr(h.priorities[h.readWishPriority(extra)]).toLowerCase()}
           </small>
         )}
         {kind === "library" && author && <small>{author}</small>}
         {item.body && <p>{item.body}</p>}
         {link && url && (
           <a href={url} rel="noopener noreferrer" target="_blank">
-            Abrir {linkHostname(url)}
+            {tr("open")} {linkHostname(url)}
           </a>
         )}
         {kind === "inventory" && (
           <div className={s.row}>
             <button
               disabled={!quantity || records.pending}
-              aria-label={"Diminuir quantidade de " + item.title}
+              aria-label={tr("less") + " " + displayTitle(item, language)}
               onClick={() => patch(h.adjustQuantity(extra, -1))}
             >
               <Minus size={18} />
@@ -177,7 +165,7 @@ export default function Organize(props: PanelProps) {
             </strong>
             <button
               disabled={records.pending}
-              aria-label={"Aumentar quantidade de " + item.title}
+              aria-label={tr("more") + " " + displayTitle(item, language)}
               onClick={() => patch(h.adjustQuantity(extra, 1))}
             >
               <Plus size={18} />
@@ -195,10 +183,10 @@ export default function Organize(props: PanelProps) {
                   onClick={() => patch({ status: v, done: v === "done" })}
                 >
                   {v === "todo"
-                    ? "Retomar depois"
+                    ? tr("later")
                     : v === "doing"
-                      ? "Começar"
-                      : "Concluir"}
+                      ? tr("start")
+                      : tr("finish")}
                 </button>
               ))}
           </div>
@@ -209,7 +197,7 @@ export default function Organize(props: PanelProps) {
               disabled={records.pending}
               onClick={() => patch(h.toggleWishDone(extra))}
             >
-              {done ? "Reabrir" : "Realizado"}
+              {done ? tr("reopen") : tr("done")}
             </button>
           )}
           {kind === "library" && (
@@ -220,7 +208,7 @@ export default function Organize(props: PanelProps) {
               }
             >
               <BookOpen size={16} />
-              {h.books[h.readBookStatus(extra)]}
+              {tr(h.books[h.readBookStatus(extra)])}
             </button>
           )}
         </Actions>
@@ -229,11 +217,11 @@ export default function Organize(props: PanelProps) {
   }
   return (
     <Section
-      title="Organização"
-      subtitle="A rotina do sistema, no seu ritmo."
+      title={tr("organize")}
+      subtitle={tr("organizeSub")}
       icon={ClipboardList}
       kind={kind}
-      options={labels}
+      options={panelLabels(labels, language)}
       add={add}
       change={change}
       records={records}
@@ -255,7 +243,7 @@ export default function Organize(props: PanelProps) {
             {group.items.length ? (
               <div className={s.grid}>{group.items.map(card)}</div>
             ) : (
-              <p className={s.muted}>Sem tarefas nesta etapa.</p>
+              <p className={s.muted}>{tr("emptyTasks")}</p>
             )}
           </section>
         ))
@@ -275,27 +263,34 @@ function Compose({
   records: ReturnType<typeof useRecords>;
   members: PanelProps["members"];
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const [d, set] = useState(() =>
     h.emptyOrganizeDraft(kind, todayIso(), records.editing ?? undefined),
   );
   const patch = (updates: Partial<h.OrganizeDraft>) =>
     set({ ...d, ...updates });
   function submit() {
-    const error = h.validateOrganizeDraft(kind, d)[0];
+    const error = h.validateOrganizeDraft(kind, d, language)[0];
     if (error) return error;
-    const input = h.buildOrganizeInput(kind, d);
+    const input = h.buildOrganizeInput(kind, d, language);
     if (kind === "task")
       input.extra = { ...input.extra, done: d.status === "done" };
     return input;
   }
   return (
     <Editor
-      title={records.editing ? "Editar · " + labels[kind] : prompts[kind][0]}
+      title={
+        records.editing
+          ? tr("editing") + " " + tr(labels[kind])
+          : tr(prompts[kind][0])
+      }
       records={records}
       submit={submit}
     >
       <label>
-        Título {kind === "diary" && "(opcional)"}
+        {tr("title")} {kind === "diary" && tr("optional")}
         <input
           maxLength={200}
           required={kind !== "diary"}
@@ -306,7 +301,7 @@ function Compose({
       {kind === "inventory" && (
         <>
           <label>
-            Onde fica?
+            {tr("where")}
             <input
               required
               maxLength={150}
@@ -315,7 +310,7 @@ function Compose({
             />
           </label>
           <label>
-            Quantidade
+            {tr("quantity")}
             <input
               type="number"
               min={0}
@@ -326,10 +321,10 @@ function Compose({
             />
           </label>
           <label>
-            Unidade
+            {tr("unit")}
             <input
               maxLength={64}
-              placeholder="Ex. caixas"
+              placeholder={tr("boxes")}
               value={d.unit}
               onChange={(e) => patch({ unit: e.target.value })}
             />
@@ -339,7 +334,7 @@ function Compose({
       {kind === "library" && (
         <>
           <label>
-            Autoria
+            {tr("author")}
             <input
               maxLength={200}
               value={d.author}
@@ -347,7 +342,7 @@ function Compose({
             />
           </label>
           <label>
-            Leitura
+            {tr("reading")}
             <select
               value={d.bookStatus}
               onChange={(e) =>
@@ -358,7 +353,7 @@ function Compose({
             >
               {Object.entries(h.books).map(([id, label]) => (
                 <option key={id} value={id}>
-                  {label}
+                  {tr(label)}
                 </option>
               ))}
             </select>
@@ -367,7 +362,7 @@ function Compose({
       )}
       {kind === "wish" && (
         <label>
-          Prioridade
+          {tr("priority")}
           <select
             value={d.priority}
             onChange={(e) =>
@@ -378,7 +373,7 @@ function Compose({
           >
             {Object.entries(h.priorities).map(([id, label]) => (
               <option key={id} value={id}>
-                {label}
+                {tr(label)}
               </option>
             ))}
           </select>
@@ -386,7 +381,7 @@ function Compose({
       )}
       {(kind === "library" || kind === "wish") && (
         <label>
-          Link (opcional)
+          {tr("link")}
           <input
             type="url"
             maxLength={1800}
@@ -397,7 +392,7 @@ function Compose({
       )}
       {kind === "task" && (
         <label>
-          Etapa
+          {tr("stage")}
           <select
             value={d.status}
             onChange={(e) =>
@@ -406,7 +401,7 @@ function Compose({
           >
             {h.statuses.map((v) => (
               <option value={v} key={v}>
-                {h.taskStatusLabel(v)}
+                {h.taskStatusLabel(v, language)}
               </option>
             ))}
           </select>
@@ -415,10 +410,10 @@ function Compose({
       {["event", "diary", "task", "agreement"].includes(kind) && (
         <label>
           {kind === "agreement"
-            ? "Revisar em (opcional)"
+            ? tr("review")
             : kind === "task"
-              ? "Prazo (opcional)"
-              : "Data"}
+              ? tr("deadline")
+              : tr("date")}
           <input
             type="date"
             required={kind === "event" || kind === "diary"}
@@ -429,7 +424,7 @@ function Compose({
       )}
       {kind === "event" && (
         <label>
-          Horário local (opcional)
+          {tr("localTime")}
           <input
             type="time"
             value={d.time}
@@ -439,10 +434,10 @@ function Compose({
       )}
       <label>
         {kind === "diary"
-          ? "O que aconteceu?"
+          ? tr("happened")
           : kind === "agreement"
-            ? "O que foi combinado?"
-            : "Detalhes (opcional)"}
+            ? tr("agreed")
+            : tr("details")}
         <textarea
           rows={4}
           maxLength={20000}
@@ -457,10 +452,10 @@ function Compose({
         onChange={(memberId) => patch({ memberId })}
         label={
           kind === "diary"
-            ? "Quem escreveu?"
+            ? tr("writer")
             : kind === "task" || kind === "event"
-              ? "Responsável"
-              : "De quem?"
+              ? tr("owner")
+              : tr("whose")
         }
       />
     </Editor>

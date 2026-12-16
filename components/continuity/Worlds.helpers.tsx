@@ -1,3 +1,5 @@
+import type { Language } from "@/lib/i18n";
+import { panelCopy, type PanelKey } from "./WorldsCopy";
 import type { CSSProperties } from "react";
 import type { PanelProps, RecordItem } from "./types";
 
@@ -31,7 +33,7 @@ export function isWorldKind(value: unknown): value is WorldKind {
 
 export type WorldTheme = {
   id: string;
-  label: string;
+  label: PanelKey;
   accent: string;
   soft: string;
   deep: string;
@@ -40,35 +42,35 @@ export type WorldTheme = {
 export const WORLD_THEMES: readonly WorldTheme[] = [
   {
     id: "lavender",
-    label: "Lavanda",
+    label: "lavender",
     accent: "#7c5cbf",
     soft: "#efe8fb",
     deep: "#4c3675",
   },
   {
     id: "ocean",
-    label: "Mar calmo",
+    label: "sea",
     accent: "#2f7f8f",
     soft: "#e2f2f2",
     deep: "#1f5360",
   },
   {
     id: "forest",
-    label: "Floresta",
+    label: "forest",
     accent: "#4f7a4a",
     soft: "#e8f0e2",
     deep: "#355432",
   },
   {
     id: "sunset",
-    label: "Entardecer",
+    label: "sunset",
     accent: "#b5624a",
     soft: "#fbe9e1",
     deep: "#7a3d2d",
   },
   {
     id: "moon",
-    label: "Noite de lua",
+    label: "moon",
     accent: "#5b6b9e",
     soft: "#e8ebf7",
     deep: "#3a466f",
@@ -198,21 +200,6 @@ function parseDateParts(value: unknown): DateParts | null {
   return validParts(parts.year, parts.month, parts.day) ? parts : null;
 }
 
-const MONTHS_PT = [
-  "janeiro",
-  "fevereiro",
-  "março",
-  "abril",
-  "maio",
-  "junho",
-  "julho",
-  "agosto",
-  "setembro",
-  "outubro",
-  "novembro",
-  "dezembro",
-];
-
 export function formatDateBr(value: unknown): string | null {
   const parts = parseDateParts(value);
   if (!parts) return null;
@@ -221,10 +208,16 @@ export function formatDateBr(value: unknown): string | null {
   return `${day}/${month}/${parts.year}`;
 }
 
-export function formatDateLong(value: unknown): string | null {
+export function formatDateLong(
+  value: unknown,
+  language: Language = "pt-BR",
+): string | null {
   const parts = parseDateParts(value);
   if (!parts) return null;
-  return `${parts.day} de ${MONTHS_PT[parts.month - 1]} de ${parts.year}`;
+  return new Intl.DateTimeFormat(language, {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(Date.UTC(parts.year, parts.month - 1, parts.day));
 }
 
 export function dateInputValue(value: unknown): string {
@@ -323,8 +316,9 @@ export function memberById(
 export function memberName(
   members: readonly Member[],
   id: string | null | undefined,
+  language: Language = "pt-BR",
 ): string {
-  return memberById(members, id)?.name ?? "Alguém do sistema";
+  return memberById(members, id)?.name ?? panelCopy(language)("someone");
 }
 
 export function orderMembersByFront(
@@ -454,25 +448,25 @@ export type FlowerKind =
   | "rose"
   | "sprout";
 
-export const FLOWER_KINDS: readonly { id: FlowerKind; label: string }[] = [
-  { id: "daisy", label: "Margarida" },
-  { id: "tulip", label: "Tulipa" },
-  { id: "sunflower", label: "Girassol" },
-  { id: "lavender", label: "Lavanda" },
-  { id: "rose", label: "Rosa" },
-  { id: "sprout", label: "Broto" },
+export const FLOWER_KINDS: readonly { id: FlowerKind; label: PanelKey }[] = [
+  { id: "daisy", label: "daisy" },
+  { id: "tulip", label: "tulip" },
+  { id: "sunflower", label: "sunflower" },
+  { id: "lavender", label: "lavender" },
+  { id: "rose", label: "rose" },
+  { id: "sprout", label: "sprout" },
 ];
 
-export type FlowerColor = { id: string; label: string; value: string };
+export type FlowerColor = { id: string; label: PanelKey; value: string };
 
 export const FLOWER_COLORS: readonly FlowerColor[] = [
-  { id: "rose", label: "Rosa", value: "#e8759b" },
-  { id: "sun", label: "Amarelo", value: "#f2b544" },
-  { id: "lilac", label: "Lilás", value: "#a98bd6" },
-  { id: "coral", label: "Coral", value: "#e2836a" },
-  { id: "sky", label: "Céu", value: "#7fb3d5" },
-  { id: "mint", label: "Menta", value: "#7fbf9a" },
-  { id: "cream", label: "Creme", value: "#f0dcc0" },
+  { id: "rose", label: "rose", value: "#e8759b" },
+  { id: "sun", label: "yellow", value: "#f2b544" },
+  { id: "lilac", label: "lilac", value: "#a98bd6" },
+  { id: "coral", label: "coral", value: "#e2836a" },
+  { id: "sky", label: "sky", value: "#7fb3d5" },
+  { id: "mint", label: "mint", value: "#7fbf9a" },
+  { id: "cream", label: "cream", value: "#f0dcc0" },
 ];
 
 const DEFAULT_FLOWER_COLOR = "#e8759b";
@@ -612,12 +606,12 @@ export function buildYearSummary(
   };
 }
 
-export const KIND_LABELS: Record<WorldKind, string> = {
-  profile: "Perfil",
-  memory: "Memória",
-  relationship: "Laço",
-  garden: "Flor",
-  capsule: "Cápsula",
-  space: "Espaço",
-  year: "Registro do ano",
+export const KIND_LABELS: Record<WorldKind, PanelKey> = {
+  profile: "profile",
+  memory: "memory",
+  relationship: "bond",
+  garden: "flower",
+  capsule: "capsule",
+  space: "space",
+  year: "yearEntry",
 };

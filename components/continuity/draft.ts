@@ -1,7 +1,10 @@
+import type { Language } from "@/lib/i18n";
+
 export type Draft = {
   id: string;
   systemId: string;
   body: string;
+  language?: Language;
   date: string;
 };
 

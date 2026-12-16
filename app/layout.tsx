@@ -3,6 +3,7 @@ import { Nunito } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { SessionProvider } from "@/components/providers/SessionProvider";
+import { LocalizedManifest } from "@/components/providers/LocalizedManifest";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { ThemeRuntime } from "@/components/providers/ThemeRuntime";
 import { SWRProvider } from "@/components/providers/SWRProvider";
@@ -25,7 +26,6 @@ const nunito = Nunito({
 export const metadata: Metadata = {
   title: "Solara",
   description: "App para sistemas plurais",
-  manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -78,6 +78,7 @@ export default async function RootLayout({
           <SessionProvider session={session}>
             <SWRProvider>
               <LanguageProvider initialLanguage={initialLanguage}>
+                <LocalizedManifest initialLanguage={initialLanguage} />
                 <ToastProvider>{children}</ToastProvider>
               </LanguageProvider>
             </SWRProvider>

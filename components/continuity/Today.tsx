@@ -1,5 +1,8 @@
 "use client";
 
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { todayCopy, displayTitle } from "./today-i18n";
+
 import {
   BatteryMedium,
   CalendarDays,
@@ -15,7 +18,7 @@ import { useEffect, useId, useState, type CSSProperties, type FormEvent } from "
 import styles from "./Today.module.css";
 import type { PanelProps } from "./types";
 import {
-  ENERGY_LABEL, ENERGY_OPTIONS, MOOD_OPTIONS, buildTimeline, effectiveDayKey,
+  ENERGY_OPTIONS, MOOD_OPTIONS, buildTimeline, effectiveDayKey,
   formatLocalDayKey, formatLongDate, formatShortDate, frontMessage, joinNames,
   memberNames, messageFromError, moodLabel, parseCheckin, parsePreferences,
   sortedByRecency, type Energy,
@@ -28,6 +31,8 @@ export default function Today({
   create,
   update,
 }: PanelProps) {
+  const { language } = useLanguage();
+  const c = todayCopy[language];
   const ids = useId();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -42,8 +47,8 @@ export default function Today({
   const todayKey = formatLocalDayKey(now);
 
   const preferences = parsePreferences(items);
-  const activeNames = memberNames(frontIds, members);
-  const timeline = buildTimeline(items, frontIds, members, now);
+  const activeNames = memberNames(frontIds, members, language);
+  const timeline = buildTimeline(items, frontIds, members, now, language);
 
   const handoffs = sortedByRecency(
     items.filter((item) => item.kind === "handoff"),
@@ -109,7 +114,7 @@ export default function Today({
       await task();
       if (okMessage) setFeedback({ target: key.split("-")[0], tone: "ok", text: okMessage });
     } catch (error) {
-      setFeedback({ target: key.split("-")[0], tone: "error", text: messageFromError(error) });
+      setFeedback({ target: key.split("-")[0], tone: "error", text: messageFromError(error, language) });
     } finally {
       setBusy(null);
     }
@@ -134,18 +139,18 @@ export default function Today({
       async () => {
         await create({
           kind: "handoff",
-          title: handoffTitle.trim() || "Recado de passagem",
+          title: handoffTitle.trim() || c.handoff,
           body,
           memberId: handoffMember || null,
           date: todayKey,
-          extra: {},
+          extra: handoffTitle.trim() ? {} : { generatedTitle: "handoff" },
         });
         setHandoffTitle("");
         setHandoffBody("");
         setHandoffMember("");
         setHandoffOpen(false);
       },
-      "Recado guardado para quem vier depois.",
+      c.handoffSaved,
     );
   }
 
@@ -163,21 +168,21 @@ export default function Today({
       async () => {
         if (todayCheckinItem) {
           await update(todayCheckinItem.id, {
-            title: todayCheckinItem.title || "Check-in de hoje",
+            title: todayCheckinItem.title || c.checkin,
             date: todayCheckinItem.date ?? todayKey,
             extra,
           });
         } else {
           await create({
             kind: "checkin",
-            title: "Check-in de hoje",
+            title: c.checkin,
             date: todayKey,
-            extra,
+            extra: { ...extra, generatedTitle: "checkin" },
           });
         }
         setCheckinOpen(false);
       },
-      "Check-in guardado.",
+      c.checkinSaved,
     );
   }
 
@@ -186,10 +191,10 @@ export default function Today({
     const body = journalBody.trim();
     if (!body) return;
     const title = journalUncertain
-      ? "Frente incerta"
+      ? c.uncertain
       : journalCoAware
-        ? "Co-consciência"
-        : "Diário do dia";
+        ? c.aware
+        : c.diary;
     void run(
       "journal",
       async () => {
@@ -199,6 +204,7 @@ export default function Today({
           body,
           date: todayKey,
           extra: {
+            generatedTitle: journalUncertain ? "uncertain" : journalCoAware ? "aware" : "diary",
             independent: true,
             uncertain: journalUncertain,
             coAware: journalCoAware,
@@ -209,7 +215,7 @@ export default function Today({
         setJournalCoAware(false);
         setJournalOpen(false);
       },
-      "Registro guardado.",
+      c.journalSaved,
     );
   }
 
@@ -230,7 +236,7 @@ export default function Today({
         setDayTitle("");
         setDayOpen(false);
       },
-      "Adicionado ao dia.",
+      c.added,
     );
   }
 
@@ -252,13 +258,13 @@ export default function Today({
         } else {
           await create({
             kind: "preferences",
-            title: "Preferências",
+            title: c.preferences,
             date: todayKey,
-            extra,
+            extra: { ...extra, generatedTitle: "preferences" },
           });
         }
       },
-      "Preferências atualizadas.",
+      c.preferencesSaved,
     );
   }
 
@@ -276,14 +282,14 @@ export default function Today({
     >
       <section className={styles.hero} aria-labelledby={`${ids}-hero-title`}>
 
-        <p className={styles.dateLine}>{formatLongDate(now)}</p>
+        <p className={styles.dateLine}>{formatLongDate(now, language)}</p>
         <h2 id={`${ids}-hero-title`} className={styles.greeting}>
           {activeNames.length > 0
-            ? `Um dia de cada vez, ${activeNames.length > 1 ? joinNames(activeNames) : activeNames[0]}.`
-            : "Um dia de cada vez."}
+            ? `${c.greeting} ${joinNames(activeNames, language)}.`
+            : c.oneDay}
         </h2>
         <p className={styles.message}>
-          {frontMessage(activeNames, checkin, preferences)}
+          {frontMessage(activeNames, checkin, preferences, language)}
         </p>
         <div className={styles.frontRow}>
           {frontIds.length > 0 ? (
@@ -308,7 +314,7 @@ export default function Today({
           ) : (
             <p className={styles.frontQuiet}>
               <Sun size={15} aria-hidden="true" />
-              Frente não marcada
+              {c.noFront}
             </p>
           )}
         </div>
@@ -316,7 +322,7 @@ export default function Today({
 
       {conditional.length > 0 && (
         <section className={styles.card}>
-          <h2 className={styles.sectionTitle}>Recados para quem está na frente</h2>
+          <h2 className={styles.sectionTitle}>{c.forFront}</h2>
           <ul className={styles.entryList}>
             {conditional.map(item => (
               <li key={item.id} className={styles.entry}>
@@ -341,11 +347,11 @@ export default function Today({
               <div>
                 <h2 id={`${ids}-checkin-title`} className={styles.sectionTitle}>
                   {showCheckinForm
-                    ? "Como você chega hoje?"
-                    : "Seu check-in de hoje"}
+                    ? c.prompt
+                    : c.summary}
                 </h2>
                 <p className={styles.sectionHint}>
-                  Energia, humor e necessidades.
+                  {c.checkinHint}
                 </p>
               </div>
             </div>
@@ -355,19 +361,19 @@ export default function Today({
             <>
               <fieldset className={styles.fieldset}>
                 <legend id={checkinLegendId} className={styles.legend}>
-                  Energia
+                  {c.energy}
                 </legend>
                 <div className={styles.chips}>
                   {ENERGY_OPTIONS.map((option) => (
                     <button
-                      key={option.value}
+                      key={option}
                       type="button"
                       className={styles.chip}
-                      aria-pressed={energy === option.value}
-                      title={option.hint}
-                      onClick={() => setEnergy(option.value)}
+                      aria-pressed={energy === option}
+                      title={c[`${option}Hint`]}
+                      onClick={() => setEnergy(option)}
                     >
-                      {option.label}
+                      {c[option]}
                     </button>
                   ))}
                 </div>
@@ -375,29 +381,29 @@ export default function Today({
 
               <fieldset className={styles.fieldset}>
                 <legend id={moodLegendId} className={styles.legend}>
-                  Humor (opcional)
+                  {c.mood}
                 </legend>
                 <div className={styles.chips}>
                   {MOOD_OPTIONS.map((option) => (
                     <button
-                      key={option.value}
+                      key={option}
                       type="button"
                       className={styles.chip}
-                      aria-pressed={mood === option.value}
+                      aria-pressed={mood === option}
                       onClick={() =>
                         setMood((current) =>
-                          current === option.value ? "" : option.value,
+                          current === option ? "" : option,
                         )
                       }
                     >
-                      {option.label}
+                      {c[option]}
                     </button>
                   ))}
                 </div>
               </fieldset>
               <label className={styles.label}>
-                Do que você precisa agora? (opcional)
-                <input className={styles.input} maxLength={200} value={needs} onChange={event => setNeeds(event.target.value)} placeholder="Ex. alguns minutos de silêncio" />
+                {c.needs}
+                <input className={styles.input} maxLength={200} value={needs} onChange={event => setNeeds(event.target.value)} placeholder={c.needsExample} />
               </label>
 
               <div className={styles.actions}>
@@ -407,7 +413,7 @@ export default function Today({
                   disabled={!energy || busy !== null}
                   onClick={handleCheckinSave}
                 >
-                  {busy === "checkin" ? "Guardando…" : "Guardar check-in"}
+                  {busy === "checkin" ? c.saving : c.saveCheckin}
                 </button>
                 {checkin && checkinOpen ? (
                   <button
@@ -415,7 +421,7 @@ export default function Today({
                     className={`${styles.button} ${styles.buttonQuiet}`}
                     onClick={() => setCheckinOpen(false)}
                   >
-                    Cancelar
+                    {c.cancel}
                   </button>
                 ) : null}
               </div>
@@ -424,16 +430,16 @@ export default function Today({
             <>
               <div className={styles.summaryPills}>
                 <span className={styles.summaryPill}>
-                  Energia {ENERGY_LABEL[checkin.energy]}
+                  {language === "en" ? c[checkin.energy] + " energy" : c.energy + " " + c[checkin.energy].toLocaleLowerCase(language)}
                 </span>
                 {checkin.mood ? (
                   <span className={styles.summaryPill}>
-                    {moodLabel(checkin.mood)}
+                    {moodLabel(checkin.mood, language)}
                   </span>
                 ) : null}
               </div>
               <p className={styles.disclaimer}>
-                {typeof currentNeeds === "string" && currentNeeds ? currentNeeds : "Você pode mudar de ideia ao longo do dia."}
+                {typeof currentNeeds === "string" && currentNeeds ? currentNeeds : c.checkinHintEdit}
               </p>
               <div className={styles.actions}>
                 <button
@@ -446,7 +452,7 @@ export default function Today({
                     setCheckinOpen(true);
                   }}
                 >
-                  Atualizar check-in
+                  {c.editCheckin}
                 </button>
               </div>
             </>
@@ -466,10 +472,10 @@ export default function Today({
               </span>
               <div>
                 <h2 id={handoffLabelId} className={styles.sectionTitle}>
-                  Onde paramos
+                  {c.leftOff}
                 </h2>
                 <p className={styles.sectionHint}>
-                  Contexto e recados para quem chegar depois.
+                  {c.handoffHint}
                 </p>
               </div>
             </div>
@@ -480,7 +486,7 @@ export default function Today({
 
           {handoffs.length === 0 ? (
             <p className={`${styles.empty} ${styles.inlineEmpty}`}>
-              Deixe aqui o que estava fazendo e qual seria o próximo passo.
+              {c.handoffEmpty}
             </p>
           ) : (
             <ul className={styles.entryList}>
@@ -491,7 +497,7 @@ export default function Today({
                 return (
                   <li key={item.id} className={styles.entry}>
                     <p className={styles.entryTitle}>
-                      {item.title || "Recado de passagem"}
+                      {displayTitle(item, language) || c.handoff}
                     </p>
                     {item.body ? (
                       <p className={styles.entryBody}>{item.body}</p>
@@ -499,7 +505,7 @@ export default function Today({
                     <div className={styles.entryMeta}>
                       {member ? <span>{member.name}</span> : null}
                       {member && item.date ? <span>·</span> : null}
-                      {item.date ? <span>{formatShortDate(item)}</span> : null}
+                      {item.date ? <span>{formatShortDate(item, language)}</span> : null}
                     </div>
                   </li>
                 );
@@ -515,7 +521,7 @@ export default function Today({
               onClick={() => setHandoffOpen((open) => !open)}
             >
               <PenLine size={15} aria-hidden="true" />
-              {handoffOpen ? "Fechar recado" : "Deixar um recado"}
+              {handoffOpen ? c.closeNote : c.writeNote}
             </button>
             {handoffOpen ? (
               <form
@@ -523,29 +529,29 @@ export default function Today({
                 onSubmit={handleHandoffSubmit}
               >
                 <label className={styles.label}>
-                  Título (opcional)
+                  {c.optionalTitle}
                   <input
                     className={styles.input}
                     value={handoffTitle}
                     onChange={(event) => setHandoffTitle(event.target.value)}
-                    placeholder="Ex.: Consulta remarcada"
+                    placeholder={c.exampleTitle}
                     maxLength={120}
                   />
                 </label>
                 <label className={styles.label}>
-                  O que fica para depois?
+                  {c.next}
                   <textarea
                     className={styles.textarea}
                     value={handoffBody}
                     onChange={(event) => setHandoffBody(event.target.value)}
-                    placeholder="Contexto, combinados, o que não esquecer…"
+                    placeholder={c.nextHint}
                     required
                     maxLength={4000}
                   />
                 </label>
                 {members.length > 0 ? (
                   <label className={styles.label}>
-                    Para quem? (opcional)
+                    {c.forWho}
                     <select
                       className={styles.select}
                       value={handoffMember}
@@ -553,7 +559,7 @@ export default function Today({
                         setHandoffMember(event.target.value)
                       }
                     >
-                      <option value="">Qualquer pessoa do sistema</option>
+                      <option value="">{c.anyone}</option>
                       {members.map((member) => (
                         <option key={member.id} value={member.id}>
                           {member.name}
@@ -568,7 +574,7 @@ export default function Today({
                     className={styles.button}
                     disabled={!handoffBody.trim() || busy === "handoff"}
                   >
-                    {busy === "handoff" ? "Guardando…" : "Guardar recado"}
+                    {busy === "handoff" ? c.saving : c.saveHandoff}
                   </button>
                 </div>
               </form>
@@ -592,10 +598,10 @@ export default function Today({
                   id={`${ids}-timeline-title`}
                   className={styles.sectionTitle}
                 >
-                  O dia de hoje
+                  {c.timeline}
                 </h2>
                 <p className={styles.sectionHint}>
-                  Frente, notas, tarefas e eventos de hoje.
+                  {c.timelineHint}
                 </p>
               </div>
             </div>
@@ -606,13 +612,13 @@ export default function Today({
 
           {preferences.noPressure ? (
             <p className={styles.quietNote}>
-              Sem pressão. Registre apenas o que quiser.
+              {c.noPressureHint}
             </p>
           ) : null}
 
           {timeline.length === 0 ? (
             <p className={`${styles.empty} ${styles.inlineEmpty}`}>
-              Nada marcado para hoje. O dia pode ficar em branco.
+              {c.nothing}
             </p>
           ) : (
             <ol className={styles.timeline}>
@@ -624,7 +630,7 @@ export default function Today({
                   }`}
                 >
                   <span className={styles.timelineTime}>
-                    {entry.time ?? "agora"}
+                    {entry.time ?? c.now}
                   </span>
                   <span className={styles.timelineRail} aria-hidden="true">
                     <span className={styles.timelineDot} />
@@ -632,7 +638,7 @@ export default function Today({
                   <div className={styles.timelineBody}>
                     <p className={styles.timelineTitle}>
                       {entry.label}
-                      {entry.done ? " · feito" : ""}
+                      {entry.done ? " " + c.done : ""}
                     </p>
                     {entry.detail ? (
                       <p className={styles.timelineDetail}>{entry.detail}</p>
@@ -654,7 +660,7 @@ export default function Today({
               onClick={() => setDayOpen((open) => !open)}
             >
               <Sun size={15} aria-hidden="true" />
-              {dayOpen ? "Fechar" : "Adicionar ao dia"}
+              {dayOpen ? c.close : c.addToday}
             </button>
             {dayOpen ? (
               <form
@@ -663,7 +669,7 @@ export default function Today({
               >
                 <div className={`${styles.formRow} ${styles.formRowTwo}`}>
                   <label className={styles.label}>
-                    Tipo
+                    {c.type}
                     <select
                       className={styles.select}
                       value={dayKind}
@@ -673,18 +679,18 @@ export default function Today({
                         )
                       }
                     >
-                      <option value="context">Contexto</option>
-                      <option value="task">Tarefa</option>
-                      <option value="event">Evento</option>
+                      <option value="context">{c.context}</option>
+                      <option value="task">{c.task}</option>
+                      <option value="event">{c.event}</option>
                     </select>
                   </label>
                   <label className={styles.label} id={dayLabelId}>
-                    Título
+                    {c.title}
                     <input
                       className={styles.input}
                       value={dayTitle}
                       onChange={(event) => setDayTitle(event.target.value)}
-                      placeholder="Ex.: Caminhar 10 minutos"
+                      placeholder={c.exampleTask}
                       required
                       maxLength={160}
                     />
@@ -696,7 +702,7 @@ export default function Today({
                     className={styles.button}
                     disabled={!dayTitle.trim() || busy === "day"}
                   >
-                    {busy === "day" ? "Adicionando…" : "Adicionar ao dia"}
+                    {busy === "day" ? c.adding : c.addToday}
                   </button>
                 </div>
               </form>
@@ -717,10 +723,10 @@ export default function Today({
               </span>
               <div>
                 <h2 id={journalLabelId} className={styles.sectionTitle}>
-                  Diário do dia
+                  {c.diary}
                 </h2>
                 <p className={styles.sectionHint}>
-                  Frente incerta e co-consciência, se fizer sentido registrar.
+                  {c.journalHint}
                 </p>
               </div>
             </div>
@@ -731,28 +737,28 @@ export default function Today({
 
           {journals.length === 0 ? (
             <p className={`${styles.empty} ${styles.inlineEmpty}`}>
-              Sem registros hoje. É opcional — escreva só se ajudar.
+              {c.journalEmpty}
             </p>
           ) : (
             <ul className={styles.entryList}>
               {journals.map((item) => (
                 <li key={item.id} className={styles.entry}>
                   <p className={styles.entryTitle}>
-                    {item.title || "Diário do dia"}
+                    {displayTitle(item, language) || c.diary}
                   </p>
                   {item.body ? (
                     <p className={styles.entryBody}>{item.body}</p>
                   ) : null}
                   <div className={styles.entryMeta}>
                     {item.extra.uncertain === true ? (
-                      <span className={styles.tag}>Frente incerta</span>
+                      <span className={styles.tag}>{c.uncertain}</span>
                     ) : null}
                     {item.extra.coAware === true ? (
                       <span className={`${styles.tag} ${styles.tagQuiet}`}>
-                        Co-consciência
+                        {c.aware}
                       </span>
                     ) : null}
-                    <span>{formatShortDate(item)}</span>
+                    <span>{formatShortDate(item, language)}</span>
                   </div>
                 </li>
               ))}
@@ -760,7 +766,7 @@ export default function Today({
           )}
 
           <p className={styles.disclaimer}>
-            Este registro é seu e não altera a frente real.
+            {c.independent}
           </p>
 
           <div className={styles.disclosure}>
@@ -771,7 +777,7 @@ export default function Today({
               onClick={() => setJournalOpen((open) => !open)}
             >
               <NotebookPen size={15} aria-hidden="true" />
-              {journalOpen ? "Fechar diário" : "Escrever no diário"}
+              {journalOpen ? c.closeJournal : c.writeJournal}
             </button>
             {journalOpen ? (
               <form
@@ -779,12 +785,12 @@ export default function Today({
                 onSubmit={handleJournalSubmit}
               >
                 <label className={styles.label}>
-                  O que você percebe agora?
+                  {c.notice}
                   <textarea
                     className={styles.textarea}
                     value={journalBody}
                     onChange={(event) => setJournalBody(event.target.value)}
-                    placeholder="Sem compromisso de conclusão…"
+                    placeholder={c.noticeHint}
                     required
                     maxLength={4000}
                   />
@@ -797,7 +803,7 @@ export default function Today({
                       setJournalUncertain(event.target.checked)
                     }
                   />
-                  <span>Frente incerta (não sei quem está por perto)</span>
+                  <span>{c.uncertainDetail}</span>
                 </label>
                 <label className={styles.checkRow}>
                   <input
@@ -807,10 +813,10 @@ export default function Today({
                       setJournalCoAware(event.target.checked)
                     }
                   />
-                  <span>Percebi co-consciência / mais de uma presença</span>
+                  <span>{c.awareDetail}</span>
                 </label>
                 <p className={styles.disclaimer}>
-                  Isto não altera a frente real do sistema.
+                  {c.noChange}
                 </p>
                 <div className={styles.actions}>
                   <button
@@ -818,7 +824,7 @@ export default function Today({
                     className={styles.button}
                     disabled={!journalBody.trim() || busy === "journal"}
                   >
-                    {busy === "journal" ? "Guardando…" : "Registrar"}
+                    {busy === "journal" ? c.saving : c.log}
                   </button>
                 </div>
               </form>
@@ -838,10 +844,10 @@ export default function Today({
             </span>
             <div>
               <h2 id={`${ids}-prefs-title`} className={styles.sectionTitle}>
-                Preferências
+                {c.preferences}
               </h2>
               <p className={styles.sectionHint}>
-                Os ajustes ficam salvos para o sistema.
+                {c.prefsHint}
               </p>
             </div>
           </div>
@@ -849,9 +855,9 @@ export default function Today({
           <div className={styles.prefsList}>
             <label className={styles.switchRow}>
               <span className={styles.switchText}>
-                <span className={styles.switchTitle}>Baixo estímulo</span>
+                <span className={styles.switchTitle}>{c.lowStim}</span>
                 <span className={styles.switchHint}>
-                  Menos movimento e efeitos visuais.
+                  {c.lowStimHint}
                 </span>
               </span>
               <input
@@ -865,9 +871,9 @@ export default function Today({
             </label>
             <label className={styles.switchRow}>
               <span className={styles.switchText}>
-                <span className={styles.switchTitle}>Sem pressão</span>
+                <span className={styles.switchTitle}>{c.noPressure}</span>
                 <span className={styles.switchHint}>
-                  Esconde contagens e cobranças do dia.
+                  {c.noCounts}
                 </span>
               </span>
               <input
@@ -882,8 +888,7 @@ export default function Today({
           </div>
 
           <p className={styles.disclaimer}>
-            <CloudSun size={14} aria-hidden="true" /> As preferências ficam
-            salvas neste sistema e podem ser mudadas a qualquer hora.
+            <CloudSun size={14} aria-hidden="true" /> {c.prefsDetail}
           </p>
 
           {statusFor("prefs")}
@@ -891,8 +896,8 @@ export default function Today({
       </div>
 
       <p className={styles.srOnly} aria-live="polite">
-        {preferences.lowStim ? "Modo baixo estímulo ativo." : ""}
-        {preferences.noPressure ? " Modo sem pressão ativo." : ""}
+        {preferences.lowStim ? c.lowActive : ""}
+        {preferences.noPressure ? " " + c.noPressureActive : ""}
       </p>
     </div>
   );

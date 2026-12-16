@@ -1,3 +1,5 @@
+import { cookies } from 'next/headers';
+import { detectLanguageFromAcceptLanguage, LANGUAGE_COOKIE_KEY, normalizePreferredLanguage } from '@/lib/i18n';
 import { err, ok, parseJsonRecord, requireAuth } from '@/lib/api/helpers';
 import { readNeutralPush, setNeutralPush } from '@/lib/notifications/push-privacy';
 
@@ -21,7 +23,9 @@ export async function PUT(request: Request) {
   const { neutral } = parsed.data;
   if (typeof neutral !== 'boolean') return err('Expected a boolean', 400);
   try {
-    await setNeutralPush(auth.systemId, neutral);
+    const language = normalizePreferredLanguage((await cookies()).get(LANGUAGE_COOKIE_KEY)?.value)
+      ?? detectLanguageFromAcceptLanguage(request.headers.get('accept-language'));
+    await setNeutralPush(auth.systemId, neutral, language);
     return ok({ neutral }, 200, { headers });
   } catch {
     return err('Could not save push preference', 503);

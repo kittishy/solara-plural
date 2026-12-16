@@ -1,3 +1,5 @@
+import type { Language } from "@/lib/i18n";
+import { panelCopy } from "./WorldsCopy";
 /**
  * Helpers for the Messages (mailbox) panel.
  * Pure functions for filtering, sorting, polls, sketches, drafts, and validation.
@@ -165,8 +167,11 @@ export function sortMessages(items: RecordItem[]): RecordItem[] {
  * Formats a message date as "DD MMM" (e.g., "12 mar").
  * Returns null for invalid/null dates.
  */
-export function formatMessageDate(value: string | null): string | null {
-  return formatShortDate(value);
+export function formatMessageDate(
+  value: string | null,
+  language: Language = "pt-BR",
+): string | null {
+  return formatShortDate(value, language);
 }
 
 /** Parses poll options from a multi-line string. Trims, dedupes (case-insensitive), caps at 8. */
@@ -271,20 +276,24 @@ export function readSketch(extra: Record<string, unknown>): string | null {
 }
 
 /** Validates a message draft. Returns array of error messages (empty = valid). */
-export function validateMessageDraft(draft: MessageDraft): string[] {
+export function validateMessageDraft(
+  draft: MessageDraft,
+  language: Language = "pt-BR",
+): string[] {
+  const tr = panelCopy(language);
   const errors: string[] = [];
 
   if (!draft.title.trim()) {
-    errors.push("Dê um título para a mensagem.");
+    errors.push(tr("messageTitle"));
   }
 
   const needsBody = ["letter", "thanks", "conditional"].includes(draft.kind);
   if (needsBody && !draft.body.trim()) {
-    errors.push("Escreva a mensagem antes de enviar.");
+    errors.push(tr("messageError"));
   }
 
   if (draft.kind === "conditional" && !draft.memberId) {
-    errors.push("Escolha quem recebe a mensagem condicional.");
+    errors.push(tr("recipientError"));
   }
 
   if (draft.kind === "poll") {
@@ -297,14 +306,14 @@ export function validateMessageDraft(draft: MessageDraft): string[] {
           option.length > 120,
       )
     )
-      errors.push("Escolha outras opções, com até 120 caracteres cada.");
+      errors.push(tr("optionError"));
     if (options.length < 2) {
-      errors.push("Uma enquete precisa de pelo menos duas opções.");
+      errors.push(tr("pollError"));
     }
   }
 
   if (draft.date && !isIsoDate(draft.date)) {
-    errors.push("Use uma data válida (AAAA-MM-DD).");
+    errors.push(tr("dateError"));
   }
 
   return errors;

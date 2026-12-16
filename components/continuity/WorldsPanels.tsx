@@ -1,4 +1,7 @@
 "use client";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { displayTitle } from "./today-i18n";
+import { panelCopy } from "./WorldsCopy";
 
 import {
   useState,
@@ -20,6 +23,9 @@ import type { PanelProps, RecordItem, ItemInput } from "./types";
 import s from "./WorldsPanels.module.css";
 
 export function useRecords({ create, update, remove }: PanelProps) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const [editing, setEditing] = useState<RecordItem | null>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -37,7 +43,7 @@ export function useRecords({ create, update, remove }: PanelProps) {
       setError(
         cause instanceof Error && cause.name === "Error" && cause.message
           ? cause.message
-          : "Não conseguimos salvar. Confira a conexão e tente de novo.",
+          : tr("saveFailure"),
       );
     } finally {
       setPending(false);
@@ -62,19 +68,22 @@ export function useRecords({ create, update, remove }: PanelProps) {
     save: (input: ItemInput) =>
       run(
         () => (editing ? update(editing.id, input) : create(input)),
-        "Tudo salvo.",
+        tr("saved"),
       ),
     patch: (item: RecordItem, extra: RecordItem["extra"]) =>
       run(
         () => update(item.id, { extra: { ...item.extra, ...extra } }),
-        "Alteração salva.",
+        tr("changed"),
       ),
     trash: (item: RecordItem) => {
-      if (window.confirm("Mover “" + item.title + "” para a lixeira?"))
-        void run(
-          () => remove(item.id),
-          "Item na lixeira. Você pode recuperar em Privacidade.",
-        );
+      if (
+        window.confirm(
+          tr("confirmTrash").replace("{name}", () =>
+            displayTitle(item, language),
+          ),
+        )
+      )
+        void run(() => remove(item.id), tr("trashed"));
     },
   };
 }
@@ -103,6 +112,9 @@ export function Section<K extends string>({
   records: Records;
   children: ReactNode;
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   return (
     <section className={s.root}>
       <header className={s.heading}>
@@ -115,7 +127,7 @@ export function Section<K extends string>({
       <div className={s.tools}>
         <div className={s.picker}>
           <select
-            aria-label={"Seção de " + title}
+            aria-label={tr("section") + " " + title}
             value={kind}
             onChange={(e) => change(e.target.value as K)}
           >
@@ -160,6 +172,9 @@ export function Actions({
   locked?: boolean;
   children?: ReactNode;
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   return (
     <footer className={s.actions}>
       {children}
@@ -167,7 +182,7 @@ export function Actions({
         <button
           disabled={records.pending}
           onClick={() => records.open(item)}
-          aria-label={"Editar " + item.title}
+          aria-label={tr("edit") + " " + displayTitle(item, language)}
         >
           <Pencil aria-hidden size={17} />
         </button>
@@ -175,7 +190,9 @@ export function Actions({
       <button
         disabled={records.pending}
         onClick={() => records.trash(item)}
-        aria-label={"Mover " + item.title + " para a lixeira"}
+        aria-label={tr("trash").replace("{name}", () =>
+          displayTitle(item, language),
+        )}
       >
         <Trash2 aria-hidden size={17} />
       </button>
@@ -195,6 +212,9 @@ export function MemberField({
   label: string;
   required?: boolean;
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   return (
     <label>
       {label}
@@ -204,7 +224,7 @@ export function MemberField({
         onChange={(e) => onChange(e.target.value || null)}
       >
         <option value="">
-          {required ? "Escolha um membro" : "Todo o sistema"}
+          {required ? tr("chooseMember") : tr("everyone")}
         </option>
         {members.map((m) => (
           <option key={m.id} value={m.id}>
@@ -226,6 +246,9 @@ export function Editor({
   children: ReactNode;
   submit: () => ItemInput | string;
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [error, setError] = useState("");
@@ -259,7 +282,7 @@ export function Editor({
           <h3 id={id}>{title}</h3>
           <button
             type="button"
-            aria-label="Fechar"
+            aria-label={tr("close")}
             disabled={records.pending}
             onClick={records.close}
           >
@@ -271,7 +294,7 @@ export function Editor({
           <p role="alert">{error || records.error}</p>
         )}
         <button type="submit" className={s.primary} disabled={records.pending}>
-          {records.pending ? "Salvando…" : "Salvar"}
+          {records.pending ? tr("saving") : tr("save")}
         </button>
       </form>
     </dialog>

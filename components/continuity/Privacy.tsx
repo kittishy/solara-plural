@@ -34,19 +34,11 @@ import {
 } from "./PrivacyLogic";
 import styles from "./Privacy.module.css";
 
-const KIND_LABELS: Record<string, string> = {
-  comfort: "Conforto",
-  phrase: "Frase",
-  orientation: "Orientação",
-  sensory: "Sensorial",
-  note: "Nota",
-  front: "Frente",
-  preferences: "Preferências",
-};
-
-function describeKind(kind: string): string {
-  return KIND_LABELS[kind] ?? "Registro";
-}
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { displayTitle, todayCopy } from "./today-i18n";
+import {
+  BackupIssue, backupIssue, backupSummary, privacyMessages, recordKind, type PrivacyMessage,
+} from "./PrivacyCopy";
 
 function summarizeKinds(document: BackupDocument): Array<{ kind: string; count: number }> {
   const counts = new Map<string, number>();
@@ -57,31 +49,34 @@ function summarizeKinds(document: BackupDocument): Array<{ kind: string; count: 
 }
 
 export default function Privacy({ items, create, update, remove }: PanelProps) {
+  const { language } = useLanguage();
+  const text = (key: PrivacyMessage) => privacyMessages[key][language].replace("{min}", String(MIN_PASSWORD_LENGTH));
+  const title = (item: PanelProps["items"][number]) => displayTitle(item, language) || text("untitled");
   const preferenceRecord = items.find((item) => item.kind === PREFERENCES_KIND) ?? null;
   const persistedPreferences = parsePrivacyPreferences(items);
   const [prefsDraft, setPrefsDraft] = React.useState<PrivacyPreferences | null>(null);
   const preferences = prefsDraft ?? persistedPreferences;
   const [savingPrefs, setSavingPrefs] = React.useState(false);
-  const [prefsError, setPrefsError] = React.useState<string | null>(null);
+  const [prefsError, setPrefsError] = React.useState<PrivacyMessage | null>(null);
   const [prefsSaved, setPrefsSaved] = React.useState(false);
 
   const [hidden, setHidden] = React.useState(false);
   const hideTriggerRef = React.useRef<HTMLButtonElement>(null);
   const wasHidden = React.useRef(false);
 
-  const [trashError, setTrashError] = React.useState<string | null>(null);
+  const [trashError, setTrashError] = React.useState<PrivacyMessage | null>(null);
   const [trashPendingId, setTrashPendingId] = React.useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
 
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [exporting, setExporting] = React.useState(false);
-  const [exportError, setExportError] = React.useState<string | null>(null);
-  const [exportNotice, setExportNotice] = React.useState<string | null>(null);
+  const [exportError, setExportError] = React.useState<PrivacyMessage | null>(null);
+  const [exportNotice, setExportNotice] = React.useState<PrivacyMessage | null>(null);
 
   const [importPassword, setImportPassword] = React.useState("");
   const [importing, setImporting] = React.useState(false);
-  const [importError, setImportError] = React.useState<string | null>(null);
+  const [importError, setImportError] = React.useState<PrivacyMessage | null>(null);
   const [preview, setPreview] = React.useState<{ document: BackupDocument; fileName: string } | null>(
     null
   );
@@ -117,12 +112,12 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
       if (preferenceRecord) {
         await update(preferenceRecord.id, input);
       } else {
-        await create(input);
+        await create({ ...input, extra: { ...input.extra, generatedTitle: PREFERENCES_KIND } });
       }
       setPrefsSaved(true);
     } catch {
       setPrefsDraft(null);
-      setPrefsError("Não foi possível salvar a preferência agora.");
+      setPrefsError("prefsFailed");
     } finally {
       setSavingPrefs(false);
     }
@@ -136,7 +131,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
     try {
       await update(id, { extra: markTrashed(item).extra });
     } catch {
-      setTrashError("Não foi possível mover para a lixeira agora.");
+      setTrashError("trashFailed");
     } finally {
       setTrashPendingId(null);
     }
@@ -150,7 +145,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
     try {
       await update(id, { extra: restoreTrashed(item).extra });
     } catch {
-      setTrashError("Não foi possível restaurar agora.");
+      setTrashError("restoreFailed");
     } finally {
       setTrashPendingId(null);
     }
@@ -163,7 +158,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
       await remove(id);
       setConfirmDeleteId(null);
     } catch {
-      setTrashError("Não foi possível apagar agora.");
+      setTrashError("deleteFailed");
     } finally {
       setTrashPendingId(null);
     }
@@ -173,11 +168,11 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
     setExportError(null);
     setExportNotice(null);
     if (password.length < MIN_PASSWORD_LENGTH) {
-      setExportError(`Use uma senha com pelo menos ${MIN_PASSWORD_LENGTH} caracteres.`);
+      setExportError("shortPassword");
       return;
     }
     if (password !== confirmPassword) {
-      setExportError("As duas senhas precisam ser iguais.");
+      setExportError("passwordMismatch");
       return;
     }
 
@@ -186,24 +181,20 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
       const backupDoc = buildBackupDocument(trashable);
       const envelope = await encryptBackup(backupDoc, password);
       const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: "application/json" });
-      if (blob.size > MAX_BACKUP_BYTES) throw new Error("O backup é grande demais para este aparelho.");
+      if (blob.size > MAX_BACKUP_BYTES) throw new BackupIssue("backupLarge");
       const url = URL.createObjectURL(blob);
       const anchor = window.document.createElement("a");
       anchor.href = url;
-      anchor.download = `solara-continuidade-${backupDoc.exportedAt.slice(0, 10)}.solara.json`;
+      anchor.download = `solara-${todayCopy[language].continuity.toLocaleLowerCase(language)}-${backupDoc.exportedAt.slice(0, 10)}.solara.json`;
       window.document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
       setPassword("");
       setConfirmPassword("");
-      setExportNotice(
-        "Backup criptografado baixado. Guarde a senha: sem ela não há como recuperar o conteúdo."
-      );
+      setExportNotice("downloaded");
     } catch (error) {
-      setExportError(
-        error instanceof Error ? error.message : "Não foi possível gerar o backup agora."
-      );
+      setExportError(backupIssue(error, "exportFailed"));
     } finally {
       setExporting(false);
     }
@@ -214,32 +205,30 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
     setImportError(null);
     setPreview(null);
     if (file.size > MAX_BACKUP_BYTES) {
-      setImportError("Este arquivo é grande demais para uma prévia neste aparelho.");
+      setImportError("previewLarge");
       return;
     }
 
     setImporting(true);
     try {
-      const text = await file.text();
+      const json = await file.text();
       let parsed: unknown;
       try {
-        parsed = JSON.parse(text);
+        parsed = JSON.parse(json);
       } catch {
-        throw new Error("O arquivo não é um JSON válido.");
+        throw new BackupIssue("invalidJson");
       }
       if (!validateEncryptedBackup(parsed)) {
-        throw new Error("Este arquivo não é um backup criptografado do Solara.");
+        throw new BackupIssue("invalidEnvelope");
       }
       if (importPassword.length < MIN_PASSWORD_LENGTH) {
-        throw new Error(`Digite a senha do arquivo (mínimo ${MIN_PASSWORD_LENGTH} caracteres).`);
+        throw new BackupIssue("shortFilePassword", MIN_PASSWORD_LENGTH);
       }
       const decrypted = await decryptBackup(parsed, importPassword);
       setPreview({ document: decrypted, fileName: file.name });
       setImportPassword("");
     } catch (error) {
-      setImportError(
-        error instanceof Error ? error.message : "Não foi possível validar o arquivo."
-      );
+      setImportError(backupIssue(error, "importFailed"));
     } finally {
       setImporting(false);
     }
@@ -253,20 +242,20 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         </span>
         <div>
           <h1 id="privacy-title" className={styles.title}>
-            Privacidade
+            {text("title")}
           </h1>
           <p className={styles.subtitle}>
-            Preferências, tela discreta, lixeira reversível e backup criptografado no aparelho.
+            {text("subtitle")}
           </p>
         </div>
       </header>
 
       <section className={styles.card} aria-labelledby="privacy-prefs-title">
         <h2 id="privacy-prefs-title" className={styles.cardTitle}>
-          Preferências
+          {text("preferences")}
         </h2>
         <p className={styles.cardHint}>
-          Ficam salvas no seu sistema e orientam como o app se apresenta.
+          {text("prefsHint")}
         </p>
 
         <button
@@ -278,9 +267,9 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
           disabled={savingPrefs}
         >
           <span className={styles.switchText}>
-            <span className={styles.switchLabel}>Baixo estímulo</span>
+            <span className={styles.switchLabel}>{text("lowStim")}</span>
             <span className={styles.switchDescription}>
-              Menos movimento, menos cor, mais silêncio visual.
+              {text("lowStimHint")}
             </span>
           </span>
           <span
@@ -302,9 +291,9 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
           disabled={savingPrefs}
         >
           <span className={styles.switchText}>
-            <span className={styles.switchLabel}>Sem pressão</span>
+            <span className={styles.switchLabel}>{text("noPressure")}</span>
             <span className={styles.switchDescription}>
-              Esconde as contagens na tela Hoje.
+              {text("noPressureHint")}
             </span>
           </span>
           <span
@@ -319,22 +308,22 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
 
         {prefsError && (
           <p className={styles.error} role="alert">
-            {prefsError}
+            {text(prefsError)}
           </p>
         )}
         {prefsSaved && !prefsError && (
           <p className={styles.status} role="status">
-            <Check size={15} aria-hidden /> Preferência salva.
+            <Check size={15} aria-hidden /> {text("saved")}
           </p>
         )}
       </section>
 
       <section className={styles.card} aria-labelledby="privacy-discreet-title">
         <h2 id="privacy-discreet-title" className={styles.cardTitle}>
-          Tela discreta
+          {text("discreet")}
         </h2>
         <p className={styles.cardHint}>
-          Cobre o conteúdo na hora, sem animação e sem mostrar nada sensível.
+          {text("discreetHint")}
         </p>
         <button
           ref={hideTriggerRef}
@@ -342,38 +331,38 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
           className={styles.secondaryButton}
           onClick={() => setHidden(true)}
         >
-          <EyeOff size={18} aria-hidden /> Ocultar tela agora
+          <EyeOff size={18} aria-hidden /> {text("hide")}
         </button>
       </section>
 
       <section className={styles.card} aria-labelledby="privacy-trash-title">
         <h2 id="privacy-trash-title" className={styles.cardTitle}>
-          Lixeira reversível
+          {text("trash")}
         </h2>
         <p className={styles.cardHint}>
-          A lixeira marca o registro e pode restaurá-lo. Apagar de vez é uma segunda escolha.
+          {text("trashHint")}
         </p>
 
         {trashError && (
           <p className={styles.error} role="alert">
-            {trashError}
+            {text(trashError)}
           </p>
         )}
 
         {trashable.length > 0 && (
           <>
-            <p className={styles.listLabel}>Registros ativos</p>
+            <p className={styles.listLabel}>{text("active")}</p>
             <ul className={styles.recordList}>
               {trashable.map((item) => (
                 <li key={item.id} className={styles.recordRow}>
                   <span className={styles.recordText}>
-                    <span className={styles.recordTitle}>{item.title || "Sem título"}</span>
-                    <span className={styles.recordKind}>{describeKind(item.kind)}</span>
+                    <span className={styles.recordTitle}>{title(item)}</span>
+                    <span className={styles.recordKind}>{recordKind(item.kind, language)}</span>
                   </span>
                   <button
                     type="button"
                     className={styles.iconButton}
-                    aria-label={`Mover ${item.title || "registro"} para a lixeira`}
+                    aria-label={text("moveLabel").replace("{name}", () => title(item))}
                     onClick={() => void handleTrash(item.id)}
                     disabled={trashPendingId === item.id}
                   >
@@ -386,16 +375,16 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         )}
 
         {trashed.length === 0 ? (
-          <p className={styles.emptyText}>Nada na lixeira agora.</p>
+          <p className={styles.emptyText}>{text("trashEmpty")}</p>
         ) : (
           <>
-            <p className={styles.listLabel}>Na lixeira</p>
+            <p className={styles.listLabel}>{text("inTrash")}</p>
             <ul className={styles.recordList}>
               {trashed.map((item) => (
                 <li key={item.id} className={styles.recordRow}>
                   <span className={styles.recordText}>
-                    <span className={styles.recordTitle}>{item.title || "Sem título"}</span>
-                    <span className={styles.recordKind}>{describeKind(item.kind)}</span>
+                    <span className={styles.recordTitle}>{title(item)}</span>
+                    <span className={styles.recordKind}>{recordKind(item.kind, language)}</span>
                   </span>
                   <span className={styles.rowActions}>
                     <button
@@ -404,7 +393,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
                       onClick={() => void handleRestore(item.id)}
                       disabled={trashPendingId === item.id}
                     >
-                      <RotateCcw size={15} aria-hidden /> Restaurar
+                      <RotateCcw size={15} aria-hidden /> {text("restore")}
                     </button>
                     {confirmDeleteId === item.id ? (
                       <>
@@ -414,21 +403,21 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
                           onClick={() => void handleDeleteForever(item.id)}
                           disabled={trashPendingId === item.id}
                         >
-                          Apagar
+                          {text("delete")}
                         </button>
                         <button
                           type="button"
                           className={styles.quietButton}
                           onClick={() => setConfirmDeleteId(null)}
                         >
-                          Cancelar
+                          {text("cancel")}
                         </button>
                       </>
                     ) : (
                       <button
                         type="button"
                         className={styles.iconButton}
-                        aria-label={`Apagar ${item.title || "registro"} de vez`}
+                        aria-label={text("deleteLabel").replace("{name}", () => title(item))}
                         onClick={() => setConfirmDeleteId(item.id)}
                       >
                         <X size={17} aria-hidden />
@@ -444,18 +433,18 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
 
       <section className={styles.card} aria-labelledby="privacy-backup-title">
         <h2 id="privacy-backup-title" className={styles.cardTitle}>
-          Backup criptografado
+          {text("backup")}
         </h2>
         <p className={styles.cardHint}>
-          Gerado no seu aparelho com AES-GCM e PBKDF2-SHA-256. Nada é enviado para servidores.
+          {text("backupHint")}
         </p>
 
         <div className={styles.backupGroup}>
           <h3 className={styles.groupTitle}>
-            <FileLock2 size={16} aria-hidden /> Exportar
+            <FileLock2 size={16} aria-hidden /> {text("exportTitle")}
           </h3>
           <label className={styles.label} htmlFor="privacy-export-password">
-            Senha do backup
+            {text("backupPassword")}
           </label>
           <input
             id="privacy-export-password"
@@ -468,7 +457,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
             onChange={(event) => setPassword(event.target.value)}
           />
           <label className={styles.label} htmlFor="privacy-export-confirm">
-            Repetir senha
+            {text("repeatPassword")}
           </label>
           <input
             id="privacy-export-confirm"
@@ -481,7 +470,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
             onChange={(event) => setConfirmPassword(event.target.value)}
           />
           <p className={styles.hint}>
-            <KeyRound size={14} aria-hidden /> Sem a senha não há recuperação. Anote em um lugar seguro.
+            <KeyRound size={14} aria-hidden /> {text("passwordHint")}
           </p>
           <button
             type="button"
@@ -489,29 +478,29 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
             onClick={() => void handleExport()}
             disabled={exporting}
           >
-            <Download size={18} aria-hidden /> {exporting ? "Criptografando…" : "Baixar backup"}
+            <Download size={18} aria-hidden /> {exporting ? text("encrypting") : text("download")}
           </button>
           {exportError && (
             <p className={styles.error} role="alert">
-              {exportError}
+              {text(exportError)}
             </p>
           )}
           {exportNotice && !exportError && (
             <p className={styles.status} role="status">
-              <Check size={15} aria-hidden /> {exportNotice}
+              <Check size={15} aria-hidden /> {text(exportNotice)}
             </p>
           )}
         </div>
 
         <div className={styles.backupGroup}>
           <h3 className={styles.groupTitle}>
-            <Lock size={16} aria-hidden /> Prévia de um backup
+            <Lock size={16} aria-hidden /> {text("preview")}
           </h3>
           <p className={styles.hint}>
-            Abre o arquivo, valida a senha e mostra o que há dentro. Nada é restaurado nem enviado.
+            {text("previewHint")}
           </p>
           <label className={styles.label} htmlFor="privacy-import-password">
-            Senha do arquivo
+            {text("filePassword")}
           </label>
           <input
             id="privacy-import-password"
@@ -524,7 +513,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
             onChange={(event) => setImportPassword(event.target.value)}
           />
           <label className={styles.fileLabel}>
-            <Upload size={18} aria-hidden /> Escolher arquivo
+            <Upload size={18} aria-hidden /> {text("chooseFile")}
             <input
               className={styles.fileInput}
               type="file"
@@ -538,40 +527,39 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
           </label>
           {importing && (
             <p className={styles.status} role="status">
-              Validando e decriptando…
+              {text("decrypting")}
             </p>
           )}
           {importError && (
             <p className={styles.error} role="alert">
-              {importError}
+              {text(importError)}
             </p>
           )}
           {preview && (
             <div className={styles.preview} role="status">
-              <p className={styles.previewTitle}>Prévia validada</p>
+              <p className={styles.previewTitle}>{text("validated")}</p>
               <p className={styles.previewText}>
-                {preview.document.items.length} registro
-                {preview.document.items.length === 1 ? "" : "s"} em {preview.fileName}
+                {backupSummary(preview.document.items.length, preview.fileName, language)}
               </p>
               <p className={styles.previewText}>
-                Exportado em {new Date(preview.document.exportedAt).toLocaleString("pt-BR")}
+                {text("exported")} {new Date(preview.document.exportedAt).toLocaleString(language)}
               </p>
               <ul className={styles.previewKinds}>
                 {summarizeKinds(preview.document).map((entry) => (
                   <li key={entry.kind}>
-                    {describeKind(entry.kind)}: {entry.count}
+                    {recordKind(entry.kind, language)}: {entry.count.toLocaleString(language)}
                   </li>
                 ))}
               </ul>
               <p className={styles.hint}>
-                Só prévia: nenhum registro foi restaurado ou enviado.
+                {text("previewOnly")}
               </p>
               <button
                 type="button"
                 className={styles.quietButton}
                 onClick={() => setPreview(null)}
               >
-                Descartar prévia
+                {text("discard")}
               </button>
             </div>
           )}
@@ -579,22 +567,21 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
       </section>
 
       <p className={styles.footer}>
-        Preferências e registros vivem apenas na API autenticada do seu sistema. Este painel não
-        grava dados no navegador.
+        {text("footer")}
       </p>
 
       {hidden && (
-        <div className={styles.discreetOverlay} role="dialog" aria-modal="true" aria-label="Tela oculta">
+        <div className={styles.discreetOverlay} role="dialog" aria-modal="true" aria-label={text("hidden")}>
           <div className={styles.discreetCard}>
             <Pause size={20} aria-hidden className={styles.discreetIcon} />
-            <p className={styles.discreetTitle}>Tela pausada</p>
+            <p className={styles.discreetTitle}>{text("paused")}</p>
             <button
               type="button"
               className={styles.discreetButton}
               onClick={() => setHidden(false)}
               autoFocus
             >
-              Voltar
+              {text("back")}
             </button>
           </div>
         </div>

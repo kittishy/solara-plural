@@ -1,3 +1,5 @@
+import type { Language } from "@/lib/i18n";
+import { panelCopy } from "./WorldsCopy";
 import {
   dayLabel,
   formatShortDate,
@@ -9,14 +11,14 @@ import type { ItemInput, RecordItem } from "./types";
 import { safeExternalHref, extraString } from "./Worlds.helpers";
 
 export const organizeLabels = {
-  event: "Agenda",
-  task: "Tarefas",
-  agreement: "Acordos",
-  inventory: "Inventário",
-  wish: "Desejos",
-  library: "Biblioteca",
-  diary: "Diário",
-};
+  event: "schedule",
+  task: "tasks",
+  agreement: "agreements",
+  inventory: "inventory",
+  wish: "wishes",
+  library: "library",
+  diary: "diary",
+} as const;
 export type OrganizeKind = keyof typeof organizeLabels;
 type Extra = RecordItem["extra"];
 export const isOrganizeItem = (item: RecordItem) =>
@@ -47,11 +49,17 @@ function grouped(items: RecordItem[], key: (item: RecordItem) => string) {
   }
   return Array.from(groups.entries());
 }
-export const groupAgenda = (items: RecordItem[], today: string) =>
+export const groupAgenda = (
+  items: RecordItem[],
+  today: string,
+  language: Language = "pt-BR",
+) =>
   grouped(sortAgenda(items), (item) => item.date || "").map(
     ([date, items]) => ({
       date,
-      label: date ? dayLabel(date, today) : "Sem data",
+      label: date
+        ? dayLabel(date, today, language)
+        : panelCopy(language)("undated"),
       items,
     }),
   );
@@ -62,8 +70,8 @@ export const readTaskStatus = ({
   extra: { status },
 }: RecordItem): TaskStatus =>
   status === "doing" || status === "done" ? status : "todo";
-export const taskStatusLabel = (s: TaskStatus) =>
-  ({ todo: "A fazer", doing: "Fazendo", done: "Concluídas" })[s];
+export const taskStatusLabel = (s: TaskStatus, language: Language = "pt-BR") =>
+  panelCopy(language)(s === "done" ? "completed" : s);
 export const moveTaskStatus = (s: TaskStatus, direction: 1 | -1) =>
   statuses[statuses.indexOf(s) + direction] ?? null;
 export const nextTaskStatus = (s: TaskStatus) => moveTaskStatus(s, 1) ?? "todo";
@@ -88,16 +96,30 @@ export const adjustQuantity = (extra: Extra, delta: number): Extra => ({
   ...extra,
   quantity: Math.max(0, readQuantity(extra) + delta),
 });
-export const groupInventory = (items: RecordItem[]) =>
+export const groupInventory = (
+  items: RecordItem[],
+  language: Language = "pt-BR",
+) =>
   grouped(items, (item) => readLocation(item.extra))
-    .sort(([a], [b]) => Number(!a) - Number(!b) || a.localeCompare(b, "pt-BR"))
-    .map(([location, items]) => ({ location: location || "Sem local", items }));
-export const books = { quero: "Quero ler", lendo: "Lendo", lido: "Já li" };
+    .sort(([a], [b]) => Number(!a) - Number(!b) || a.localeCompare(b, language))
+    .map(([location, items]) => ({
+      location: location || panelCopy(language)("noLocation"),
+      items,
+    }));
+export const books = {
+  quero: "toRead",
+  lendo: "readingNow",
+  lido: "read",
+} as const;
 export const readBookStatus = ({ status }: Extra): keyof typeof books =>
   status === "lendo" || status === "lido" ? status : "quero";
 export const nextBookStatus = (s: keyof typeof books) =>
   (({ quero: "lendo", lendo: "lido", lido: "quero" }) as const)[s];
-export const priorities = { alta: "Alta", media: "Média", baixa: "Baixa" };
+export const priorities = {
+  alta: "high",
+  media: "medium",
+  baixa: "low",
+} as const;
 export const readWishPriority = ({
   priority,
 }: Extra): keyof typeof priorities =>
@@ -121,7 +143,10 @@ export function emptyOrganizeDraft(
 ) {
   const extra = item?.extra ?? {};
   return {
-    title: item?.title ?? "",
+    title:
+      item?.kind === "diary" && item.extra.autoDiaryTitle === true
+        ? ""
+        : (item?.title ?? ""),
     body: item?.body ?? "",
     memberId: item?.memberId ?? (null as string | null),
     date: item?.date ?? (kind === "event" || kind === "diary" ? today : ""),
@@ -138,41 +163,40 @@ export function emptyOrganizeDraft(
   };
 }
 export type OrganizeDraft = ReturnType<typeof emptyOrganizeDraft>;
-export function validateOrganizeDraft(kind: OrganizeKind, d: OrganizeDraft) {
+export function validateOrganizeDraft(
+  kind: OrganizeKind,
+  d: OrganizeDraft,
+  language: Language = "pt-BR",
+) {
+  const tr = panelCopy(language);
   const errors: string[] = [];
-  if (kind !== "diary" && !d.title.trim())
-    errors.push("Dê um nome para este item.");
-  if (kind === "event" && !d.date)
-    errors.push("Escolha uma data para o evento.");
-  if (d.date && !isIsoDate(d.date))
-    errors.push("Use uma data válida (AAAA-MM-DD).");
+  if (kind !== "diary" && !d.title.trim()) errors.push(tr("nameError"));
+  if (kind === "event" && !d.date) errors.push(tr("eventError"));
+  if (d.date && !isIsoDate(d.date)) errors.push(tr("dateError"));
   if (d.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))
-    errors.push("Use um horário válido (HH:MM).");
-  if (kind === "diary" && !d.body.trim())
-    errors.push("Escreva no diário antes de salvar.");
-  if (kind === "agreement" && !d.body.trim())
-    errors.push("Escreva o combinado antes de salvar.");
+    errors.push(tr("timeError"));
+  if (kind === "diary" && !d.body.trim()) errors.push(tr("diaryError"));
+  if (kind === "agreement" && !d.body.trim()) errors.push(tr("agreementError"));
   if (kind === "inventory") {
-    if (!d.location.trim()) errors.push("Informe onde o item fica guardado.");
+    if (!d.location.trim()) errors.push(tr("locationError"));
     if (!Number.isSafeInteger(d.quantity) || d.quantity < 0)
-      errors.push(
-        "A quantidade precisa ser um número inteiro maior ou igual a zero.",
-      );
+      errors.push(tr("quantityError"));
   }
-  if (d.url.trim() && !readSafeUrl(d.url))
-    errors.push("Use um link http:// ou https://.");
+  if (d.url.trim() && !readSafeUrl(d.url)) errors.push(tr("urlError"));
   return errors;
 }
 export function buildOrganizeInput(
   kind: OrganizeKind,
   d: OrganizeDraft,
+  language: Language = "pt-BR",
 ): ItemInput {
+  const tr = panelCopy(language);
   const date = normalizeIsoDate(d.date);
   const extra = {
     event: { responsibleId: d.memberId, time: d.time },
     task: { status: d.status },
     agreement: {},
-    diary: {},
+    diary: d.title.trim() ? {} : { autoDiaryTitle: true },
     inventory: {
       location: d.location.trim(),
       quantity: Math.floor(d.quantity),
@@ -189,10 +213,21 @@ export function buildOrganizeInput(
     kind,
     title:
       d.title.trim() ||
-      (date ? "Diário de " + formatShortDate(date) : "Diário"),
+      (date
+        ? tr("diaryFor") + " " + formatShortDate(date, language)
+        : tr("diary")),
     body: d.body.trim(),
     memberId: d.memberId,
     date,
     extra,
   };
+}
+
+export function localizedTime(time: string, language: Language) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return time;
+  return new Intl.DateTimeFormat(language, {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(new Date("2000-01-01T" + time + "Z"));
 }

@@ -1,3 +1,4 @@
+import { careMessages, sensoryPresets } from "./CareCopy";
 /**
  * CareLogic — pure helpers behind the Care section.
  *
@@ -11,21 +12,13 @@ export const CARE_KINDS = ["comfort", "phrase", "orientation", "sensory"] as con
 export type CareKind = (typeof CARE_KINDS)[number];
 
 export const CARE_KIND_LABELS: Record<CareKind, string> = {
-  comfort: "Conforto",
-  phrase: "Frases",
-  orientation: "Orientação",
-  sensory: "Sensorial",
+  comfort: careMessages.comfort["pt-BR"],
+  phrase: careMessages.phrase["pt-BR"],
+  orientation: careMessages.orientation["pt-BR"],
+  sensory: careMessages.sensory["pt-BR"],
 };
 
-/** Sensory toggles offered as suggestions. Free text is still allowed. */
-export const SENSORY_TAGS = [
-  "Luz baixa",
-  "Som baixo",
-  "Toque leve",
-  "Sem pressa",
-  "Espaço silencioso",
-  "Sem telas brilhantes",
-] as const;
+export const SENSORY_TAGS = sensoryPresets;
 
 /** Minimal shape this module needs from a continuity record. */
 export interface CareItem {

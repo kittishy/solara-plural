@@ -1,3 +1,5 @@
+import { todayCopy } from '@/components/continuity/today-i18n';
+import { isLanguage } from '@/lib/i18n';
 import { createHash } from 'node:crypto';
 import { and, eq, gte, lt, inArray } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
@@ -177,7 +179,9 @@ export async function saveDraft(systemId: string, input: Record<string, unknown>
     return { ok: false, error: 'Invalid draft id', status: 400 };
   }
   const result = validateContinuityCreate({
-    kind: 'context', title: 'Nota rápida', body: input.body, date: input.date,
+    kind: 'context',
+    title: todayCopy[isLanguage(input.language) ? input.language : 'pt-BR'].quickNote,
+    body: input.body, date: input.date,
   });
   if (!result.ok) return { ok: false, error: result.error, status: 400 };
   if (!result.value.body.trim()) return { ok: false, error: 'Missing draft text', status: 400 };
@@ -186,6 +190,7 @@ export async function saveDraft(systemId: string, input: Record<string, unknown>
     id: 'draft:' + createHash('sha256').update(systemId + ':' + input.id).digest('base64url'),
     systemId, kind: 'context', title: result.value.title,
     body: result.value.body, date: result.value.date,
+    extra: JSON.stringify({ generatedTitle: 'quickNote' }),
   }).onConflictDoNothing({ target: continuityRecords.id });
   return { ok: true, value: true };
 }

@@ -1,41 +1,14 @@
+import type { Language } from "@/lib/i18n";
+import { todayCopy, displayTitle } from "./today-i18n";
 import type { PanelMember, RecordItem } from "./types";
 
 export type Energy = "low" | "medium" | "high";
 
-export const ENERGY_OPTIONS: ReadonlyArray<{
-  value: Energy;
-  label: string;
-  hint: string;
-}> = [
-  { value: "low", label: "Baixa", hint: "Pouca energia" },
-  { value: "medium", label: "Média", hint: "No ritmo" },
-  { value: "high", label: "Alta", hint: "Com gás" },
-];
+export const ENERGY_OPTIONS = ["low","medium","high"] as const;
+export const MOOD_OPTIONS = ["calmo","bem","cansado","ansioso","triste","sensivel"] as const;
 
-export const MOOD_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "calmo", label: "Calmo" },
-  { value: "bem", label: "Bem" },
-  { value: "cansado", label: "Cansado" },
-  { value: "ansioso", label: "Ansioso" },
-  { value: "triste", label: "Triste" },
-  { value: "sensivel", label: "Sensível" },
-];
-
-const ENERGY_LABEL: Record<Energy, string> = {
-  low: "baixa",
-  medium: "média",
-  high: "alta",
-};
-
-const TIMELINE_KINDS = new Set(["note", "task", "event", "context", "front", "diary", "handoff", "aware", "uncertain"]);
-
-const TIMELINE_KIND_LABEL: Record<string, string> = {
-  front: "Frente",
-  note: "Nota",
-  context: "Contexto", diary: "Diário", handoff: "Passagem", aware: "Co-consciência", uncertain: "Frente incerta",
-  task: "Tarefa",
-  event: "Evento",
-};
+const timelineKinds = ["note", "task", "event", "context", "front", "diary", "handoff", "aware", "uncertain"] as const;
+const TIMELINE_KINDS = new Set<string>(timelineKinds);
 
 export type TimelineEntry = {
   id: string;
@@ -141,14 +114,15 @@ function effectiveDayKey(item: RecordItem): string {
 export function memberNames(
   frontIds: string[],
   members: PanelMember[],
+  language: Language = "pt-BR",
 ): string[] {
+  const c = todayCopy[language];
   const byId = new Map(members.map((member) => [member.id, member.name]));
-  return frontIds.map((id) => byId.get(id) ?? "Alguém do sistema");
+  return frontIds.map((id) => byId.get(id) ?? c.anonymousMember);
 }
 
-function joinNames(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}`;
+function joinNames(names: string[], language: Language): string {
+  return new Intl.ListFormat(language).format(names);
 }
 
 function timelineTime(item: RecordItem): number {
@@ -164,17 +138,19 @@ export function buildTimeline(
   frontIds: string[],
   members: PanelMember[],
   now: Date,
+  language: Language = "pt-BR",
 ): TimelineEntry[] {
+  const c = todayCopy[language];
   const todayKey = formatLocalDayKey(now);
   const entries: TimelineEntry[] = [];
 
   if (frontIds.length > 0) {
-    const names = memberNames(frontIds, members);
+    const names = memberNames(frontIds, members, language);
     entries.push({
       id: `front:${frontIds.join("+")}`,
       kind: "front",
-      kindLabel: TIMELINE_KIND_LABEL.front,
-      label: `Frente atual · ${joinNames(names)}`,
+      kindLabel: c.front,
+      label: `${c.currentFront} · ${joinNames(names, language)}`,
       time: null,
     });
   }
@@ -190,10 +166,10 @@ export function buildTimeline(
     );
 
   for (const item of todayItems) {
-    const kind = item.kind;
+    const kind = item.kind as typeof timelineKinds[number];
     const time =
       timelineTime(item) > 0
-        ? new Date(timelineTime(item)).toLocaleTimeString("pt-BR", {
+        ? new Date(timelineTime(item)).toLocaleTimeString(language, {
             hour: "2-digit",
             minute: "2-digit",
           })
@@ -201,8 +177,8 @@ export function buildTimeline(
     entries.push({
       id: item.id,
       kind,
-      kindLabel: TIMELINE_KIND_LABEL[kind] ?? "Item",
-      label: item.title || "Sem título",
+      kindLabel: c[kind],
+      label: displayTitle(item, language) || c.untitled,
       detail: item.body.trim() || undefined,
       time,
       memberId: item.memberId,
@@ -213,16 +189,13 @@ export function buildTimeline(
   return entries;
 }
 
-function moodLabel(value: string): string {
-  const match = MOOD_OPTIONS.find(
-    (option) => option.value === value.toLowerCase(),
-  );
-  if (match) return match.label;
-  return value.charAt(0).toUpperCase() + value.slice(1);
+function moodLabel(value: string, language: Language): string {
+  const key = MOOD_OPTIONS.find(mood => mood === value);
+  return key ? todayCopy[language][key] : value;
 }
 
-function formatLongDate(date: Date): string {
-  const formatted = new Intl.DateTimeFormat("pt-BR", {
+function formatLongDate(date: Date, language: Language): string {
+  const formatted = new Intl.DateTimeFormat(language, {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -230,49 +203,52 @@ function formatLongDate(date: Date): string {
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
-function formatShortDate(item: RecordItem): string {
+function formatShortDate(item: RecordItem, language: Language): string {
   const key = effectiveDayKey(item);
   if (!key) return "";
   const [year, month, day] = key.split("-").map(Number);
   if (!year || !month || !day) return key;
-  return new Intl.DateTimeFormat("pt-BR", {
+  return new Intl.DateTimeFormat(language, {
     day: "numeric",
     month: "short",
   }).format(new Date(year, month - 1, day));
 }
 
-function messageFromError(error: unknown): string {
+function messageFromError(error: unknown, language: Language): string {
+  const c = todayCopy[language];
   if (error instanceof Error && error.message.trim()) return error.message;
-  return "Não foi possível salvar agora. Tente de novo em instantes.";
+  return c.genericError;
 }
 
 function frontMessage(
   names: string[],
   checkin: CheckinValue | null,
   preferences: PreferencesValue,
+  language: Language,
 ): string {
+  const c = todayCopy[language];
   const parts: string[] = [];
   if (names.length > 1) {
     parts.push(
-      `Vocês estão na frente agora.`,
+      c.severalFront,
     );
   } else if (names.length === 1) {
-    parts.push(`Aqui está o que ficou para hoje.`);
+    parts.push(c.singleFront);
   } else {
     parts.push(
-      "Ninguém está marcado na frente agora. Se a frente estiver incerta, tudo bem registrar isso.",
+      c.emptyFront,
     );
   }
 
   if (checkin?.energy === "low") {
-    parts.push("Uma coisa de cada vez.");
+    parts.push(c.oneThing);
   } else if (checkin?.energy === "high") {
-    parts.push("Escolha por onde começar.");
+    parts.push(c.choose);
   }
 
-  if (preferences.noPressure) parts.push("Sem pressão hoje. Só o que couber.");
+  if (preferences.noPressure) parts.push(c.noPressureToday);
   if (preferences.lowStim) {
-    parts.push("Modo de baixo estímulo ativo.");
+    parts.push(c.lowActiveAlt);
   }
   return parts.join(" ");
 }
@@ -285,4 +261,4 @@ function sortedByRecency(items: RecordItem[]): RecordItem[] {
   });
 }
 
-export { ENERGY_LABEL, effectiveDayKey, formatLongDate, formatShortDate, frontMessage, joinNames, messageFromError, moodLabel, sortedByRecency };
+export { effectiveDayKey, formatLongDate, formatShortDate, frontMessage, joinNames, messageFromError, moodLabel, sortedByRecency };

@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { displayTitle } from "../today-i18n";
 import Today from "../Today";
 import {
   buildTimeline,
@@ -232,4 +233,34 @@ describe("Today panel", () => {
     expect(html).toContain("Calmo");
     expect(html).not.toContain("Como você chega hoje?");
   });
+});
+
+const locale = vi.hoisted(() => ({ language: "pt-BR" }));
+vi.mock("@/components/providers/LanguageProvider", () => ({useLanguage: () => locale}));
+
+describe("localized Today", () => {
+  it.each([
+    ["en","How are you today?","Energy","Handoff note"],
+    ["es","¿Cómo llegas hoy?","Energía","Mensaje de relevo"],
+  ])("localizes controls and generated titles while keeping user text in %s", (language, prompt, energy, handoff) => {
+    locale.language = language;
+    try {
+      const markup = renderToday([
+        makeItem({ id:"h", kind:"handoff", title:"Recado de passagem", extra:{ generatedTitle:"handoff" }, body:"Uma frase minha." }),
+        makeItem({ id:"k", kind:"handoff", title:"Recado de passagem" }),
+      ]);
+      expect(markup).toContain(prompt);
+      expect(markup).toContain(energy);
+      expect(markup).toContain(handoff);
+      expect(markup).toContain("Recado de passagem");
+      expect(markup).toContain("Uma frase minha.");
+      expect(markup).not.toContain("Guardar check-in");
+    } finally { locale.language = "pt-BR"; }
+  });
+});
+
+it("translates only generated draft and check-in titles for older records", () => {
+  expect(displayTitle(makeItem({id:"draft:original", kind:"context", title:"Nota rápida"}), "en")).toBe("Quick note");
+  expect(displayTitle(makeItem({id:"draft:original", kind:"context", title:"Minha nota"}), "es")).toBe("Minha nota");
+  expect(displayTitle(makeItem({id:"old", kind:"checkin", title:"Check-in de hoje"}), "es")).toBe("Registro de hoy");
 });

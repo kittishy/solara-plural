@@ -1,21 +1,25 @@
 "use client";
 
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { todayCopy } from "./today-i18n";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NotebookPen } from "lucide-react";
 import { formatLocalDayKey } from "./TodayLogic";
 import { syncDraft, type Draft } from "./draft";
 import styles from "./Continuity.module.css";
 
-const messages = {
-  idle: "",
-  sending: "Confirmando a conta e salvando…",
-  waiting: "Sem conexão. Vamos tentar salvar quando a internet voltar.",
-  retry: "Não foi possível confirmar o envio. Tente novamente.",
-  account: "A conta mudou. Entre na conta original para salvar esta nota.",
-  saved: "Nota salva em Hoje.",
-};
-
 export default function QuickNote({ systemId, refresh }: { systemId: string; refresh: () => void }) {
+  const { language } = useLanguage();
+  const c = todayCopy[language];
+  const messages = {
+    idle: "",
+    sending: c.sending,
+    waiting: c.waiting,
+    retry: c.retryNote,
+    account: c.account,
+    saved: c.saved,
+  };
   const [body, setBody] = useState("");
   const [status, setStatus] = useState<keyof typeof messages>("idle");
   const pending = useRef<Draft | null>(null);
@@ -52,21 +56,21 @@ export default function QuickNote({ systemId, refresh }: { systemId: string; ref
 
   return (
     <details className={styles.draft}>
-      <summary><NotebookPen size={18} aria-hidden="true"/>Nota rápida {body && "· rascunho"}</summary>
-      <p>Sem internet, a nota fica só nesta página até a conexão voltar. Sair ou recarregar antes de sincronizar apaga o rascunho.</p>
-      <textarea aria-label="Nota rápida" rows={3} maxLength={4000} value={body}
+      <summary><NotebookPen size={18} aria-hidden="true"/>{c.quickNote} {body && c.draft}</summary>
+      <p>{c.draftInfo}</p>
+      <textarea aria-label={c.quickNote} rows={3} maxLength={4000} value={body}
         readOnly={status !== "idle" && status !== "saved"}
         onChange={event => { setStatus("idle"); setBody(event.target.value); }} />
       <button type="button" disabled={!body.trim() || status === "sending"} onClick={() => {
-        pending.current ??= { systemId, id: crypto.randomUUID(), date: formatLocalDayKey(new Date()), body: body.trim() };
+        pending.current ??= { systemId, id: crypto.randomUUID(), date: formatLocalDayKey(new Date()), language, body: body.trim() };
         void send();
-      }}>{status === "retry" || status === "account" || status === "waiting" ? "Tentar novamente" : "Salvar nota"}</button>
+      }}>{status === "retry" || status === "account" || status === "waiting" ? c.retry : c.saveNote}</button>
       {body && status !== "sending" && <button type="button" onClick={() => {
-        if (!window.confirm("Descartar este rascunho?")) return;
+        if (!window.confirm(c.confirmDiscard)) return;
         pending.current = null;
         setBody("");
         setStatus("idle");
-      }}>Descartar</button>}
+      }}>{c.discard}</button>}
       <p role="status">{messages[status]}</p>
     </details>
   );

@@ -34,3 +34,15 @@ describe("neutral push", () => {
     await expect(readNeutralPush("recipient")).rejects.toThrow("connection");
   });
 });
+
+it.each([
+  ["en", "You have a new update."],
+  ["es", "Tienes una nueva actualización."],
+  ["pt-BR", "Você tem uma nova atualização."],
+  [undefined, "Você tem uma nova atualização."],
+])("uses the recipient’s saved locale for a generic alert (%s)", async (language, expected) => {
+  lookup.mockResolvedValueOnce({ extra: JSON.stringify({ neutral: true, language }) });
+  const result = await deliveryContent("recipient", detailed);
+  expect(result.body).toBe(expected);
+  expect(JSON.stringify(result)).not.toMatch(/Ari|origin|recipient/);
+});

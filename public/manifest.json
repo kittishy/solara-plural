@@ -2,7 +2,7 @@
   "id": "/?source=pwa",
   "name": "Solara Plural",
   "short_name": "Solara",
-  "description": "A warm private space for plural systems to organize members, track fronting, and keep notes.",
+  "description": "Um espaço privado e acolhedor para sistemas plurais organizarem membros, acompanharem o front e fazerem anotações.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
@@ -44,7 +44,7 @@
     {
       "name": "Front",
       "short_name": "Front",
-      "description": "Update who's fronting",
+      "description": "Atualizar quem está no front",
       "url": "/front?source=shortcut",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
@@ -56,9 +56,9 @@
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Notifications",
-      "short_name": "Notifs",
-      "description": "View notifications",
+      "name": "Notificações",
+      "short_name": "Avisos",
+      "description": "Ver notificações",
       "url": "/notifications?source=shortcut",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }

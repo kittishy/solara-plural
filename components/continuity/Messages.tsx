@@ -1,4 +1,7 @@
 "use client";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { panelCopy, panelLabels } from "./WorldsCopy";
+
 import { useRef, useState, useEffect, type PointerEvent } from "react";
 import { Heart, Mail, MailOpen, Pin, Vote, Bell } from "lucide-react";
 import type { PanelProps, RecordItem } from "./types";
@@ -23,12 +26,12 @@ import s from "./WorldsPanels.module.css";
 import c from "./Messages.module.css";
 
 const labels = {
-  letter: "Cartas",
-  board: "Mural",
-  poll: "Enquetes",
-  thanks: "Gratidão",
-  conditional: "Ao entrar no front",
-};
+  letter: "letters",
+  board: "board",
+  poll: "polls",
+  thanks: "thanks",
+  conditional: "onFront",
+} as const;
 const icons = {
   letter: MailOpen,
   board: Pin,
@@ -37,21 +40,19 @@ const icons = {
   conditional: Bell,
 };
 const add = {
-  letter: "Nova carta",
-  board: "Novo aviso",
-  poll: "Criar enquete",
-  thanks: "Agradecer",
-  conditional: "Criar recado",
-};
+  letter: "newLetter",
+  board: "newNotice",
+  poll: "newPoll",
+  thanks: "sayThanks",
+  conditional: "newMessage",
+} as const;
 const hints = {
-  letter:
-    "Escreva para alguém do sistema. Todos que usam esta conta podem ler as cartas.",
-  board: "Deixe um aviso para todos, com um desenho se quiser.",
-  poll: "Cada toque registra um voto sem guardar o nome de quem votou. É possível votar mais de uma vez.",
-  thanks: "Guarde aqui um gesto que fez diferença no dia.",
-  conditional:
-    "O recado aparece nesta lista quando o destinatário estiver no front. Todos com acesso à conta podem consultar os dados.",
-};
+  letter: "lettersHint",
+  board: "boardHint",
+  poll: "pollsHint",
+  thanks: "thanksHint",
+  conditional: "onFrontHint",
+} as const;
 
 function Sketch({
   initial,
@@ -60,6 +61,9 @@ function Sketch({
   initial: string | null;
   onChange: (s: string | null) => void;
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const canvas = useRef<HTMLCanvasElement>(null);
   const active = useRef<number | null>(null);
   useEffect(() => {
@@ -114,12 +118,12 @@ function Sketch({
   }
   return (
     <details>
-      <summary>Desenhar no aviso</summary>
+      <summary>{tr("draw")}</summary>
       <canvas
         className={c.canvas}
         width={320}
         height={160}
-        aria-label="Área para desenhar com toque ou mouse"
+        aria-label={tr("canvas")}
         ref={canvas}
         onPointerDown={draw}
         onPointerMove={draw}
@@ -133,7 +137,7 @@ function Sketch({
           onChange(null);
         }}
       >
-        Apagar desenho
+        {tr("clearDrawing")}
       </button>
     </details>
   );
@@ -151,6 +155,9 @@ function Compose({
   members: PanelProps["members"];
   items: RecordItem[];
 }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const item = records.editing;
   const initial = item ? m.readSketch(item.extra) : null;
   const [draft, set] = useState<m.MessageDraft>(() =>
@@ -181,9 +188,9 @@ function Compose({
         items.find((entry) => entry.id === item.id),
       )
     ) {
-      return "A enquete mudou. Feche esta edição para conferir os votos atuais.";
+      return tr("pollConflict");
     }
-    const error = m.validateMessageDraft(draft)[0];
+    const error = m.validateMessageDraft(draft, language)[0];
     if (error) return error;
     const input = m.buildMessageInput(draft);
     if (kind === "letter") input.extra = { theme };
@@ -191,12 +198,12 @@ function Compose({
   }
   return (
     <Editor
-      title={item ? "Editar mensagem" : add[kind]}
+      title={item ? tr("editMessage") : tr(add[kind])}
       records={records}
       submit={submit}
     >
       <label>
-        {kind === "poll" ? "Pergunta" : "Título"}
+        {kind === "poll" ? tr("question") : tr("title")}
         <input
           required
           maxLength={200}
@@ -207,7 +214,7 @@ function Compose({
       {kind !== "poll" && kind !== "board" && (
         <MemberField
           members={members}
-          label="Para"
+          label={tr("to")}
           required={kind === "conditional"}
           value={draft.memberId}
           onChange={(memberId) => patch({ memberId })}
@@ -215,18 +222,18 @@ function Compose({
       )}
       {kind === "letter" && (
         <label>
-          Cor do envelope
+          {tr("envelope")}
           <select value={theme} onChange={(e) => choose(e.target.value)}>
             {WORLD_THEMES.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.label}
+                {tr(t.label)}
               </option>
             ))}
           </select>
         </label>
       )}
       <label>
-        {kind === "poll" ? "Contexto (opcional)" : "Mensagem"}
+        {kind === "poll" ? tr("context") : tr("message")}
         <textarea
           maxLength={20000}
           rows={4}
@@ -236,7 +243,7 @@ function Compose({
       </label>
       {kind === "poll" && (
         <label>
-          Opções, uma por linha (2 a 8)
+          {tr("optionsHint")}
           <textarea
             rows={4}
             maxLength={968}
@@ -254,16 +261,19 @@ function Compose({
               checked={draft.pinned}
               onChange={(e) => patch({ pinned: e.target.checked })}
             />
-            Fixar no topo
+            {tr("pinTop")}
           </label>
         </>
       )}
-      <small>{hints[kind]}</small>
+      <small>{tr(hints[kind])}</small>
     </Editor>
   );
 }
 
 function Poll({ item, records }: { item: RecordItem; records: Records }) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const votes = m.readPollVotes(item.extra);
   return (
     <div className={s.stack}>
@@ -292,12 +302,15 @@ function Poll({ item, records }: { item: RecordItem; records: Records }) {
         );
       })}
       <small aria-live="polite">
-        Votos sem identificação · {m.pollTotal(votes)}
+        {tr("votes")} {m.pollTotal(votes)}
       </small>
     </div>
   );
 }
 export default function Messages(props: PanelProps) {
+  const { language } = useLanguage();
+  const tr = panelCopy(language);
+
   const [kind, change] = useState<m.MessageKind>("letter");
   const records = useRecords(props);
   const items = m.sortMessages(
@@ -311,33 +324,31 @@ export default function Messages(props: PanelProps) {
   const Icon = icons[kind];
   return (
     <Section
-      title="Correio interno"
-      subtitle="Um espaço compartilhado por todo o sistema."
+      title={tr("mailbox")}
+      subtitle={tr("mailSub")}
       icon={Mail}
       kind={kind}
-      options={labels}
+      options={panelLabels(labels, language)}
       change={change}
-      add={add[kind]}
+      add={tr(add[kind])}
       unavailable={kind === "conditional" && !props.members.length}
       records={records}
     >
       {kind === "conditional" && !props.members.length && (
-        <Link href="/members/new">
-          Adicionar destinatário à lista de membros
-        </Link>
+        <Link href="/members/new">{tr("addRecipient")}</Link>
       )}
       {items.length === 0 ? (
         <div className={s.empty}>
           {kind === "letter" ? <Stationery /> : <Icon size={30} aria-hidden />}
-          <h3>{labels[kind]}</h3>
-          <p>{hints[kind]}</p>
+          <h3>{tr(labels[kind])}</h3>
+          <p>{tr(hints[kind])}</p>
         </div>
       ) : (
-        <p className={s.muted}>{hints[kind]}</p>
+        <p className={s.muted}>{tr(hints[kind])}</p>
       )}
       {hidden > 0 && (
         <p className={s.muted}>
-          Aguardando o destinatário entrar no front · {hidden}
+          {tr("waiting")} {hidden}
         </p>
       )}
       <div className={s.grid}>
@@ -345,9 +356,11 @@ export default function Messages(props: PanelProps) {
           const sketch = kind === "board" ? m.readSketch(item.extra) : null;
           const meta = [
             item.memberId
-              ? "Para " + memberName(props.members, item.memberId)
-              : "Todo o sistema",
-            m.formatMessageDate(item.date),
+              ? tr("to") +
+                " " +
+                memberName(props.members, item.memberId, language)
+              : tr("everyone"),
+            m.formatMessageDate(item.date, language),
           ]
             .filter(Boolean)
             .join(" · ");
@@ -357,7 +370,7 @@ export default function Messages(props: PanelProps) {
               {sketch && (
                 <div
                   role="img"
-                  aria-label={"Desenho de " + item.title}
+                  aria-label={tr("drawing") + " " + item.title}
                   className={c.drawing}
                   style={{ backgroundImage: "url(" + sketch + ")" }}
                 />
@@ -379,7 +392,7 @@ export default function Messages(props: PanelProps) {
                     }
                   >
                     <Pin size={16} />
-                    {item.extra.pinned ? "Desafixar" : "Fixar"}
+                    {item.extra.pinned ? tr("unpin") : tr("pin")}
                   </button>
                 )}
               </Actions>
@@ -401,7 +414,7 @@ export default function Messages(props: PanelProps) {
           ) : (
             <article className={s.card} key={item.id}>
               <small>
-                {item.extra.pinned === true ? "Fixado · " : ""}
+                {item.extra.pinned === true ? tr("pinned") + " " : ""}
                 {meta}
               </small>
               <h3>{item.title}</h3>
