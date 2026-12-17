@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { MemberColorPicker } from "@/components/members/MemberColorPicker";
 import { BottomSheet } from "@/components/glass/BottomSheet";
 import { cn } from "@/lib/utils";
+import { useAccountType } from "@/components/providers/AccountTypeProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import {
   readStoredCustomTheme,
@@ -41,12 +42,13 @@ type ColorField = keyof SolaraCustomColors;
 export default function ThemeSettingsPage() {
   const { theme, setTheme, forcedTheme } = useTheme();
   const { t } = useLanguage();
+  const singlet = useAccountType() === "singlet";
 
   const COLOR_ROWS: { field: ColorField; label: string }[] = [
     { field: "bg", label: t("theme.bg") },
     { field: "surface", label: t("theme.surface") },
     { field: "primary", label: t("theme.primary") },
-    { field: "front", label: t("theme.front") },
+    ...(singlet ? [] : [{ field: "front" as const, label: t("theme.front") }]),
     { field: "text", label: t("theme.text") },
     { field: "border", label: t("theme.border") },
   ];
@@ -190,12 +192,12 @@ export default function ThemeSettingsPage() {
           </div>
         </div>
 
-        <MemberThemeSettings />
+        {!singlet && <MemberThemeSettings />}
 
         {/* B) Custom colors */}
         <div>
           <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
-            {t("theme.systemColors")}
+            {t(singlet ? "theme.colors" : "theme.systemColors")}
           </p>
           <GroupedSection>
             {COLOR_ROWS.map(({ field, label }, idx) => (

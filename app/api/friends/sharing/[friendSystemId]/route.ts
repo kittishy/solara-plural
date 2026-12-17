@@ -1,14 +1,27 @@
 import { visibleFrontMembers } from '@/lib/friend-front';
 import {
-  friendSharePresets, parseFriendSharePreset, parseShareDurationHours, resolveShare,
-  serializeShareFieldVisibility, shareExpiryFromHours, visibleMemberFromShare,
+  friendSharePresets,
+  parseFriendSharePreset,
+  parseShareDurationHours,
+  resolveShare,
+  shareForConfirmedFriend,
+  serializeShareFieldVisibility,
+  shareExpiryFromHours,
+  visibleMemberFromShare,
 } from '@/lib/friend-visibility';
 import { createId } from '@paralleldrive/cuid2';
 import { and, desc, eq, or, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/lib/db';
-import { frontEntries, members, systemBlocks, systemFriendMemberShares, systemFriendships, systems } from '@/lib/db/schema';
-import { err, ok, requireAuth, parseJsonRecord } from '@/lib/api/helpers';
+import {
+  frontEntries,
+  members,
+  systemBlocks,
+  systemFriendMemberShares,
+  systemFriendships,
+  systems,
+} from '@/lib/db/schema';
+import { err, ok, requireSystemAuth, parseJsonRecord } from '@/lib/api/helpers';
 import {
   canonicalFriendPair,
   defaultFieldVisibilityForLevel,
@@ -58,13 +71,13 @@ async function ensureActiveFriendship(ownerSystemId: string, friendSystemId: str
     return { error: err('Active friendship required to configure sharing.', 404) } as const;
   }
 
-  return { friend: friendAccount } as const;
+  return { friend: friendAccount, friendshipId: friendship.id } as const;
 }
 
 // GET /api/friends/sharing/[friendSystemId]
 // Returns per-member visibility for the signed-in owner system.
-export async function GET(_request: Request, { params }: Params) {
-  const auth = await requireAuth();
+export async function GET(request: Request, { params }: Params) {
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { friendSystemId } = await params;
@@ -76,7 +89,17 @@ export async function GET(_request: Request, { params }: Params) {
 
   const [ownedMembers, shareRows, activeFront] = await Promise.all([
     db.query.members.findMany({
-      columns: { id: true, name: true, isArchived: true, pronouns: true, description: true, role: true, tags: true, color: true, avatarUrl: true },
+      columns: {
+        id: true,
+        name: true,
+        isArchived: true,
+        pronouns: true,
+        description: true,
+        role: true,
+        tags: true,
+        color: true,
+        avatarUrl: true,
+      },
       where: eq(members.systemId, auth.systemId),
       orderBy: (member, { asc }) => [asc(member.name)],
     }),
@@ -97,50 +120,64 @@ export async function GET(_request: Request, { params }: Params) {
   const shareByMemberId = new Map(shareRows.map((row) => [row.memberId, row]));
 
   const now = new Date();
+  const grantFor = (memberId: string) =>
+    shareForConfirmedFriend(memberId, shareByMemberId.get(memberId), relationship.friendshipId);
   const preview = ownedMembers.flatMap((member) => {
-    const visible = visibleMemberFromShare(member, shareByMemberId.get(member.id), now);
+    const visible = visibleMemberFromShare(member, grantFor(member.id), now);
     return visible ? [visible] : [];
   });
-  return ok({
-    friend: relationship.friend,
-    preview,
-    frontIds: activeFront ? visibleFrontMembers(activeFront.memberIds, preview).map((m) => m.id) : [],
-    members: ownedMembers.map((member) => {
-      const row = shareByMemberId.get(member.id);
-      const resolved = resolveShare(row, now);
-      return {
-        id: member.id,
-        name: member.name,
-        isArchived: member.isArchived === 1,
-        visibility: resolved.effectiveVisibility,
-        fieldVisibility: resolved.fieldVisibility,
-        expiresAt: resolved.expiresAt,
-        updatedAt: row?.updatedAt ?? null,
-      };
-    }),
-  }, 200, { headers: { 'Cache-Control': 'private, no-store' } });
+  return ok(
+    {
+      ownerId: auth.systemId,
+      friend: relationship.friend,
+      preview,
+      frontIds: activeFront ? visibleFrontMembers(activeFront.memberIds, preview).map((m) => m.id) : [],
+      members: ownedMembers.map((member) => {
+        const row = shareByMemberId.get(member.id);
+        const resolved = resolveShare(grantFor(member.id), now);
+        return {
+          id: member.id,
+          name: member.name,
+          isArchived: member.isArchived === 1,
+          visibility: resolved.effectiveVisibility,
+          fieldVisibility: resolved.fieldVisibility,
+          expiresAt: resolved.expiresAt,
+          updatedAt: row?.updatedAt ?? null,
+        };
+      }),
+    },
+    200,
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }
 
-function sharingOptions(body: Record<string, unknown>, individual = false) {
+function sharingOptions(body: Record<string, unknown>) {
   const presetId = parseFriendSharePreset(body.preset);
   if ('preset' in body && !presetId) return null;
   const preset = presetId && friendSharePresets[presetId];
   const visibility = preset?.visibility ?? parseFriendMemberVisibility(body.visibility);
   const duration = parseShareDurationHours(body.durationHours);
-  if (!visibility || !duration.ok || (preset && 'visibility' in body && body.visibility !== visibility)) return null;
+  if (!visibility || !duration.ok || (preset && 'visibility' in body && body.visibility !== visibility))
+    return null;
 
-  const individualFields = individual ? parseFriendMemberFieldVisibility(body.fieldVisibility) : null;
-  if ('fieldVisibility' in body && (!individualFields || preset)) return null;
-  const fieldVisibility = preset?.fieldVisibility ?? individualFields ?? defaultFieldVisibilityForLevel(visibility);
+  const customFields = parseFriendMemberFieldVisibility(body.fieldVisibility);
+  if ('fieldVisibility' in body && (!customFields || preset)) return null;
+  const fieldVisibility =
+    preset?.fieldVisibility ?? customFields ?? defaultFieldVisibilityForLevel(visibility);
   const expiresAt = visibility !== 'hidden' && duration.hours ? shareExpiryFromHours(duration.hours) : null;
-  return { visibility, fieldVisibility, expiresAt, stored: serializeShareFieldVisibility(fieldVisibility, expiresAt) };
+  return {
+    visibility,
+    fieldVisibility,
+    expiresAt,
+    stored: serializeShareFieldVisibility(fieldVisibility, expiresAt),
+  };
 }
 
 // PATCH /api/friends/sharing/[friendSystemId]
-// Body: { preset, durationHours? } or legacy { visibility }
+// Body: { preset, durationHours? } or { visibility, fieldVisibility?, durationHours? }
 // Sets ALL non-archived members to the given visibility level atomically.
 export async function PATCH(request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { friendSystemId } = await params;
@@ -163,39 +200,32 @@ export async function PATCH(request: Request, { params }: Params) {
     where: and(eq(members.systemId, auth.systemId), eq(members.isArchived, 0)),
   });
 
-  if (visibility === 'hidden') {
-    await db
-      .delete(systemFriendMemberShares)
-      .where(and(
-        eq(systemFriendMemberShares.ownerSystemId, auth.systemId),
-        eq(systemFriendMemberShares.friendSystemId, friendSystemId),
-      ));
-  } else {
+  // A revocation is a durable permission, never the absence of one. Updating
+  // current members in place also preserves archived members’ prior choices.
+  if (ownedMembers.length) {
     const now = new Date();
-
-    await db.transaction(async (tx) => {
-      await tx
-        .delete(systemFriendMemberShares)
-        .where(and(
-          eq(systemFriendMemberShares.ownerSystemId, auth.systemId),
-          eq(systemFriendMemberShares.friendSystemId, friendSystemId),
-        ));
-
-      if (ownedMembers.length > 0) {
-        await tx
-          .insert(systemFriendMemberShares)
-          .values(ownedMembers.map((member) => ({
-            id: createId(),
-            ownerSystemId: auth.systemId,
-            friendSystemId,
-            memberId: member.id,
-            visibility,
-            fieldVisibility: stored,
-            createdAt: now,
-            updatedAt: now,
-          })));
-      }
-    });
+    await db
+      .insert(systemFriendMemberShares)
+      .values(
+        ownedMembers.map(({ id }) => ({
+          id: createId(),
+          ownerSystemId: auth.systemId,
+          friendSystemId,
+          memberId: id,
+          visibility,
+          fieldVisibility: stored,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [
+          systemFriendMemberShares.ownerSystemId,
+          systemFriendMemberShares.friendSystemId,
+          systemFriendMemberShares.memberId,
+        ],
+        set: { visibility, fieldVisibility: stored, updatedAt: now },
+      });
   }
 
   revalidatePath('/friends');
@@ -210,7 +240,7 @@ export async function PATCH(request: Request, { params }: Params) {
 //   fieldVisibility?: { pronouns?: boolean, description?: boolean, avatarUrl?: boolean, color?: boolean, role?: boolean, tags?: boolean, notes?: boolean }
 // }
 export async function PUT(request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { friendSystemId } = await params;
@@ -227,7 +257,7 @@ export async function PUT(request: Request, { params }: Params) {
   const memberId = typeof body.memberId === 'string' ? body.memberId.trim() : '';
   if (!memberId) return err('memberId is required.', 400);
 
-  const options = sharingOptions(body, true);
+  const options = sharingOptions(body);
   if (!options) return err('Invalid sharing settings.', 400);
   const { visibility, fieldVisibility, expiresAt, stored } = options;
 
@@ -236,6 +266,7 @@ export async function PUT(request: Request, { params }: Params) {
     where: and(
       eq(members.id, memberId),
       eq(members.systemId, auth.systemId),
+      ...(visibility === 'hidden' ? [] : [eq(members.isArchived, 0)]),
     ),
   });
 
@@ -245,40 +276,30 @@ export async function PUT(request: Request, { params }: Params) {
 
   const now = new Date();
 
-  if (visibility === 'hidden') {
-    await db
-      .delete(systemFriendMemberShares)
-      .where(and(
-        eq(systemFriendMemberShares.ownerSystemId, auth.systemId),
-        eq(systemFriendMemberShares.friendSystemId, friendSystemId),
-        eq(systemFriendMemberShares.memberId, memberId),
-      ));
-  } else {
-    await db
-      .insert(systemFriendMemberShares)
-      .values({
-        id: createId(),
-        ownerSystemId: auth.systemId,
-        friendSystemId,
-        memberId,
+  await db
+    .insert(systemFriendMemberShares)
+    .values({
+      id: createId(),
+      ownerSystemId: auth.systemId,
+      friendSystemId,
+      memberId,
+      visibility,
+      fieldVisibility: stored,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [
+        systemFriendMemberShares.ownerSystemId,
+        systemFriendMemberShares.friendSystemId,
+        systemFriendMemberShares.memberId,
+      ],
+      set: {
         visibility,
         fieldVisibility: stored,
-        createdAt: now,
         updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [
-          systemFriendMemberShares.ownerSystemId,
-          systemFriendMemberShares.friendSystemId,
-          systemFriendMemberShares.memberId,
-        ],
-        set: {
-          visibility,
-          fieldVisibility: stored,
-          updatedAt: now,
-        },
-      });
-  }
+      },
+    });
 
   revalidatePath('/friends');
 

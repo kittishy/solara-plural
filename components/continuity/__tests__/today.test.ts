@@ -264,3 +264,25 @@ it("translates only generated draft and check-in titles for older records", () =
   expect(displayTitle(makeItem({id:"draft:original", kind:"context", title:"Minha nota"}), "es")).toBe("Minha nota");
   expect(displayTitle(makeItem({id:"old", kind:"checkin", title:"Check-in de hoje"}), "es")).toBe("Registro de hoy");
 });
+
+describe("notebook reading order", () => {
+  it("puts the current front and the handoff before the check-in and never repeats the message", () => {
+    const markup = renderToday([
+      makeItem({id:"hand",kind:"handoff",title:"Consulta",body:"Levar os documentos."}),
+      makeItem({id:"note",kind:"note",title:"Ler o e-mail"}),
+    ], ["m1"]);
+    expect(markup.indexOf("Ari")).toBeLessThan(markup.indexOf("Onde paramos"));
+    expect(markup.indexOf("Onde paramos")).toBeLessThan(markup.indexOf("Como você chega hoje?"));
+    expect(markup.split("Levar os documentos.")).toHaveLength(2);
+    expect(markup).not.toContain("Um dia de cada vez");
+    expect(markup).toContain("<time");
+    expect(markup).toContain('type="radio"');
+  });
+  it("keeps the energy selector, optional mood, and quiet modes reachable without repeated headings", () => {
+    const markup = renderToday([]);
+    expect(markup).toContain("<select");
+    expect(markup).toContain("Sem pressão");
+    expect(markup).toContain("Baixo estímulo");
+    expect(markup).toContain("Deixar um recado");
+  });
+});

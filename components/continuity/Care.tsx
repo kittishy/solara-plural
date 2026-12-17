@@ -1,16 +1,7 @@
 "use client";
 
 import * as React from "react";
-import {
-  Check,
-  HeartHandshake,
-  Link as LinkIcon,
-  MessageCircle,
-  Plus,
-  Sparkles,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Check, ArrowUpRight, Plus, Trash2, X } from "lucide-react";
 import type { ItemInput, PanelProps } from "./types";
 import {
   CARE_KINDS,
@@ -34,8 +25,11 @@ export default function Care({ items, create, update, remove }: PanelProps) {
   const text = (key: CareMessage) => careMessages[key][language];
   const [activeKind, setActiveKind] = React.useState<CareKind>("comfort");
   const [titleDraft, setTitleDraft] = React.useState("");
+  const [phraseDraft, setPhraseDraft] = React.useState("");
   const [bodyDraft, setBodyDraft] = React.useState("");
-  const [orientationDraft, setOrientationDraft] = React.useState<string | null>(null);
+  const [orientationDraft, setOrientationDraft] = React.useState<string | null>(
+    null,
+  );
   const [sensoryDraft, setSensoryDraft] = React.useState<string | null>(null);
   const [tagsDraft, setTagsDraft] = React.useState<string[] | null>(null);
   const [pendingKey, setPendingKey] = React.useState<string | null>(null);
@@ -43,29 +37,32 @@ export default function Care({ items, create, update, remove }: PanelProps) {
   const [savedKind, setSavedKind] = React.useState<CareKind | null>(null);
   const [confirmId, setConfirmId] = React.useState<string | null>(null);
   const [openPhrase, setOpenPhrase] = React.useState<string | null>(null);
-  const closePhraseRef = React.useRef<HTMLButtonElement>(null);
+  const phraseDialog = React.useRef<HTMLDialogElement>(null);
 
   const grouped = groupByCareKind(items);
   const phrases = phraseItems(items);
   const orientationRecord = items.find((item) => item.kind === "orientation");
   const sensoryRecord = items.find((item) => item.kind === "sensory");
-  const orientationValue = orientationDraft ?? settingValue(items, "orientation");
+  const orientationValue =
+    orientationDraft ?? settingValue(items, "orientation");
   const sensoryValue = sensoryDraft ?? settingValue(items, "sensory");
   const persistedTags = sensoryTagsFromExtra(sensoryRecord?.extra ?? {});
   const selectedTags = tagsDraft ?? persistedTags;
-  const tagOptions = Array.from(new Set<string>([...SENSORY_TAGS, ...persistedTags]));
+  const tagOptions = Array.from(
+    new Set<string>([...SENSORY_TAGS, ...persistedTags]),
+  );
 
   React.useEffect(() => {
     if (openPhrase === null) return;
-    closePhraseRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpenPhrase(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    const dialog = phraseDialog.current;
+    dialog?.showModal();
+    return () => dialog?.close();
   }, [openPhrase]);
 
-  const run = async (key: string, action: () => Promise<void>): Promise<boolean> => {
+  const run = async (
+    key: string,
+    action: () => Promise<void>,
+  ): Promise<boolean> => {
     setPendingKey(key);
     setError(null);
     setSavedKind(null);
@@ -81,9 +78,8 @@ export default function Care({ items, create, update, remove }: PanelProps) {
   };
 
   const switchKind = (kind: CareKind) => {
+    if (activeKind === kind) return;
     setActiveKind(kind);
-    setTitleDraft("");
-    setBodyDraft("");
     setError(null);
     setSavedKind(null);
     setConfirmId(null);
@@ -101,7 +97,9 @@ export default function Care({ items, create, update, remove }: PanelProps) {
       setError(link.reason === "empty" ? "linkMissing" : "linkProtocol");
       return;
     }
-    const ok = await run("comfort-create", () => create({ kind: "comfort", title, body: link.url }));
+    const ok = await run("comfort-create", () =>
+      create({ kind: "comfort", title, body: link.url }),
+    );
     if (ok) {
       setTitleDraft("");
       setBodyDraft("");
@@ -111,14 +109,16 @@ export default function Care({ items, create, update, remove }: PanelProps) {
 
   const handleAddPhrase = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const title = titleDraft.trim();
+    const title = phraseDraft.trim();
     if (!title) {
       setError("phraseMissing");
       return;
     }
-    const ok = await run("phrase-create", () => create({ kind: "phrase", title }));
+    const ok = await run("phrase-create", () =>
+      create({ kind: "phrase", title }),
+    );
     if (ok) {
-      setTitleDraft("");
+      setPhraseDraft("");
       setSavedKind("phrase");
     }
   };
@@ -142,12 +142,14 @@ export default function Care({ items, create, update, remove }: PanelProps) {
       ...(kind === "sensory" ? { tags: selectedTags } : {}),
     };
     const ok = await run(`setting-${kind}`, () =>
-      existing ? update(existing.id, input) : create(input)
+      existing ? update(existing.id, input) : create(input),
     );
     if (ok) {
-      setOrientationDraft(null);
-      setSensoryDraft(null);
-      setTagsDraft(null);
+      if (kind === "orientation") setOrientationDraft(null);
+      else {
+        setSensoryDraft(null);
+        setTagsDraft(null);
+      }
       setSavedKind(kind);
     }
   };
@@ -163,7 +165,11 @@ export default function Care({ items, create, update, remove }: PanelProps) {
         >
           {text("remove")}
         </button>
-        <button type="button" className={styles.quietButton} onClick={() => setConfirmId(null)}>
+        <button
+          type="button"
+          className={styles.quietButton}
+          onClick={() => setConfirmId(null)}
+        >
           {text("cancel")}
         </button>
       </span>
@@ -179,30 +185,40 @@ export default function Care({ items, create, update, remove }: PanelProps) {
     );
 
   return (
-    <section className={styles.root} aria-labelledby="care-title">
-      <header className={styles.header}>
-        <span className={styles.headerIcon} aria-hidden>
-          <HeartHandshake size={22} strokeWidth={1.7} />
-        </span>
-        <div>
-          <h1 id="care-title" className={styles.title}>
-            {text("title")}
-          </h1>
-          <p className={styles.subtitle}>
-            {text("subtitle")}
-          </p>
-        </div>
-      </header>
-
-      <div className={styles.tabs} role="tablist" aria-label={text("categories")}>
-        {CARE_KINDS.map((kind) => (
+    <section className={styles.root} aria-label={text("title")}>
+      <div
+        className={styles.tabs}
+        role="tablist"
+        aria-label={text("categories")}
+      >
+        {CARE_KINDS.map((kind, index) => (
           <button
             key={kind}
             type="button"
             role="tab"
             id={`care-tab-${kind}`}
             aria-selected={activeKind === kind}
-            aria-controls={`care-panel-${kind}`}
+            aria-controls={
+              activeKind === kind ? `care-panel-${kind}` : undefined
+            }
+            tabIndex={activeKind === kind ? 0 : -1}
+            onKeyDown={(event) => {
+              const count = CARE_KINDS.length;
+              const target = (
+                {
+                  ArrowRight: (index + 1) % count,
+                  ArrowLeft: (index + count - 1) % count,
+                  Home: 0,
+                  End: count - 1,
+                } as Record<string, number>
+              )[event.key];
+              if (typeof target !== "number") return;
+              event.preventDefault();
+              switchKind(CARE_KINDS[target]);
+              document
+                .getElementById("care-tab-" + CARE_KINDS[target])
+                ?.focus();
+            }}
             className={styles.tab}
             onClick={() => switchKind(kind)}
           >
@@ -231,10 +247,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
         {activeKind === "comfort" && (
           <>
             {grouped.comfort.length === 0 ? (
-              <div className={styles.empty}>
-                <p className={styles.emptyTitle}>{text("emptyComfort")}</p>
-                <p className={styles.emptyText}>{text("emptyComfortHint")}</p>
-              </div>
+              <p className={styles.emptyText}>{text("emptyComfortHint")}</p>
             ) : (
               <ul className={styles.list}>
                 {grouped.comfort.map((item) => {
@@ -248,7 +261,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          <LinkIcon size={18} aria-hidden />
+                          <ArrowUpRight size={18} aria-hidden />
                           <span className={styles.linkText}>{item.title}</span>
                         </a>
                       ) : (
@@ -263,7 +276,10 @@ export default function Care({ items, create, update, remove }: PanelProps) {
               </ul>
             )}
 
-            <form className={styles.form} onSubmit={(event) => void handleAddComfort(event)}>
+            <form
+              className={styles.form}
+              onSubmit={(event) => void handleAddComfort(event)}
+            >
               <label className={styles.label} htmlFor="care-comfort-title">
                 {text("linkName")}
               </label>
@@ -304,11 +320,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
         {activeKind === "phrase" && (
           <>
             {phrases.length === 0 ? (
-              <div className={styles.empty}>
-                <MessageCircle size={24} aria-hidden className={styles.emptyIcon} />
-                <p className={styles.emptyTitle}>{text("emptyPhrase")}</p>
-                <p className={styles.emptyText}>{text("emptyPhraseHint")}</p>
-              </div>
+              <p className={styles.emptyText}>{text("emptyPhraseHint")}</p>
             ) : (
               <ul className={styles.phraseList}>
                 {phrases.map((item) => (
@@ -326,16 +338,19 @@ export default function Care({ items, create, update, remove }: PanelProps) {
               </ul>
             )}
 
-            <form className={styles.form} onSubmit={(event) => void handleAddPhrase(event)}>
+            <form
+              className={styles.form}
+              onSubmit={(event) => void handleAddPhrase(event)}
+            >
               <label className={styles.label} htmlFor="care-phrase-title">
                 {text("newPhrase")}
               </label>
               <input
                 id="care-phrase-title"
                 className={styles.input}
-                value={titleDraft}
+                value={phraseDraft}
                 maxLength={160}
-                onChange={(event) => setTitleDraft(event.target.value)}
+                onChange={(event) => setPhraseDraft(event.target.value)}
                 placeholder={text("phraseExample")}
                 autoComplete="off"
               />
@@ -355,9 +370,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
             <label className={styles.label} htmlFor="care-orientation">
               {text("orientationLabel")}
             </label>
-            <p className={styles.hint}>
-              {text("orientationHint")}
-            </p>
+            <p className={styles.hint}>{text("orientationHint")}</p>
             <textarea
               id="care-orientation"
               className={styles.textarea}
@@ -386,13 +399,19 @@ export default function Care({ items, create, update, remove }: PanelProps) {
                 const selected = selectedTags.includes(tag);
                 return (
                   <button
-                    key={sensoryLabel(tag, language)}
+                    key={tag}
                     type="button"
-                    className={selected ? `${styles.tag} ${styles.tagSelected}` : styles.tag}
+                    className={
+                      selected
+                        ? `${styles.tag} ${styles.tagSelected}`
+                        : styles.tag
+                    }
                     aria-pressed={selected}
                     onClick={() => setTagsDraft(toggleTag(selectedTags, tag))}
                   >
-                    {selected && <Check size={15} aria-hidden />}
+                    <span className={styles.mark} aria-hidden>
+                      {selected && <Check size={15} />}
+                    </span>
                     {sensoryLabel(tag, language)}
                   </button>
                 );
@@ -415,7 +434,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
               onClick={() => void handleSaveSetting("sensory")}
               disabled={pendingKey === "setting-sensory"}
             >
-              <Sparkles size={18} aria-hidden /> {text("saveSensory")}
+              {text("saveSensory")}
             </button>
           </div>
         )}
@@ -425,19 +444,15 @@ export default function Care({ items, create, update, remove }: PanelProps) {
         )}
       </div>
 
-      <p className={styles.footer}>
-        {text("footer")}
-      </p>
-
       {openPhrase !== null && (
-        <div
+        <dialog
+          ref={phraseDialog}
+          onCancel={() => setOpenPhrase(null)}
           className={styles.phraseOverlay}
-          role="dialog"
           aria-modal="true"
           aria-label={text("fullScreen")}
         >
           <button
-            ref={closePhraseRef}
             type="button"
             className={styles.overlayClose}
             onClick={() => setOpenPhrase(null)}
@@ -447,7 +462,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
           </button>
           <p className={styles.overlayText}>{openPhrase}</p>
           <p className={styles.overlayHint}>{text("closeHint")}</p>
-        </div>
+        </dialog>
       )}
     </section>
   );

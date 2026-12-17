@@ -220,39 +220,6 @@ function messageFromError(error: unknown, language: Language): string {
   return c.genericError;
 }
 
-function frontMessage(
-  names: string[],
-  checkin: CheckinValue | null,
-  preferences: PreferencesValue,
-  language: Language,
-): string {
-  const c = todayCopy[language];
-  const parts: string[] = [];
-  if (names.length > 1) {
-    parts.push(
-      c.severalFront,
-    );
-  } else if (names.length === 1) {
-    parts.push(c.singleFront);
-  } else {
-    parts.push(
-      c.emptyFront,
-    );
-  }
-
-  if (checkin?.energy === "low") {
-    parts.push(c.oneThing);
-  } else if (checkin?.energy === "high") {
-    parts.push(c.choose);
-  }
-
-  if (preferences.noPressure) parts.push(c.noPressureToday);
-  if (preferences.lowStim) {
-    parts.push(c.lowActiveAlt);
-  }
-  return parts.join(" ");
-}
-
 function sortedByRecency(items: RecordItem[]): RecordItem[] {
   return [...items].sort((a, b) => {
     const byCreated = timeValue(b.createdAt) - timeValue(a.createdAt);
@@ -261,4 +228,4 @@ function sortedByRecency(items: RecordItem[]): RecordItem[] {
   });
 }
 
-export { effectiveDayKey, formatLongDate, formatShortDate, frontMessage, joinNames, messageFromError, moodLabel, sortedByRecency };
+export { effectiveDayKey, formatLongDate, formatShortDate, joinNames, messageFromError, moodLabel, sortedByRecency };

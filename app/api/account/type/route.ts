@@ -14,7 +14,7 @@ function parseAccountType(value: unknown): AccountType | null {
 // PUT /api/account/type
 // Body: { accountType: "system" | "singlet", acknowledgeDataRisk?: boolean }
 export async function PUT(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);
@@ -35,7 +35,7 @@ export async function PUT(request: Request) {
     return err('Account not found.', 404);
   }
 
-  const acknowledgeDataRisk = Boolean(body.acknowledgeDataRisk);
+  const acknowledgeDataRisk = body.acknowledgeDataRisk === true;
   const isDowngradingToSinglet = current.accountType !== 'singlet' && accountType === 'singlet';
   if (isDowngradingToSinglet && !acknowledgeDataRisk) {
     return err('Changing a system account to singlet requires acknowledging the data risk.', 400);

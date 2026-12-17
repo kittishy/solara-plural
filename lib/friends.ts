@@ -45,7 +45,7 @@ export function defaultFieldVisibilityForLevel(
       color: true,
       role: true,
       tags: true,
-      notes: true,
+      notes: false,
     };
   }
 
@@ -90,20 +90,20 @@ export function parseFriendMemberFieldVisibility(value: unknown): FriendMemberFi
     return null;
   }
 
-  const baseline = defaultFieldVisibilityForLevel('profile');
-  return { ...baseline, ...parsed };
+  // Explicit fields are an allowlist. Only legacy null storage uses the level defaults.
+  return { ...defaultFieldVisibilityForLevel('hidden'), ...parsed, notes: false };
 }
 
 export function parseStoredFieldVisibilityJson(
   value: string | null,
   visibility: FriendMemberVisibility,
 ): FriendMemberFieldVisibility {
-  if (!value) return defaultFieldVisibilityForLevel(visibility);
+  if (value === null) return defaultFieldVisibilityForLevel(visibility);
 
   try {
     const parsed = JSON.parse(value);
-    return parseFriendMemberFieldVisibility(parsed) ?? defaultFieldVisibilityForLevel(visibility);
+    return parseFriendMemberFieldVisibility(parsed) ?? defaultFieldVisibilityForLevel('hidden');
   } catch {
-    return defaultFieldVisibilityForLevel(visibility);
+    return defaultFieldVisibilityForLevel('hidden');
   }
 }

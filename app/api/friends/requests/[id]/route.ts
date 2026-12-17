@@ -18,7 +18,7 @@ function parseAction(value: unknown): RequestAction | null {
 // POST /api/friends/requests/[id]
 // Body: { action: "accept" | "decline" | "cancel" }
 export async function POST(request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(request);
   if (auth.error) return auth.error;
 
   const { id } = await params;

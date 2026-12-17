@@ -3,34 +3,30 @@
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { todayCopy, displayTitle } from "./today-i18n";
 
-import {
-  BatteryMedium,
-  CalendarDays,
-  CloudSun,
-  MessageCircle,
-  NotebookPen,
-  PenLine,
-  SlidersHorizontal,
-  Sun,
-} from "lucide-react";
-import { useEffect, useId, useState, type CSSProperties, type FormEvent } from "react";
+import { PenLine, Plus } from "lucide-react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import styles from "./Today.module.css";
 import type { PanelProps } from "./types";
 import {
-  ENERGY_OPTIONS, MOOD_OPTIONS, buildTimeline, effectiveDayKey,
-  formatLocalDayKey, formatLongDate, formatShortDate, frontMessage, joinNames,
-  memberNames, messageFromError, moodLabel, parseCheckin, parsePreferences,
-  sortedByRecency, type Energy,
+  ENERGY_OPTIONS,
+  MOOD_OPTIONS,
+  buildTimeline,
+  effectiveDayKey,
+  formatLocalDayKey,
+  formatLongDate,
+  formatShortDate,
+  joinNames,
+  memberNames,
+  messageFromError,
+  moodLabel,
+  parseCheckin,
+  parsePreferences,
+  sortedByRecency,
+  type Energy,
 } from "./TodayLogic";
 
-export default function Today({
-  items,
-  members,
-  frontIds,
-  create,
-  update,
-}: PanelProps) {
+export default function Today({ items, members, frontIds, create, update }: PanelProps) {
   const { language } = useLanguage();
   const c = todayCopy[language];
   const ids = useId();
@@ -48,22 +44,30 @@ export default function Today({
 
   const preferences = parsePreferences(items);
   const activeNames = memberNames(frontIds, members, language);
-  const timeline = buildTimeline(items, frontIds, members, now, language);
 
-  const handoffs = sortedByRecency(
-    items.filter((item) => item.kind === "handoff"),
-  ).slice(0, 3);
+  const handoffs = sortedByRecency(items.filter((item) => item.kind === "handoff")).slice(0, 3);
   const journals = sortedByRecency(
-    items.filter((item) => ["uncertain", "aware", "diary"].includes(item.kind) && effectiveDayKey(item) === todayKey),
+    items.filter(
+      (item) =>
+        ["uncertain", "aware", "diary"].includes(item.kind) && effectiveDayKey(item) === todayKey,
+    ),
   ).slice(0, 3);
+
+  // The current front, recent handoffs and journal entries already have their own places.
+  const shown = new Set([...handoffs, ...journals].map((item) => item.id));
+  const timeline = buildTimeline(
+    items.filter((item) => !shown.has(item.id)),
+    [],
+    members,
+    now,
+    language,
+  );
 
   const todayCheckinItem =
     sortedByRecency(
       items.filter(
         (item) =>
-          item.kind === "checkin" &&
-          effectiveDayKey(item) === todayKey &&
-          parseCheckin(item) !== null,
+          item.kind === "checkin" && effectiveDayKey(item) === todayKey && parseCheckin(item) !== null,
       ),
     )[0] ?? null;
   const checkin = parseCheckin(todayCheckinItem);
@@ -87,7 +91,9 @@ export default function Today({
   const [mood, setMood] = useState("");
   const [needs, setNeeds] = useState("");
   const currentNeeds = todayCheckinItem?.extra.needs;
-  const conditional = items.filter(item => item.kind === "conditional" && item.memberId && frontIds.includes(item.memberId));
+  const conditional = items.filter(
+    (item) => item.kind === "conditional" && item.memberId && frontIds.includes(item.memberId),
+  );
 
   // Journal form
   const [journalOpen, setJournalOpen] = useState(false);
@@ -102,11 +108,7 @@ export default function Today({
 
   const showCheckinForm = !checkin || checkinOpen;
 
-  async function run(
-    key: string,
-    task: () => Promise<void>,
-    okMessage?: string,
-  ) {
+  async function run(key: string, task: () => Promise<void>, okMessage?: string) {
     if (busy) return;
     setBusy(key);
     setFeedback(null);
@@ -123,8 +125,12 @@ export default function Today({
   function statusFor(target: string) {
     if (feedback?.target !== target) return null;
     return (
-      <p className={styles.feedback + " " + (feedback.tone === "ok" ? styles.feedbackOk : styles.feedbackError)}
-         role={feedback.tone === "error" ? "alert" : "status"}>
+      <p
+        className={
+          styles.feedback + " " + (feedback.tone === "ok" ? styles.feedbackOk : styles.feedbackError)
+        }
+        role={feedback.tone === "error" ? "alert" : "status"}
+      >
         {feedback.text}
       </p>
     );
@@ -190,11 +196,7 @@ export default function Today({
     event.preventDefault();
     const body = journalBody.trim();
     if (!body) return;
-    const title = journalUncertain
-      ? c.uncertain
-      : journalCoAware
-        ? c.aware
-        : c.diary;
+    const title = journalUncertain ? c.uncertain : journalCoAware ? c.aware : c.diary;
     void run(
       "journal",
       async () => {
@@ -241,10 +243,8 @@ export default function Today({
   }
 
   function handleTogglePreference(key: "lowStim" | "noPressure") {
-    const nextLowStim =
-      key === "lowStim" ? !preferences.lowStim : preferences.lowStim;
-    const nextNoPressure =
-      key === "noPressure" ? !preferences.noPressure : preferences.noPressure;
+    const nextLowStim = key === "lowStim" ? !preferences.lowStim : preferences.lowStim;
+    const nextNoPressure = key === "noPressure" ? !preferences.noPressure : preferences.noPressure;
     const extra: Record<string, unknown> = {
       ...(preferences.item?.extra ?? {}),
       lowStim: nextLowStim,
@@ -268,266 +268,75 @@ export default function Today({
     );
   }
 
-  const handoffLabelId = `${ids}-handoff`;
-  const checkinLegendId = `${ids}-energy`;
-  const moodLegendId = `${ids}-mood`;
-  const journalLabelId = `${ids}-journal`;
-  const dayLabelId = `${ids}-day`;
+  function count(value: number) {
+    return !preferences.noPressure && value > 1 ? <small>{value}</small> : null;
+  }
 
   return (
     <div
       className={styles.root}
-      data-low-stim={preferences.lowStim ? "true" : "false"}
-      data-no-pressure={preferences.noPressure ? "true" : "false"}
+      data-low-stim={preferences.lowStim}
+      data-no-pressure={preferences.noPressure}
     >
-      <section className={styles.hero} aria-labelledby={`${ids}-hero-title`}>
-
-        <p className={styles.dateLine}>{formatLongDate(now, language)}</p>
-        <h2 id={`${ids}-hero-title`} className={styles.greeting}>
-          {activeNames.length > 0
-            ? `${c.greeting} ${joinNames(activeNames, language)}.`
-            : c.oneDay}
-        </h2>
-        <p className={styles.message}>
-          {frontMessage(activeNames, checkin, preferences, language)}
-        </p>
-        <div className={styles.frontRow}>
-          {frontIds.length > 0 ? (
-            frontIds.map((id, index) => {
-              const member = members.find((entry) => entry.id === id);
-              const color = member?.color ?? undefined;
-              return (
-                <span
-                  key={id}
-                  className={styles.frontChip}
-                  style={
-                    color
-                      ? ({ "--chip-color": color } as CSSProperties)
-                      : undefined
-                  }
-                >
-                  <span className={styles.dot} aria-hidden="true" />
-                  {activeNames[index]}
-                </span>
-              );
-            })
-          ) : (
-            <p className={styles.frontQuiet}>
-              <Sun size={15} aria-hidden="true" />
-              {c.noFront}
-            </p>
-          )}
+      <header className={styles.date}>
+        <div>
+          <time dateTime={todayKey}>{formatLongDate(now, language)}</time>
+          <p>
+            {activeNames.length ? (
+              <>
+                {c.currentFront} <strong>{joinNames(activeNames, language)}</strong>
+              </>
+            ) : (
+              c.noFront
+            )}
+          </p>
         </div>
-      </section>
+        {!preferences.lowStim && (
+          <svg className={styles.horizon} viewBox="0 0 108 62" fill="none" aria-hidden="true">
+            <path d="M25 40a28 28 0 0 1 56 0" fill="var(--ios-orange)" opacity=".65" />
+            <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M5 40h100M19 47h43m9 0h20M39 54h31" />
+              <path d="M11 33c7 0 8-4 15-4s11 6 22 6m17-14c6 0 10-6 16-6s10 5 16 5" />
+            </g>
+          </svg>
+        )}
+      </header>
 
-      {conditional.length > 0 && (
-        <section className={styles.card}>
-          <h2 className={styles.sectionTitle}>{c.forFront}</h2>
-          <ul className={styles.entryList}>
-            {conditional.map(item => (
-              <li key={item.id} className={styles.entry}>
-                <p className={styles.entryTitle}>{item.title}</p>
-                <p>{item.body}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <div className={styles.grid}>
-        {/* Check-in */}
-        <section
-          className={styles.card}
-          aria-labelledby={`${ids}-checkin-title`}
-        >
-          <div className={styles.cardHead}>
-            <div className={styles.titleWrap}>
-              <span className={styles.iconBadge} aria-hidden="true">
-                <BatteryMedium size={18} strokeWidth={1.8} />
-              </span>
-              <div>
-                <h2 id={`${ids}-checkin-title`} className={styles.sectionTitle}>
-                  {showCheckinForm
-                    ? c.prompt
-                    : c.summary}
-                </h2>
-                <p className={styles.sectionHint}>
-                  {c.checkinHint}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {showCheckinForm ? (
-            <>
-              <fieldset className={styles.fieldset}>
-                <legend id={checkinLegendId} className={styles.legend}>
-                  {c.energy}
-                </legend>
-                <div className={styles.chips}>
-                  {ENERGY_OPTIONS.map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      className={styles.chip}
-                      aria-pressed={energy === option}
-                      title={c[`${option}Hint`]}
-                      onClick={() => setEnergy(option)}
-                    >
-                      {c[option]}
-                    </button>
-                  ))}
-                </div>
-              </fieldset>
-
-              <fieldset className={styles.fieldset}>
-                <legend id={moodLegendId} className={styles.legend}>
-                  {c.mood}
-                </legend>
-                <div className={styles.chips}>
-                  {MOOD_OPTIONS.map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      className={styles.chip}
-                      aria-pressed={mood === option}
-                      onClick={() =>
-                        setMood((current) =>
-                          current === option ? "" : option,
-                        )
-                      }
-                    >
-                      {c[option]}
-                    </button>
-                  ))}
-                </div>
-              </fieldset>
-              <label className={styles.label}>
-                {c.needs}
-                <input className={styles.input} maxLength={200} value={needs} onChange={event => setNeeds(event.target.value)} placeholder={c.needsExample} />
-              </label>
-
-              <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={styles.button}
-                  disabled={!energy || busy !== null}
-                  onClick={handleCheckinSave}
-                >
-                  {busy === "checkin" ? c.saving : c.saveCheckin}
-                </button>
-                {checkin && checkinOpen ? (
-                  <button
-                    type="button"
-                    className={`${styles.button} ${styles.buttonQuiet}`}
-                    onClick={() => setCheckinOpen(false)}
-                  >
-                    {c.cancel}
-                  </button>
-                ) : null}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className={styles.summaryPills}>
-                <span className={styles.summaryPill}>
-                  {language === "en" ? c[checkin.energy] + " energy" : c.energy + " " + c[checkin.energy].toLocaleLowerCase(language)}
-                </span>
-                {checkin.mood ? (
-                  <span className={styles.summaryPill}>
-                    {moodLabel(checkin.mood, language)}
-                  </span>
-                ) : null}
-              </div>
-              <p className={styles.disclaimer}>
-                {typeof currentNeeds === "string" && currentNeeds ? currentNeeds : c.checkinHintEdit}
-              </p>
-              <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={`${styles.button} ${styles.buttonQuiet}`}
-                  onClick={() => {
-                    setEnergy(checkin.energy);
-                    setMood(checkin.mood ?? "");
-                    setNeeds(typeof currentNeeds === "string" ? currentNeeds : "");
-                    setCheckinOpen(true);
-                  }}
-                >
-                  {c.editCheckin}
-                </button>
-              </div>
-            </>
-          )}
-          {statusFor("checkin")}
-        </section>
-
-        {/* Handoff */}
-        <section
-          className={styles.card}
-          aria-labelledby={handoffLabelId}
-        >
-          <div className={styles.cardHead}>
-            <div className={styles.titleWrap}>
-              <span className={styles.iconBadge} aria-hidden="true">
-                <MessageCircle size={18} strokeWidth={1.8} />
-              </span>
-              <div>
-                <h2 id={handoffLabelId} className={styles.sectionTitle}>
-                  {c.leftOff}
-                </h2>
-                <p className={styles.sectionHint}>
-                  {c.handoffHint}
-                </p>
-              </div>
-            </div>
-            {handoffs.length > 0 ? (
-              <span className={styles.count}>{handoffs.length}</span>
-            ) : null}
-          </div>
-
-          {handoffs.length === 0 ? (
-            <p className={`${styles.empty} ${styles.inlineEmpty}`}>
-              {c.handoffEmpty}
-            </p>
-          ) : (
-            <ul className={styles.entryList}>
-              {handoffs.map((item) => {
-                const member = item.memberId
-                  ? members.find((entry) => entry.id === item.memberId)
-                  : undefined;
-                return (
-                  <li key={item.id} className={styles.entry}>
-                    <p className={styles.entryTitle}>
-                      {displayTitle(item, language) || c.handoff}
-                    </p>
-                    {item.body ? (
-                      <p className={styles.entryBody}>{item.body}</p>
-                    ) : null}
-                    <div className={styles.entryMeta}>
-                      {member ? <span>{member.name}</span> : null}
-                      {member && item.date ? <span>·</span> : null}
-                      {item.date ? <span>{formatShortDate(item, language)}</span> : null}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-
-          <div className={styles.disclosure}>
+      <div className={styles.columns}>
+        <div>
+          <section aria-labelledby={ids + "-handoff"}>
+            <h2 id={ids + "-handoff"}>
+              {c.leftOff} {count(handoffs.length)}
+            </h2>
+            {handoffs.length === 0 && <p className={styles.hint}>{c.handoffEmpty}</p>}
+            {handoffs.map((item) => {
+              const recipient = members.find((person) => person.id === item.memberId);
+              return (
+                <article key={item.id}>
+                  <h3>{displayTitle(item, language) || c.handoff}</h3>
+                  <p>{item.body}</p>
+                  <footer>
+                    {recipient && (
+                      <span>
+                        {c.toMember} {recipient.name}
+                      </span>
+                    )}
+                    <time dateTime={item.createdAt}>{formatShortDate(item, language)}</time>
+                  </footer>
+                </article>
+              );
+            })}
             <button
+              className={styles.primary}
               type="button"
-              className={`${styles.button} ${styles.buttonQuiet}`}
               aria-expanded={handoffOpen}
               onClick={() => setHandoffOpen((open) => !open)}
             >
-              <PenLine size={15} aria-hidden="true" />
+              <PenLine size={17} aria-hidden="true" />
               {handoffOpen ? c.closeNote : c.writeNote}
             </button>
-            {handoffOpen ? (
-              <form
-                className={`${styles.form} ${styles.disclosureBody}`}
-                onSubmit={handleHandoffSubmit}
-              >
+            {handoffOpen && (
+              <form className={styles.form} onSubmit={handleHandoffSubmit}>
                 <label className={styles.label}>
                   {c.optionalTitle}
                   <input
@@ -555,9 +364,7 @@ export default function Today({
                     <select
                       className={styles.select}
                       value={handoffMember}
-                      onChange={(event) =>
-                        setHandoffMember(event.target.value)
-                      }
+                      onChange={(event) => setHandoffMember(event.target.value)}
                     >
                       <option value="">{c.anyone}</option>
                       {members.map((member) => (
@@ -578,105 +385,64 @@ export default function Today({
                   </button>
                 </div>
               </form>
-            ) : null}
-          </div>
-          {statusFor("handoff")}
-        </section>
+            )}
+            {statusFor("handoff")}
+          </section>
 
-        {/* Timeline */}
-        <section
-          className={`${styles.card} ${styles.wide}`}
-          aria-labelledby={`${ids}-timeline-title`}
-        >
-          <div className={styles.cardHead}>
-            <div className={styles.titleWrap}>
-              <span className={styles.iconBadge} aria-hidden="true">
-                <CalendarDays size={18} strokeWidth={1.8} />
-              </span>
-              <div>
-                <h2
-                  id={`${ids}-timeline-title`}
-                  className={styles.sectionTitle}
-                >
-                  {c.timeline}
-                </h2>
-                <p className={styles.sectionHint}>
-                  {c.timelineHint}
-                </p>
-              </div>
-            </div>
-            {timeline.length > 0 ? (
-              <span className={styles.count}>{timeline.length}</span>
-            ) : null}
-          </div>
-
-          {preferences.noPressure ? (
-            <p className={styles.quietNote}>
-              {c.noPressureHint}
-            </p>
-          ) : null}
-
-          {timeline.length === 0 ? (
-            <p className={`${styles.empty} ${styles.inlineEmpty}`}>
-              {c.nothing}
-            </p>
-          ) : (
-            <ol className={styles.timeline}>
-              {timeline.map((entry) => (
-                <li
-                  key={entry.id}
-                  className={`${styles.timelineItem} ${
-                    entry.kind === "front" ? styles.timelineFront : ""
-                  }`}
-                >
-                  <span className={styles.timelineTime}>
-                    {entry.time ?? c.now}
-                  </span>
-                  <span className={styles.timelineRail} aria-hidden="true">
-                    <span className={styles.timelineDot} />
-                  </span>
-                  <div className={styles.timelineBody}>
-                    <p className={styles.timelineTitle}>
-                      {entry.label}
-                      {entry.done ? " " + c.done : ""}
-                    </p>
-                    {entry.detail ? (
-                      <p className={styles.timelineDetail}>{entry.detail}</p>
-                    ) : null}
-                    <div className={styles.entryMeta}>
-                      <span className={styles.tag}>{entry.kindLabel}</span>
-                    </div>
-                  </div>
-                </li>
+          {conditional.length > 0 && (
+            <section aria-labelledby={ids + "-conditional"}>
+              <h2 id={ids + "-conditional"}>{c.forFront}</h2>
+              {conditional.map((item) => (
+                <article key={item.id}>
+                  <h3>{item.title}</h3>
+                  <p>{item.body}</p>
+                </article>
               ))}
-            </ol>
+            </section>
           )}
 
-          <div className={styles.disclosure}>
+          <section aria-labelledby={ids + "-timeline"}>
+            <h2 id={ids + "-timeline"}>
+              {c.timeline} {count(timeline.length)}
+            </h2>
+            {timeline.length === 0 ? (
+              <p className={styles.hint}>{c.nothing}</p>
+            ) : (
+              <ol className={styles.timeline}>
+                {timeline.map((entry) => (
+                  <li key={entry.id}>
+                    <span>{entry.time || c.now}</span>
+                    <div>
+                      <strong>
+                        {entry.label}
+                        {entry.done && " " + c.done}
+                      </strong>
+                      {entry.detail && <p>{entry.detail}</p>}
+                      {entry.kind !== "front" && <small>{entry.kindLabel}</small>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
             <button
+              className={styles.link}
               type="button"
-              className={`${styles.button} ${styles.buttonQuiet}`}
               aria-expanded={dayOpen}
               onClick={() => setDayOpen((open) => !open)}
             >
-              <Sun size={15} aria-hidden="true" />
+              <Plus size={17} aria-hidden="true" />
               {dayOpen ? c.close : c.addToday}
             </button>
-            {dayOpen ? (
-              <form
-                className={`${styles.form} ${styles.disclosureBody}`}
-                onSubmit={handleDaySubmit}
-              >
-                <div className={`${styles.formRow} ${styles.formRowTwo}`}>
+            {dayOpen && (
+              <form className={styles.form} onSubmit={handleDaySubmit}>
+                <div className={styles.form}>
                   <label className={styles.label}>
                     {c.type}
                     <select
                       className={styles.select}
                       value={dayKind}
                       onChange={(event) =>
-                        setDayKind(
-                          event.target.value as "context" | "task" | "event",
-                        )
+                        setDayKind(event.target.value as "context" | "task" | "event")
                       }
                     >
                       <option value="context">{c.context}</option>
@@ -684,7 +450,7 @@ export default function Today({
                       <option value="event">{c.event}</option>
                     </select>
                   </label>
-                  <label className={styles.label} id={dayLabelId}>
+                  <label className={styles.label}>
                     {c.title}
                     <input
                       className={styles.input}
@@ -706,84 +472,131 @@ export default function Today({
                   </button>
                 </div>
               </form>
-            ) : null}
-          </div>
-          {statusFor("day")}
-        </section>
+            )}
+            {statusFor("day")}
+          </section>
+        </div>
 
-        {/* Journal / uncertain front / co-awareness */}
-        <section
-          className={styles.card}
-          aria-labelledby={journalLabelId}
-        >
-          <div className={styles.cardHead}>
-            <div className={styles.titleWrap}>
-              <span className={styles.iconBadge} aria-hidden="true">
-                <NotebookPen size={18} strokeWidth={1.8} />
-              </span>
-              <div>
-                <h2 id={journalLabelId} className={styles.sectionTitle}>
-                  {c.diary}
-                </h2>
-                <p className={styles.sectionHint}>
-                  {c.journalHint}
-                </p>
-              </div>
-            </div>
-            {journals.length > 0 ? (
-              <span className={styles.count}>{journals.length}</span>
-            ) : null}
-          </div>
-
-          {journals.length === 0 ? (
-            <p className={`${styles.empty} ${styles.inlineEmpty}`}>
-              {c.journalEmpty}
-            </p>
-          ) : (
-            <ul className={styles.entryList}>
-              {journals.map((item) => (
-                <li key={item.id} className={styles.entry}>
-                  <p className={styles.entryTitle}>
-                    {displayTitle(item, language) || c.diary}
-                  </p>
-                  {item.body ? (
-                    <p className={styles.entryBody}>{item.body}</p>
-                  ) : null}
-                  <div className={styles.entryMeta}>
-                    {item.extra.uncertain === true ? (
-                      <span className={styles.tag}>{c.uncertain}</span>
-                    ) : null}
-                    {item.extra.coAware === true ? (
-                      <span className={`${styles.tag} ${styles.tagQuiet}`}>
-                        {c.aware}
-                      </span>
-                    ) : null}
-                    <span>{formatShortDate(item, language)}</span>
+        <div>
+          <section aria-labelledby={ids + "-checkin"}>
+            <h2 id={ids + "-checkin"}>{showCheckinForm ? c.prompt : c.summary}</h2>
+            {showCheckinForm ? (
+              <form
+                className={styles.form}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  handleCheckinSave();
+                }}
+              >
+                <fieldset>
+                  <legend>{c.energy}</legend>
+                  <div className={styles.energy}>
+                    {ENERGY_OPTIONS.map((option) => (
+                      <label key={option} title={c[`${option}Hint`]}>
+                        <input
+                          type="radio"
+                          name={ids + "-energy"}
+                          value={option}
+                          checked={energy === option}
+                          onChange={() => setEnergy(option)}
+                        />
+                        {c[option]}
+                      </label>
+                    ))}
                   </div>
-                </li>
-              ))}
-            </ul>
-          )}
+                </fieldset>
+                <label className={styles.label}>
+                  {c.mood}
+                  <select
+                    className={styles.select}
+                    value={mood}
+                    onChange={(event) => setMood(event.target.value)}
+                  >
+                    <option value="">—</option>
+                    {MOOD_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {c[option]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={styles.label}>
+                  {c.needs}
+                  <input
+                    className={styles.input}
+                    maxLength={200}
+                    value={needs}
+                    onChange={(event) => setNeeds(event.target.value)}
+                    placeholder={c.needsExample}
+                  />
+                </label>
+                <div className={styles.actions}>
+                  <button type="submit" className={styles.button} disabled={!energy || busy !== null}>
+                    {busy === "checkin" ? c.saving : c.saveCheckin}
+                  </button>
+                  {checkin && (
+                    <button type="button" className={styles.link} onClick={() => setCheckinOpen(false)}>
+                      {c.cancel}
+                    </button>
+                  )}
+                </div>
+              </form>
+            ) : (
+              <>
+                <p>
+                  {language === "en"
+                    ? c[checkin.energy] + " " + c.energy.toLowerCase()
+                    : c.energy + " " + c[checkin.energy].toLocaleLowerCase(language)}
+                  {checkin.mood && " · " + moodLabel(checkin.mood, language)}
+                </p>
+                {typeof currentNeeds === "string" && currentNeeds && <p>{currentNeeds}</p>}
+                <button
+                  className={styles.link}
+                  type="button"
+                  onClick={() => {
+                    setEnergy(checkin.energy);
+                    setMood(checkin.mood ?? "");
+                    setNeeds(typeof currentNeeds === "string" ? currentNeeds : "");
+                    setCheckinOpen(true);
+                  }}
+                >
+                  {c.editCheckin}
+                </button>
+              </>
+            )}
+            {statusFor("checkin")}
+          </section>
 
-          <p className={styles.disclaimer}>
-            {c.independent}
-          </p>
-
-          <div className={styles.disclosure}>
+          <section aria-labelledby={ids + "-journal"}>
+            <h2 id={ids + "-journal"}>
+              {c.diary} {count(journals.length)}
+            </h2>
+            {journals.length === 0 && <p className={styles.hint}>{c.journalEmpty}</p>}
+            {journals.map((item) => (
+              <article key={item.id}>
+                <h3>{displayTitle(item, language) || c.diary}</h3>
+                <p>{item.body}</p>
+                <footer>
+                  {item.extra.uncertain === true && item.kind !== "uncertain" && (
+                    <span>{c.uncertain}</span>
+                  )}
+                  {item.extra.coAware === true && item.kind !== "aware" && <span>{c.aware}</span>}
+                  <time dateTime={item.createdAt}>{formatShortDate(item, language)}</time>
+                </footer>
+              </article>
+            ))}
+            <p className={styles.hint}>{c.independent}</p>
             <button
               type="button"
-              className={`${styles.button} ${styles.buttonQuiet}`}
+              className={styles.link}
               aria-expanded={journalOpen}
               onClick={() => setJournalOpen((open) => !open)}
             >
-              <NotebookPen size={15} aria-hidden="true" />
+              <PenLine size={17} aria-hidden="true" />
               {journalOpen ? c.closeJournal : c.writeJournal}
             </button>
-            {journalOpen ? (
-              <form
-                className={`${styles.form} ${styles.disclosureBody}`}
-                onSubmit={handleJournalSubmit}
-              >
+            {journalOpen && (
+              <form className={styles.form} onSubmit={handleJournalSubmit}>
                 <label className={styles.label}>
                   {c.notice}
                   <textarea
@@ -799,9 +612,7 @@ export default function Today({
                   <input
                     type="checkbox"
                     checked={journalUncertain}
-                    onChange={(event) =>
-                      setJournalUncertain(event.target.checked)
-                    }
+                    onChange={(event) => setJournalUncertain(event.target.checked)}
                   />
                   <span>{c.uncertainDetail}</span>
                 </label>
@@ -809,15 +620,10 @@ export default function Today({
                   <input
                     type="checkbox"
                     checked={journalCoAware}
-                    onChange={(event) =>
-                      setJournalCoAware(event.target.checked)
-                    }
+                    onChange={(event) => setJournalCoAware(event.target.checked)}
                   />
                   <span>{c.awareDetail}</span>
                 </label>
-                <p className={styles.disclaimer}>
-                  {c.noChange}
-                </p>
                 <div className={styles.actions}>
                   <button
                     type="submit"
@@ -828,76 +634,51 @@ export default function Today({
                   </button>
                 </div>
               </form>
-            ) : null}
-          </div>
-          {statusFor("journal")}
-        </section>
+            )}
+            {statusFor("journal")}
+          </section>
 
-        {/* Preferences */}
-        <section
-          className={`${styles.card} ${styles.prefsCard}`}
-          aria-labelledby={`${ids}-prefs-title`}
-        >
-          <div className={styles.prefsHead}>
-            <span className={styles.iconBadge} aria-hidden="true">
-              <SlidersHorizontal size={18} strokeWidth={1.8} />
-            </span>
-            <div>
-              <h2 id={`${ids}-prefs-title`} className={styles.sectionTitle}>
-                {c.preferences}
-              </h2>
-              <p className={styles.sectionHint}>
-                {c.prefsHint}
-              </p>
+          <details className={styles.prefs}>
+            <summary>{c.preferences}</summary>
+            <p className={styles.hint}>{c.prefsHint}</p>
+            <div className={styles.prefsList}>
+              <label className={styles.switchRow}>
+                <span className={styles.switchText}>
+                  <span className={styles.switchTitle}>{c.lowStim}</span>
+                  <span className={styles.switchHint}>{c.lowStimHint}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className={styles.switchInput}
+                  checked={preferences.lowStim}
+                  disabled={busy === "prefs-lowStim"}
+                  onChange={() => handleTogglePreference("lowStim")}
+                />
+              </label>
+              <label className={styles.switchRow}>
+                <span className={styles.switchText}>
+                  <span className={styles.switchTitle}>{c.noPressure}</span>
+                  <span className={styles.switchHint}>{c.noCounts}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className={styles.switchInput}
+                  checked={preferences.noPressure}
+                  disabled={busy === "prefs-noPressure"}
+                  onChange={() => handleTogglePreference("noPressure")}
+                />
+              </label>
             </div>
-          </div>
 
-          <div className={styles.prefsList}>
-            <label className={styles.switchRow}>
-              <span className={styles.switchText}>
-                <span className={styles.switchTitle}>{c.lowStim}</span>
-                <span className={styles.switchHint}>
-                  {c.lowStimHint}
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                className={styles.switchInput}
-                checked={preferences.lowStim}
-                disabled={busy === "prefs-lowStim"}
-                onChange={() => handleTogglePreference("lowStim")}
-              />
-            </label>
-            <label className={styles.switchRow}>
-              <span className={styles.switchText}>
-                <span className={styles.switchTitle}>{c.noPressure}</span>
-                <span className={styles.switchHint}>
-                  {c.noCounts}
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                className={styles.switchInput}
-                checked={preferences.noPressure}
-                disabled={busy === "prefs-noPressure"}
-                onChange={() => handleTogglePreference("noPressure")}
-              />
-            </label>
-          </div>
-
-          <p className={styles.disclaimer}>
-            <CloudSun size={14} aria-hidden="true" /> {c.prefsDetail}
-          </p>
-
-          {statusFor("prefs")}
-        </section>
+            {statusFor("prefs")}
+          </details>
+        </div>
       </div>
-
-      <p className={styles.srOnly} aria-live="polite">
-        {preferences.lowStim ? c.lowActive : ""}
-        {preferences.noPressure ? " " + c.noPressureActive : ""}
+      <p className="sr-only" aria-live="polite">
+        {preferences.lowStim && c.lowActive}
+        {preferences.noPressure && " " + c.noPressureActive}
       </p>
     </div>
   );

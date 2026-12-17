@@ -11,14 +11,7 @@ import {
   type ReactNode,
   type FormEvent,
 } from "react";
-import {
-  Plus,
-  Pencil,
-  Trash2,
-  X,
-  ChevronDown,
-  type LucideIcon,
-} from "lucide-react";
+import { Plus, Pencil, Trash2, X, ChevronDown } from "lucide-react";
 import type { PanelProps, RecordItem, ItemInput } from "./types";
 import s from "./WorldsPanels.module.css";
 
@@ -91,8 +84,6 @@ type Records = ReturnType<typeof useRecords>;
 
 export function Section<K extends string>({
   title,
-  subtitle,
-  icon: Icon,
   kind,
   change,
   options,
@@ -102,8 +93,6 @@ export function Section<K extends string>({
   children,
 }: {
   title: string;
-  subtitle: string;
-  icon: LucideIcon;
   kind: K;
   change: (kind: K) => void;
   options: Record<K, string>;
@@ -117,15 +106,9 @@ export function Section<K extends string>({
 
   return (
     <section className={s.root}>
-      <header className={s.heading}>
-        <Icon aria-hidden size={28} />
-        <div>
-          <h2>{title}</h2>
-          <p>{subtitle}</p>
-        </div>
-      </header>
       <div className={s.tools}>
-        <div className={s.picker}>
+        <div className={s.sectionPicker}>
+          <h2>{options[kind]}</h2>
           <select
             aria-label={tr("section") + " " + title}
             value={kind}
@@ -137,7 +120,7 @@ export function Section<K extends string>({
               </option>
             ))}
           </select>
-          <ChevronDown aria-hidden size={18} />
+          <ChevronDown aria-hidden size={20} />
         </div>
         {!unavailable && (
           <button

@@ -4,7 +4,7 @@ import { TabPage } from "@/components/layout/TabPage";
 
 import useSWR, { mutate } from "swr";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { LoaderCircle, Plus, Search, Minus, Users } from "lucide-react";
+import { LassoSelect, LoaderCircle, Plus, Search, Minus, Users } from "lucide-react";
 import { useState, useMemo, useCallback } from "react";
 import { LargeTitle } from "@/components/layout/NavBar";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,10 @@ import {
 } from "@/lib/front";
 import { commitFrontMutationToCache } from "@/lib/front-mutation-cache";
 import { cn } from "@/lib/utils";
-import { normalizeSearchText } from "@/lib/search-text";
+import { useAccountType, useDashboardSystemId } from "@/components/providers/AccountTypeProvider";
+import { MemberSelection } from "@/components/members/MemberSelection";
+import { selectionCopy } from "@/components/members/selection-copy";
+import { filterMembers, selectedVisible, toggleVisible } from "@/components/members/selection";
 import { useListPosition } from "@/components/navigation/useListPosition";
 
 type Member = {
@@ -45,7 +48,11 @@ type FrontEntry = {
 };
 
 export default function MembersPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const systemId = useDashboardSystemId();
+  const isSystem = useAccountType() === "system";
+  const [checked, setChecked] = useState<Set<string> | null>(null);
+  const selecting = isSystem && systemId && checked !== null;
   const { showToast } = useToast();
   const {
     selection,
@@ -192,25 +199,54 @@ export default function MembersPage() {
     }
   }
 
-  const filtered = useMemo(() => {
-    const q = normalizeSearchText(search);
-    if (!q) return allMembers;
-    return allMembers.filter(
-      (m) => [m.name, m.pronouns, m.role, ...m.tags].some(
-        (value) => normalizeSearchText(value).includes(q)
-      )
-    );
-  }, [allMembers, search]);
+  const filtered = useMemo(() => filterMembers(allMembers, search), [allMembers, search]);
+  const selected = checked ? selectedVisible(checked, filtered) : [];
+
+  function searchMembers(value: string) {
+    if (checked) {
+      const remaining = selectedVisible(checked, filterMembers(allMembers, value));
+      setChecked(new Set(remaining.map(row => row.id)));
+    }
+    setFilters({ search: value, category: null });
+  }
+
+  function refreshAfterDeletion(deleted: Set<string>) {
+    setChecked(null);
+    if (!deleted.size) {
+      void mutateMembers();
+    } else {
+      void mutateMembers(current => {
+        if (!current) return current;
+        const rows = current.data.filter(row => !deleted.has(row.id));
+        return { data: rows, total: current.total - (current.data.length - rows.length) };
+      });
+    }
+    void mutateFront();
+    void mutate(swrKeys.frontHistory);
+    void mutate(swrKeys.notes);
+    void mutate(swrKeys.friends);
+  }
 
   return (
     <TabPage busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
-      <div className="px-4 pt-14 pb-2 flex items-end justify-between">
+      <div className="px-4 pt-[max(3rem,var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-x-3">
         <LargeTitle className="px-0">{t("members.title")}</LargeTitle>
-        <Button asChild size="icon" className="mb-1 h-12 w-12">
-          <Link href="/members/new" aria-label={t("members.addMember")}>
-            <Plus size={20} />
-          </Link>
-        </Button>
+        {!selecting && (
+          <div className="mb-1 flex items-center gap-4">
+            {isSystem && systemId && allMembers.length > 0 && (
+              <button type="button" className="solara-link inline-flex min-h-12 items-center gap-2 text-subheadline font-semibold"
+                disabled={updating} onClick={() => setChecked(new Set())}>
+                <LassoSelect size={18} aria-hidden />
+                {selectionCopy[language].select}
+              </button>
+            )}
+            <Button asChild size="icon" className="h-12 w-12">
+              <Link href="/members/new" aria-label={t("members.addMember")}>
+                <Plus size={20} />
+              </Link>
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Search */}
@@ -224,14 +260,26 @@ export default function MembersPage() {
           aria-label={t("members.searchPlaceholder")}
           placeholder={t("members.searchPlaceholder")}
           value={search}
-          onChange={(e) => setFilters({ search: e.target.value, category: null })}
-          className="pl-9"
+          onChange={(e) => searchMembers(e.target.value)}
+          className="pl-9 placeholder:text-muted-foreground"
         />
       </div>
 
+      {selecting && (
+        <MemberSelection
+          key={systemId}
+          systemId={systemId}
+          selected={selected}
+          visibleCount={filtered.length}
+          onSelectVisible={() => setChecked(toggleVisible(checked, filtered))}
+          onCancel={() => setChecked(null)}
+          onRefresh={refreshAfterDeletion}
+        />
+      )}
+
       {/* List */}
       <div className="px-4">
-        <div className="solara-surface overflow-hidden rounded-ios-lg border border-border bg-card">
+        <div className="border-y border-border">
           {error && !data ? (
             <ErrorState onRetry={() => mutateMembers()} retrying={isValidating} />
           ) : isLoading ? (
@@ -239,7 +287,7 @@ export default function MembersPage() {
               {[1, 2, 3, 4, 5].map((i) => (
                 <div
                   key={i}
-                  className="flex items-center gap-3 py-3 border-b border-border/50 last:border-0"
+                  className="flex items-center gap-3 py-3 border-b border-border last:border-0"
                 >
                   <Skeleton className="w-11 h-11 rounded-full flex-shrink-0" />
                   <div className="flex-1 flex flex-col gap-2">
@@ -267,52 +315,74 @@ export default function MembersPage() {
             />
           ) : (
             filtered.map((member) => {
+              const identity = (
+                <>
+                  <span
+                    aria-hidden
+                    className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center flex-shrink-0"
+                    style={{ background: member.color ? `${member.color}22` : "#8E8E9322" }}
+                  >
+                    {member.avatarUrl ? (
+                      <DynamicAvatarImage
+                        src={member.avatarUrl}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-body font-bold text-foreground">
+                        {(member.name ?? "?")[0].toUpperCase()}
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-body font-semibold text-foreground truncate">
+                      {member.name}
+                    </span>
+                    {member.pronouns && (
+                      <span className="block text-sm text-muted-foreground truncate">
+                        {member.pronouns}
+                      </span>
+                    )}
+                  </span>
+                  {member.color && (
+                    <span
+                      className="w-3 h-3 rounded-full flex-shrink-0"
+                      style={{ background: member.color }}
+                    />
+                  )}
+                </>
+              );
+              if (selecting) {
+                return (
+                  <label key={member.id} className="flex min-h-[68px] cursor-pointer items-center gap-3 border-b border-border py-3 last:border-0 hover:bg-muted/50">
+                    {identity}
+                    <input
+                      type="checkbox"
+                      className="mx-2 size-5 shrink-0 accent-[var(--ios-blue)]"
+                      checked={checked.has(member.id)}
+                      onChange={() => {
+                        selection();
+                        const next = new Set(checked);
+                        if (next.has(member.id)) next.delete(member.id);
+                        else next.add(member.id);
+                        setChecked(next);
+                      }}
+                    />
+                  </label>
+                );
+              }
               const isFronting = frontingSet.has(member.id);
               return (
                 <div
                   key={member.id}
-                  className="flex items-center border-b border-border/50 last:border-0 [content-visibility:auto] [contain-intrinsic-size:68px]"
+                  className="flex items-center border-b border-border last:border-0 [content-visibility:auto] [contain-intrinsic-size:68px]"
                 >
                   <Link
                     href={`/members/${member.id}`}
-                    className="flex-1 flex items-center gap-3 px-4 py-3 active:bg-muted/50 ios-transition min-w-0 solara-row solara-pressable"
+                    className="flex-1 flex items-center gap-3 pr-3 py-3 active:bg-muted/50 ios-transition min-w-0 solara-row solara-pressable"
                     style={{ ["--press-scale" as string]: "0.99" }}
                   >
-                    <div
-                      className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center flex-shrink-0"
-                      style={{ background: member.color ? `${member.color}22` : "#8E8E9322" }}
-                    >
-                      {member.avatarUrl ? (
-                        <DynamicAvatarImage
-                          src={member.avatarUrl}
-                          alt={member.name}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span
-                          className="text-body font-semibold"
-                          style={{ color: member.color ?? "#8E8E93" }}
-                        >
-                          {(member.name ?? "?")[0].toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-body font-semibold text-foreground truncate">
-                        {member.name}
-                      </p>
-                      {member.pronouns && (
-                        <p className="text-sm text-muted-foreground truncate">
-                          {member.pronouns}
-                        </p>
-                      )}
-                    </div>
-                    {member.color && (
-                      <div
-                        className="w-3 h-3 rounded-full flex-shrink-0"
-                        style={{ background: member.color }}
-                      />
-                    )}
+                    {identity}
                   </Link>
 
                   {/* Front action button */}
@@ -323,19 +393,19 @@ export default function MembersPage() {
                       isFronting ? "front.removeNamedMember" : "front.addNamedMember", { name: member.name }
                     )}
                     className={cn(
-                      "flex-shrink-0 mr-3 w-12 h-12 rounded-full flex items-center justify-center ios-transition",
+                      "flex-shrink-0 w-12 h-12 rounded-ios-sm flex items-center justify-center ios-transition hover:bg-secondary",
                       isFronting
-                        ? "bg-ios-green/20 text-ios-green"
-                        : "bg-secondary text-muted-foreground",
+                        ? "solara-link bg-ios-blue/10 text-ios-blue"
+                        : "text-muted-foreground",
                       updating && "disabled:opacity-50"
                     )}
                   >
                     {updatingMemberId === member.id ? (
                       <LoaderCircle size={17} className="animate-spin" />
                     ) : isFronting ? (
-                      <Minus size={15} strokeWidth={2.5} />
+                      <Minus size={20} strokeWidth={2.25} aria-hidden />
                     ) : (
-                      <Plus size={15} strokeWidth={2.5} />
+                      <Plus size={20} strokeWidth={2.25} aria-hidden />
                     )}
                   </button>
                 </div>

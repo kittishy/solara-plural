@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   set: vi.fn(),
   where: vi.fn(),
-  requireAuth: vi.fn(),
+  requireSystemAuth: vi.fn(),
   revalidatePath: vi.fn(),
 }));
 
@@ -30,7 +30,7 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/api/helpers', () => ({
-  requireAuth: mocks.requireAuth,
+  requireSystemAuth: mocks.requireSystemAuth,
   ok: <T>(data: T, status = 200, init?: { headers?: Record<string, string> }) =>
     Response.json({ success: true, data }, { status, headers: init?.headers }),
   err: (message: string, status = 400) =>
@@ -61,7 +61,7 @@ import { GET, POST } from '../route';
 describe('/api/notes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.requireAuth.mockResolvedValue({ systemId: 'system_a' });
+    mocks.requireSystemAuth.mockResolvedValue({ systemId: 'system_a' });
     mocks.findNotes.mockResolvedValue([]);
     mocks.findMembers.mockResolvedValue([]);
     mocks.insert.mockReturnValue({ values: mocks.insertValues });

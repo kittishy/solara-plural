@@ -1,7 +1,7 @@
 import { db } from '@/lib/db';
 import { frontEntries, members } from '@/lib/db/schema';
 import { eq, and, inArray, sql } from 'drizzle-orm';
-import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
+import { requireSystemAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { CAPS } from '@/lib/api/validate';
 import { parseDatetimeLocalValue, safeParseMemberTiers, serializeMemberIds, serializeMemberTiers, isFrontTier, FRONT_TIERS } from '@/lib/front';
 import type { FrontTier } from '@/lib/front';
@@ -12,7 +12,7 @@ type RouteContext = {
 };
 
 export async function PUT(request: Request, { params }: RouteContext) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { id } = await params;

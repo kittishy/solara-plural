@@ -224,16 +224,6 @@
     border: 1px solid rgba(255, 255, 255, 0.4);
   }
 
-  /* Translucent top/bottom bar (NavBar, TabBar) — same blur as glass but
-     WITHOUT the full white ring `.glass` paints on every edge. Callers add a
-     single hairline separator (border-b / border-t) using --tabbar-border.
-     This is what fixes the stray white line around the nav bar. */
-  .glass-bar {
-    background: var(--tabbar-bg);
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
-  }
-
   .dark .glass-subtle {
     background: rgba(25, 20, 38, 0.5);
     border: 1px solid rgba(200, 180, 255, 0.07);
@@ -365,21 +355,48 @@
   box-shadow: inset 0 1px hsl(268 35% 94% / 0.04), 0 8px 28px -12px rgb(0 0 0 / 0.32);
 }
 
+.solara-tab-dock {
+  padding: 0 var(--safe-right) max(6px, var(--safe-bottom)) var(--safe-left);
+  border-top: 1px solid hsl(var(--border));
+  background-color: var(--ios-bg);
+}
+
 .solara-tabs {
   position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 6px;
-  background-color: color-mix(in srgb, var(--tabbar-bg) 40%, var(--ios-bg-secondary));
 }
 
 .solara-tab-marker {
   position: absolute;
-  inset: 6px auto 6px 6px;
-  width: calc((100% - 12px) / 4);
-  border-radius: 999px;
+  top: 0;
+  left: 0;
+  width: 25%;
+  height: 3px;
   pointer-events: none;
-  background-color: rgb(var(--ios-blue-rgb) / 0.12);
+  background-color: var(--ios-blue);
+  clip-path: inset(0 28% round 0 0 3px 3px);
+}
+
+.solara-tab:focus-visible {
+  outline-offset: -3px;
+}
+
+.solara-tab.text-ios-blue {
+  font-weight: 800;
+}
+
+.solara-unread {
+  background-color: color-mix(in srgb, var(--ios-red) 70%, black);
+  color: white;
+}
+
+.solara-danger {
+  color: color-mix(in srgb, var(--ios-red) 57%, hsl(var(--foreground)));
+}
+
+.solara-danger:hover {
+  text-decoration: underline;
 }
 
 /* Ink for text and icons only. The solid accent still supports white button labels. */
@@ -447,7 +464,8 @@
 }
 
 [data-solara-high-contrast] .solara-tab-marker {
-  border: 2px solid hsl(var(--foreground));
+  background-color: hsl(var(--foreground));
+  height: 4px;
 }
 
 /* ── Shared-element transitions (View Transitions API) ──────────────────
@@ -507,36 +525,18 @@ body::before {
   pointer-events: none;
 }
 
-/* Keep the same light on opaque app shells without exposing a saved wallpaper
-   behind the sign-in form. Bound the wash even on long, scrolling lists. */
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
+/* Retain the user's wallpaper under a theme-coloured reading surface.
+   The sign-in shell keeps its opaque background. */
+.solara-dashboard {
+  background-color: var(--ios-bg);
 }
 
-body::after,
-.solara-canvas {
-  background-size: 100% 100dvh;
-  background-repeat: no-repeat;
-  background-image:
-    radial-gradient(118% 72% at 12% -8%, rgba(255, 176, 107, 0.13), transparent 56%),
-    radial-gradient(122% 78% at 108% 2%, rgba(150, 112, 255, 0.10), transparent 56%);
-}
-
-.dark body::after,
-.dark .solara-canvas {
-  background-image:
-    radial-gradient(118% 72% at 12% -8%, rgba(255, 150, 80, 0.07), transparent 56%),
-    radial-gradient(122% 78% at 108% 2%, rgba(140, 104, 255, 0.14), transparent 58%),
-    radial-gradient(140% 60% at 50% 112%, rgba(120, 80, 220, 0.08), transparent 60%);
+:root[style*="--solara-wallpaper-image:"]:not([data-solara-high-contrast]) .solara-dashboard {
+  background-color: color-mix(in srgb, var(--ios-bg) 86%, transparent);
 }
 
 /* Reduce texture option */
 [data-solara-reduce-texture] .glass,
-[data-solara-reduce-texture] .glass-bar,
 [data-solara-reduce-texture] .glass-subtle {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -544,7 +544,7 @@ body::after,
 
 /* ── High contrast option (Settings → Theme → Options) ──────────────────
    Stronger text and borders, near-opaque surfaces instead of translucent
-   glass, and no ambient wash — readability first. Both palettes covered. */
+   glass, and a solid canvas — readability first. Both palettes covered. */
 :root[data-solara-high-contrast] {
   --muted-foreground: 266 10% 30%;
   --border: 280 8% 62%;
@@ -566,15 +566,9 @@ body::after,
 }
 
 [data-solara-high-contrast] .glass,
-[data-solara-high-contrast] .glass-subtle,
-[data-solara-high-contrast] .glass-bar {
+[data-solara-high-contrast] .glass-subtle {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-}
-
-:is([data-solara-high-contrast], [data-solara-reduce-texture]) body::after,
-:is([data-solara-high-contrast], [data-solara-reduce-texture]) .solara-canvas {
-  background-image: none;
 }
 
 /* Installed-app (TWA / PWA) status-bar handling.
@@ -594,7 +588,6 @@ body::after,
 @media (max-width: 767px), (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) {
   .glass,
   .glass-subtle,
-  .glass-bar,
   .solara-sheet-backdrop {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;

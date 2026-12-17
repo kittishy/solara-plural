@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/lib/db';
 import { customFields, memberFieldValues } from '@/lib/db/schema';
-import { err, ok, requireAuth, parseJsonRecord } from '@/lib/api/helpers';
+import { err, ok, requireSystemAuth, parseJsonRecord } from '@/lib/api/helpers';
 import {
   normalizeCustomFieldDescription,
   normalizeCustomFieldName,
@@ -15,7 +15,7 @@ import {
 type Params = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { id } = await params;
@@ -64,8 +64,8 @@ export async function PATCH(request: Request, { params }: Params) {
   });
 }
 
-export async function DELETE(_request: Request, { params }: Params) {
-  const auth = await requireAuth();
+export async function DELETE(request: Request, { params }: Params) {
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { id } = await params;

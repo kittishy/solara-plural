@@ -4,7 +4,7 @@ import { TabPage } from "@/components/layout/TabPage";
 
 import { useSession, signOut } from "next-auth/react";
 import { clearPersistentSwrCache } from "@/lib/swr-cache-provider";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { useListPosition } from "@/components/navigation/useListPosition";
 import {
@@ -14,25 +14,55 @@ import {
   Download,
   Upload,
   Trash2,
-  Moon,
+  ChevronRight,
   Globe,
   LogOut,
   Palette,
   ListPlus,
   RefreshCw,
-  AlertTriangle,
+  type LucideIcon,
   GitFork,
   ShieldCheck,
 } from "lucide-react";
 import { LargeTitle } from "@/components/layout/NavBar";
-import { GroupedSection, GroupedRow } from "@/components/glass/GlassCard";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "next-themes";
 import { LanguageSelector } from "@/components/language/LanguageSelector";
+import { useAccountType, useDashboardSystemId } from "@/components/providers/AccountTypeProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { localizePathname } from "@/lib/i18n";
 import { BottomSheet } from "@/components/glass/BottomSheet";
+
+const rowStyle = "flex w-full min-h-[52px] items-center gap-3 py-2 text-left text-body hover:bg-muted/50 active:bg-muted";
+const iconStyle = "shrink-0 text-muted-foreground";
+
+function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-6">
+      <h2 className="mb-1 border-b border-[var(--separator)] pb-2 text-subheadline font-bold">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+function SettingsLink({ href, icon: Icon, label, value }: {
+  href: string;
+  icon: LucideIcon;
+  label: string;
+  value?: string;
+}) {
+  return (
+    <Link href={href} className={rowStyle}>
+      <Icon aria-hidden size={19} className={iconStyle} />
+      <span className="min-w-0 flex-1">{label}</span>
+      {value && <span className="text-subheadline text-muted-foreground">{value}</span>}
+      <ChevronRight aria-hidden size={16} className={iconStyle} />
+    </Link>
+  );
+}
 
 export default function SettingsPage() {
   const { data: session } = useSession();
@@ -43,9 +73,12 @@ export default function SettingsPage() {
   const [switchingType, setSwitchingType] = useState(false);
   const [typeError, setTypeError] = useState("");
 
-  const currentType: "system" | "singlet" = (session?.user as { accountType?: "system" | "singlet" } | undefined)?.accountType ?? "system";
+  const currentType = useAccountType();
+  const systemId = useDashboardSystemId();
+  const profileName = session?.user?.name || t(currentType === "singlet" ? "settings.singlet" : "settings.system");
 
   async function handleSwitchType() {
+    if (!systemId || switchingType) return;
     const targetType = currentType === "system" ? "singlet" : "system";
     setSwitchingType(true);
     setTypeError("");
@@ -53,19 +86,21 @@ export default function SettingsPage() {
       const res = await fetch("/api/account/type", {
         method: "PUT",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Solara-System": systemId },
         body: JSON.stringify({
           accountType: targetType,
-          acknowledgeDataRisk: true,
+          acknowledgeDataRisk: currentType === "system",
         }),
       });
       if (!res.ok) {
-        const json = await res.json();
-        setTypeError(json.error ?? t("common.saveError"));
+        setTypeError(t("common.saveError"));
         return;
       }
       setShowAccountType(false);
+      clearPersistentSwrCache();
       window.location.reload();
+    } catch {
+      setTypeError(t("common.saveError"));
     } finally {
       setSwitchingType(false);
     }
@@ -97,227 +132,79 @@ export default function SettingsPage() {
 
   return (
     <TabPage className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
-      <div className="px-4 pt-14 pb-2">
+      <div className="px-5 pt-14 pb-8">
         <LargeTitle className="px-0">{t("settings.title")}</LargeTitle>
-      </div>
-
-      {/* Profile */}
-      <div className="px-4 mb-6">
-        <Link href="/settings/profile">
-          <GroupedSection>
-            <div className="flex items-center gap-3.5 px-4 py-4 active:bg-muted/50 ios-transition cursor-pointer">
-              <Avatar className="w-14 h-14 shadow-lg shadow-ios-blue/20">
-                <AvatarFallback className="text-title-3 font-bold text-white bg-gradient-to-br from-[#8b5cf6] to-[#ec4899]">
-                  {(session?.user?.name ?? t("settings.system"))[0].toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              <div className="flex-1 min-w-0">
-                <p className="text-headline font-bold text-foreground truncate">
-                  {session?.user?.name ?? t("settings.system")}
-                </p>
-                <p className="text-footnote text-muted-foreground truncate">
-                  {session?.user?.email ?? t("settings.profile")}
-                </p>
-              </div>
-              <svg
-                width="8"
-                height="13"
-                viewBox="0 0 8 13"
-                fill="none"
-                className="text-muted-foreground/60 flex-shrink-0"
-              >
-                <path
-                  d="M1 1L7 6.5L1 12"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-          </GroupedSection>
-        </Link>
-      </div>
-
-      {/* Admin panel — only visible to admin accounts */}
-      {(session?.user as { isAdmin?: boolean } | undefined)?.isAdmin && (
-        <div className="px-4 mb-6">
-          <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
-            {t("settings.adminSection")}
-          </p>
-          <GroupedSection>
-            <Link href="/admin">
-              <GroupedRow
-                label={t("settings.adminPanel")}
-                icon={<ShieldCheck size={18} />}
-                tint="#5856D6"
-                chevron
-                className="cursor-pointer"
-              />
-            </Link>
-          </GroupedSection>
-        </div>
-      )}
-
-      {/* Appearance */}
-      <div className="px-4 mb-6">
-        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
-          {t("settings.appearance")}
-        </p>
-        <GroupedSection>
-          <Link href="/settings/theme">
-            <GroupedRow
-              label={t("settings.themeColors")}
-              icon={<Palette size={18} />}
-              tint="#AF52DE"
-              value={themeLabel}
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-          <div className="flex items-center gap-3 px-4 py-2 min-h-[48px]">
-            <span
-              className="w-8 h-8 rounded-[9px] flex items-center justify-center flex-shrink-0"
-              style={{ color: "#32ADE6", background: "#32ADE61f" }}
-            >
-              <Globe size={18} />
-            </span>
-            <span className="flex-1 text-body text-foreground">{t("settings.language")}</span>
-            <LanguageSelector />
+        <Link href="/settings/profile" className={rowStyle}>
+          <Avatar aria-hidden className="size-12">
+            <AvatarFallback className="bg-secondary text-title-3 font-semibold text-foreground">
+              {profileName[0].toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-headline font-semibold">
+              {profileName}
+            </p>
+            <p className="truncate text-footnote text-muted-foreground">
+              {session?.user?.email ?? t("settings.profile")}
+            </p>
           </div>
-        </GroupedSection>
-      </div>
+          <ChevronRight aria-hidden size={16} className={iconStyle} />
+        </Link>
 
-      {/* Customization */}
-      <div className="px-4 mb-6">
-        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
-          {t("settings.customization")}
-        </p>
-        <GroupedSection>
-          <Link href="/settings/custom-fields">
-            <GroupedRow
-              label={t("settings.customFields")}
-              icon={<ListPlus size={18} />}
-              tint="#FF9500"
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-          <Link href="/settings/integrations">
-            <GroupedRow
-              label={t("settings.integrations")}
-              icon={<GitFork size={18} />}
-              tint="#34C759"
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-        </GroupedSection>
-      </div>
+        {(session?.user as { isAdmin?: boolean } | undefined)?.isAdmin && (
+          <SettingsSection title={t("settings.adminSection")}>
+            <SettingsLink href="/admin" icon={ShieldCheck} label={t("settings.adminPanel")} />
+          </SettingsSection>
+        )}
 
-      {/* Account */}
-      <div className="px-4 mb-6">
-        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
-          {t("settings.account")}
-        </p>
-        <GroupedSection>
-          <Link href="/settings/profile">
-            <GroupedRow
-              label={t("settings.profile")}
-              icon={<User size={18} />}
-              tint="#8B5CF6"
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-          <Link href="/settings/notifications">
-            <GroupedRow
-              label={t("settings.notifications")}
-              icon={<Bell size={18} />}
-              tint="#FF2D55"
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-          <Link href="/settings/privacy">
-            <GroupedRow
-              label={t("settings.privacy")}
-              icon={<Shield size={18} />}
-              tint="#3B82F6"
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-          <GroupedRow
-            label={t("settings.accountType")}
-            value={currentType === "singlet" ? t("settings.singlet") : t("settings.system")}
-            icon={<RefreshCw size={18} />}
-            tint="#8E8E93"
-            chevron
-            className="cursor-pointer"
-            onClick={() => setShowAccountType(true)}
-          />
-        </GroupedSection>
-      </div>
+        <SettingsSection title={t("settings.appearance")}>
+          <SettingsLink href="/settings/theme" icon={Palette} label={t("settings.themeColors")} value={themeLabel} />
+          <div className="flex min-h-[52px] items-center gap-3 text-body">
+            <Globe aria-hidden size={19} className={iconStyle} />
+            <span className="flex-1">{t("settings.language")}</span>
+            <LanguageSelector className="[&>button>svg]:hidden [&>button]:bg-transparent [&>button]:border-0 [&>button]:shadow-none [&>button]:pr-0" />
+          </div>
+        </SettingsSection>
 
-      {/* Data */}
-      <div className="px-4 mb-6">
-        <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">
-          {t("settings.data")}
-        </p>
-        <GroupedSection>
-          <button
-            onClick={handleExport}
-            className="w-full flex items-center gap-3 px-4 py-3 min-h-[48px] active:bg-muted/50 ios-transition"
-          >
-            <span
-              className="w-8 h-8 rounded-[9px] flex items-center justify-center flex-shrink-0"
-              style={{ color: "#34C759", background: "#34C7591f" }}
-            >
-              <Download size={18} />
+        {currentType === "system" && (
+          <SettingsSection title={t("settings.customization")}>
+            <SettingsLink href="/settings/custom-fields" icon={ListPlus} label={t("settings.customFields")} />
+            <SettingsLink href="/settings/integrations" icon={GitFork} label={t("settings.integrations")} />
+          </SettingsSection>
+        )}
+
+        <SettingsSection title={t("settings.account")}>
+          <SettingsLink href="/settings/profile" icon={User} label={t("settings.profile")} />
+          <SettingsLink href="/settings/notifications" icon={Bell} label={t("settings.notifications")} />
+          <SettingsLink href="/settings/privacy" icon={Shield} label={t("settings.privacy")} />
+          <button type="button" className={rowStyle} onClick={() => { setTypeError(""); setShowAccountType(true); }}>
+            <RefreshCw aria-hidden size={19} className={iconStyle} />
+            <span className="flex-1">{t("settings.accountType")}</span>
+            <span className="text-subheadline text-muted-foreground">
+              {currentType === "singlet" ? t("settings.singlet") : t("settings.system")}
             </span>
-            <span className="flex-1 text-left text-body text-foreground">
-              {t("settings.exportData")}
-            </span>
+            <ChevronRight aria-hidden size={16} className={iconStyle} />
           </button>
-          <Link href="/settings/import">
-            <GroupedRow
-              label={t("settings.importData")}
-              icon={<Upload size={18} />}
-              tint="#32ADE6"
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-        </GroupedSection>
-      </div>
+        </SettingsSection>
 
-      {/* Danger */}
-      <div className="px-4 mb-6">
-        <GroupedSection>
-          <Link href="/settings/delete-account">
-            <GroupedRow
-              label={t("settings.deleteAccount")}
-              icon={<Trash2 size={18} />}
-              tint="#FF3B30"
-              chevron
-              className="cursor-pointer"
-            />
-          </Link>
-        </GroupedSection>
-      </div>
+        <SettingsSection title={t("settings.data")}>
+          <button type="button" className={rowStyle} onClick={handleExport}>
+            <Download aria-hidden size={19} className={iconStyle} />
+            {t("settings.exportData")}
+          </button>
+          {currentType === "system" && <SettingsLink href="/settings/import" icon={Upload} label={t("settings.importData")} />}
+        </SettingsSection>
 
-      {/* Sign out */}
-      <div className="px-4 mb-10">
-        <Button
-          variant="outline"
-          className="w-full text-ios-red border-ios-red/30 hover:bg-ios-red/5"
-          onClick={handleSignOut}
-          disabled={signingOut}
-        >
-          <LogOut size={18} />
-          {signingOut ? t("settings.signingOut") : t("settings.signOut")}
-        </Button>
+        <div className="mt-6 border-t border-[var(--separator)] pt-2">
+          <button type="button" className={rowStyle} onClick={handleSignOut} disabled={signingOut}>
+            <LogOut aria-hidden size={19} className={iconStyle} />
+            {signingOut ? t("settings.signingOut") : t("settings.signOut")}
+          </button>
+          <Link href="/settings/delete-account" className={rowStyle + " solara-danger"}>
+            <Trash2 aria-hidden size={19} />
+            {t("settings.deleteAccount")}
+          </Link>
+        </div>
       </div>
 
       <BottomSheet
@@ -341,12 +228,12 @@ export default function SettingsPage() {
           </div>
 
           {typeError && (
-            <p className="text-subheadline text-ios-red text-center">{typeError}</p>
+            <p role="alert" className="solara-danger text-center text-subheadline">{typeError}</p>
           )}
 
           <Button
             onClick={handleSwitchType}
-            disabled={switchingType}
+            disabled={!systemId || switchingType}
             className="w-full"
           >
             {switchingType ? t("common.saving") : t("common.confirm")}

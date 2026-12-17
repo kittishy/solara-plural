@@ -12,14 +12,14 @@ import {
 } from '@/lib/db/schema';
 import { err, ok, requireAuth } from '@/lib/api/helpers';
 import { canonicalFriendPair } from '@/lib/friends';
-import { visibleMemberFromShare } from '@/lib/friend-visibility';
+import { shareForConfirmedFriend, visibleMemberFromShare } from '@/lib/friend-visibility';
 
 type Params = { params: Promise<{ friendSystemId: string }> };
 
 // GET /api/friends/[friendSystemId]
 // Returns a friend's public profile, their shared members, and current front.
 export async function GET(_request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(_request);
   if (auth.error) return auth.error;
 
   const { friendSystemId } = await params;
@@ -51,6 +51,21 @@ export async function GET(_request: Request, { params }: Params) {
   if (block) return err('This profile is unavailable.', 403);
   if (!friendship) return err('Friendship not found.', 404);
 
+  const profile = {
+    viewerId: auth.systemId,
+    id: friendSystem.id,
+    name: friendSystem.name,
+    description: friendSystem.description,
+    accountType: friendSystem.accountType,
+    avatarMode: friendSystem.avatarMode,
+    avatarEmoji: friendSystem.avatarEmoji,
+    avatarUrl: friendSystem.avatarUrl,
+  };
+  const headers = { 'Cache-Control': 'private, no-store' };
+  if (friendSystem.accountType !== 'system') {
+    return ok({ ...profile, sharedMembers: [], currentFront: null }, 200, { headers });
+  }
+
   // Load what the friend has chosen to share with us
   const [shareRows, friendMembers, activeFront] = await Promise.all([
     db.query.systemFriendMemberShares.findMany({
@@ -74,7 +89,8 @@ export async function GET(_request: Request, { params }: Params) {
 
   const shareByMemberId = new Map(shareRows.map((row) => [row.memberId, row]));
   const sharedMembers = friendMembers.flatMap((member) => {
-    const visible = visibleMemberFromShare(member, shareByMemberId.get(member.id));
+    const grant = shareForConfirmedFriend(member.id, shareByMemberId.get(member.id), friendship.id);
+    const visible = visibleMemberFromShare(member, grant);
     return visible ? [visible] : [];
   });
 
@@ -88,22 +104,16 @@ export async function GET(_request: Request, { params }: Params) {
   }
 
   return ok({
-    id: friendSystem.id,
-    name: friendSystem.name,
-    description: friendSystem.description,
-    accountType: friendSystem.accountType,
-    avatarMode: friendSystem.avatarMode,
-    avatarEmoji: friendSystem.avatarEmoji,
-    avatarUrl: friendSystem.avatarUrl,
+    ...profile,
     sharedMembers,
     currentFront,
-  }, 200, { headers: { 'Cache-Control': 'private, no-store' } });
+  }, 200, { headers });
 }
 
 // DELETE /api/friends/[friendSystemId]
 // Removes an active friendship and any sharing configuration tied to it.
 export async function DELETE(_request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(_request);
   if (auth.error) return auth.error;
 
   const { friendSystemId } = await params;

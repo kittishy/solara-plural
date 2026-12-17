@@ -11,7 +11,7 @@ import {
   customFields,
 } from "@/lib/db/schema";
 import { and, eq, desc, isNull } from "drizzle-orm";
-import { requireSystemId } from "@/lib/auth/session";
+import { requireSystemAccount } from "@/lib/auth/session";
 import { safeParseMemberIds } from "@/lib/front";
 import { parseStoredTags } from "@/lib/members/fields";
 import { parseStoredCustomFieldOptions } from "@/lib/custom-fields";
@@ -87,7 +87,7 @@ export default async function MemberDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const systemId = await requireSystemId();
+  const systemId = await requireSystemAccount();
 
   const cookieStore = await cookies();
   const langCookie = cookieStore.get(LANGUAGE_COOKIE_KEY)?.value;

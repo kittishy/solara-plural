@@ -1,4 +1,4 @@
-import { err, ok, parseJsonRecord, requireAuth } from '@/lib/api/helpers';
+import { err, ok, parseJsonRecord, requireSystemAuth } from '@/lib/api/helpers';
 import {
   createContinuityRecord,
   deleteContinuityRecord,
@@ -16,7 +16,7 @@ const PRIVATE_HEADERS = {
 
 // GET /api/continuity — newest first, scoped to the authenticated system.
 export async function GET(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const result = await listContinuityRecords(auth.systemId);
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
 
 // POST /api/continuity — { kind, title, body?, memberId?, date?, extra? }
 export async function POST(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
 
 // PATCH /api/continuity — { id, ...partial }
 export async function PATCH(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);
@@ -55,7 +55,7 @@ export async function PATCH(request: Request) {
 
 // DELETE /api/continuity?id=...
 export async function DELETE(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const id = new URL(request.url).searchParams.get('id');
@@ -66,7 +66,7 @@ export async function DELETE(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
   const parsed = await parseJsonRecord(request);
   if (parsed.error) return parsed.error;

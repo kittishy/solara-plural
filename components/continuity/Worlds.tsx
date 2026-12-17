@@ -4,17 +4,7 @@ import { panelCopy, panelLabels, type PanelKey } from "./WorldsCopy";
 
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { useState } from "react";
-import {
-  Sparkles,
-  Hourglass,
-  Sprout,
-  BookHeart,
-  Orbit,
-  Camera,
-  Home,
-  Stars,
-  type LucideIcon,
-} from "lucide-react";
+
 import type { PanelProps, RecordItem } from "./types";
 import * as w from "./Worlds.helpers";
 import { todayIso } from "./continuity-format";
@@ -48,15 +38,6 @@ const add: Record<Kind, PanelKey> = {
   memory: "keep",
   capsule: "write",
   year: "record",
-};
-const icons: Record<Kind, LucideIcon> = {
-  relationship: Orbit,
-  profile: BookHeart,
-  garden: Sprout,
-  space: Home,
-  memory: Camera,
-  capsule: Hourglass,
-  year: Stars,
 };
 const hints: Record<Kind, PanelKey> = {
   relationship: "constellationHint",
@@ -308,7 +289,6 @@ export default function Worlds(props: PanelProps) {
     ),
   );
   const members = w.orderMembersByFront(props.members, props.frontIds);
-  const Icon = icons[kind];
   const summary = kind === "year" ? w.buildYearSummary(all, year) : null;
   const later = kind === "capsule";
   const pick = (id: string) => {
@@ -392,8 +372,6 @@ export default function Worlds(props: PanelProps) {
   return (
     <Section
       title={tr("worlds")}
-      subtitle={tr("worldsSub")}
-      icon={Sparkles}
       kind={kind}
       options={panelLabels(labels, language)}
       add={tr(add[kind])}
@@ -466,13 +444,13 @@ export default function Worlds(props: PanelProps) {
           )}
         </div>
       )}
-      {items.length || kind === "garden" || kind === "relationship" ? (
+      {((kind === "relationship" && members.length >= 2) ||
+        kind === "capsule" ||
+        kind === "garden" ||
+        (!items.length &&
+          kind !== "relationship" &&
+          (kind !== "profile" || members.length > 0))) && (
         <p className={s.muted}>{tr(hints[kind])}</p>
-      ) : (
-        <div className={s.empty}>
-          <Icon size={32} aria-hidden />
-          <p>{tr(hints[kind])}</p>
-        </div>
       )}
       {((kind === "relationship" && members.length < 2) ||
         (kind === "profile" && !members.length)) && (

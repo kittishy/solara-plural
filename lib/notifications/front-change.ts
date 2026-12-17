@@ -1,9 +1,10 @@
-import { isShareActive, parseShareExpiresAt } from '@/lib/friend-visibility';
+import { resolveShare, shareForConfirmedFriend, type FriendShareRow } from '@/lib/friend-visibility';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
   frontEntries,
   members,
+  systemBlocks,
   systemFriendMemberShares,
   systemFriendships,
   systems,
@@ -24,17 +25,28 @@ export async function notifyFriendsAboutFrontChange(input: {
 
   if (friendships.length === 0) return;
 
-  const friendIds = friendships.map((friendship) => (
-    friendship.systemAId === input.systemId ? friendship.systemBId : friendship.systemAId
-  ));
+  const friendshipByFriend = new Map(friendships.map((friendship) => [
+    friendship.systemAId === input.systemId ? friendship.systemBId : friendship.systemAId,
+    friendship.id,
+  ]));
+  const friendIds = Array.from(friendshipByFriend.keys());
 
-  const [owner, visibleShares, frontMemberRows] = await Promise.all([
+  const [blocks, owner, visibleShares, frontMemberRows] = await Promise.all([
+    db.query.systemBlocks.findMany({
+      columns: { blockerSystemId: true, blockedSystemId: true },
+      where: or(
+        eq(systemBlocks.blockerSystemId, input.systemId),
+        eq(systemBlocks.blockedSystemId, input.systemId),
+      ),
+    }),
     db.query.systems.findFirst({
-      columns: { name: true },
+      columns: { name: true, accountType: true, suspendedAt: true },
       where: eq(systems.id, input.systemId),
     }),
     db.query.systemFriendMemberShares.findMany({
+      columns: { friendSystemId: true, memberId: true, visibility: true, fieldVisibility: true },
       where: and(
+        inArray(systemFriendMemberShares.memberId, input.memberIds),
         eq(systemFriendMemberShares.ownerSystemId, input.systemId),
         inArray(systemFriendMemberShares.friendSystemId, friendIds),
       ),
@@ -53,7 +65,8 @@ export async function notifyFriendsAboutFrontChange(input: {
       : Promise.resolve([] as Array<{ id: string; name: string }>),
   ]);
 
-  const ownerName = owner?.name ?? 'A friend';
+  if (owner?.accountType !== 'system' || owner.suspendedAt) return;
+  const ownerName = owner.name;
   const memberNameById = new Map(frontMemberRows.map((member) => [member.id, member.name]));
 
   // An older background job may resume after another switch has committed.
@@ -64,17 +77,28 @@ export async function notifyFriendsAboutFrontChange(input: {
   });
   if (active?.id !== input.entryId) return;
 
-  const visibleByFriend = new Map<string, Set<string>>();
+  const blocked = new Set(blocks.map((block) => block.blockerSystemId === input.systemId
+    ? block.blockedSystemId : block.blockerSystemId));
+  const byFriend = new Map<string, Map<string, FriendShareRow>>();
   for (const share of visibleShares) {
-    // A delayed OS banner must never carry a name after the share has expired.
-    if (!isShareActive(share)) continue;
-    const set = visibleByFriend.get(share.friendSystemId) ?? new Set<string>();
-    set.add(share.memberId);
-    visibleByFriend.set(share.friendSystemId, set);
+    const rows = byFriend.get(share.friendSystemId) ?? new Map<string, FriendShareRow>();
+    rows.set(share.memberId, share);
+    byFriend.set(share.friendSystemId, rows);
   }
 
   await Promise.all(friendIds.map(async (friendSystemId) => {
-    const visibleMemberIds = visibleByFriend.get(friendSystemId) ?? new Set<string>();
+    const friendshipId = friendshipByFriend.get(friendSystemId);
+    if (!friendshipId || blocked.has(friendSystemId)) return;
+    const shares = byFriend.get(friendSystemId);
+    const visibleMemberIds = new Set<string>();
+    let temporaryName = false;
+    for (const memberId of input.memberIds) {
+      if (!memberNameById.has(memberId)) continue;
+      const grant = resolveShare(shareForConfirmedFriend(memberId, shares?.get(memberId), friendshipId));
+      if (grant.effectiveVisibility === 'hidden') continue;
+      visibleMemberIds.add(memberId);
+      if (grant.expiresAt) temporaryName = true;
+    }
 
     const { title, body } = formatFront(liveFrontFromParts({
       ownerName,
@@ -83,10 +107,6 @@ export async function notifyFriendsAboutFrontChange(input: {
       nameById: memberNameById,
     }));
 
-    const temporaryName = visibleShares.some((share) =>
-      share.friendSystemId === friendSystemId && visibleMemberIds.has(share.memberId)
-      && input.memberIds.includes(share.memberId) && parseShareExpiresAt(share.fieldVisibility)
-    );
     await createNotification({
       recipientSystemId: friendSystemId,
       actorSystemId: input.systemId,

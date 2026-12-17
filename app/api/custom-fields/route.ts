@@ -3,7 +3,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/lib/db';
 import { customFields } from '@/lib/db/schema';
-import { err, ok, requireAuth, parseJsonRecord } from '@/lib/api/helpers';
+import { err, ok, requireSystemAuth, parseJsonRecord } from '@/lib/api/helpers';
 import { CACHE_FRESH_LONG } from '@/lib/api/cache-headers';
 import {
   normalizeCustomFieldDescription,
@@ -14,8 +14,8 @@ import {
   serializeCustomFieldOptions,
 } from '@/lib/custom-fields';
 
-export async function GET() {
-  const auth = await requireAuth();
+export async function GET(request: Request) {
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const fields = await db.query.customFields.findMany({
@@ -32,7 +32,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);

@@ -3,31 +3,29 @@ import {
   members,
   frontEntries,
   systemNotes,
-  systems,
   systemFriendships,
 } from "@/lib/db/schema";
 import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
-import { requireSystemId } from "@/lib/auth/session";
+import { requireDashboardAccount } from "@/lib/auth/session";
 import {
   safeParseMemberIds,
   safeParseMemberTiers,
 } from "@/lib/front";
+import { SingletHome } from "./SingletHome";
 import { HomeContent } from "./HomeContent";
 
 export default async function DashboardPage() {
-  const systemId = await requireSystemId();
+  const { systemId, accountType, name } = await requireDashboardAccount();
+  if (accountType === "singlet") return <SingletHome name={name} />;
 
   // Run all independent reads concurrently against the Postgres pool.
   const [
-    [system],
     [memberCountRow],
     [activeFront],
     [noteCountRow],
     [friendCountRow],
     recentHistory,
   ] = await Promise.all([
-    db.select({ name: systems.name, description: systems.description })
-      .from(systems).where(eq(systems.id, systemId)).limit(1),
     db.select({ value: count() }).from(members).where(
       and(eq(members.systemId, systemId), eq(members.isArchived, 0))
     ),
@@ -145,7 +143,7 @@ export default async function DashboardPage() {
 
   return (
     <HomeContent
-      systemName={system?.name}
+      systemName={name}
       memberCount={memberCountRow?.value ?? 0}
       noteCount={noteCountRow?.value ?? 0}
       friendCount={friendCountRow?.value ?? 0}

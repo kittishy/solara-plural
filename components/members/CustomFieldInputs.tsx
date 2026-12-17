@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "@/components/providers/LanguageProvider";
+
 export type MemberCustomField = {
   id: string;
   name: string;
@@ -21,10 +23,11 @@ export function CustomFieldInputs({
   onChange,
   disabled = false,
 }: CustomFieldInputsProps) {
+  const { t } = useLanguage();
   if (fields.length === 0) {
     return (
       <p className="text-caption-1 text-muted-foreground">
-        Nenhum campo customizado. Crie em Configurações → Campos customizados.
+        {t("members.noFields")}
       </p>
     );
   }
@@ -102,7 +105,7 @@ export function CustomFieldInputs({
                   }
                   className="w-5 h-5 rounded-ios-xs accent-ios-blue"
                 />
-                <span className="text-body">{value === "true" ? "Sim" : "Não"}</span>
+                <span className="text-body">{t(value === "true" ? "members.checkboxYes" : "members.checkboxNo")}</span>
               </label>
             )}
 
@@ -114,7 +117,7 @@ export function CustomFieldInputs({
                 onChange={(e) => onChange(field.id, e.target.value)}
                 className="h-11 px-3 rounded-ios-sm bg-[var(--ios-bg-secondary)] text-body focus:outline-none focus:ring-2 focus:ring-ios-blue disabled:opacity-50"
               >
-                <option value="">— Não definido —</option>
+                <option value="">— {t("members.unset")} —</option>
                 {field.options.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}

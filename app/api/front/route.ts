@@ -1,7 +1,7 @@
 import { db } from '@/lib/db';
 import { frontEntries, memberExternalLinks, members, systemIntegrations } from '@/lib/db/schema';
 import { eq, and, desc, isNull, inArray, sql } from 'drizzle-orm';
-import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
+import { requireSystemAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { CACHE_FRESH_SHORT } from '@/lib/api/cache-headers';
 import { createId } from '@paralleldrive/cuid2';
 import { createFrontSnapshotSignature, safeParseMemberIds, safeParseMemberTiers, serializeMemberIds, serializeMemberTiers, isFrontTier, FRONT_TIERS } from '@/lib/front';
@@ -207,7 +207,7 @@ function deferPluralKitFrontSync(systemId: string, memberIds: string[], requestI
 
 // GET /api/front — get current active front entry
 export async function GET(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const current = await db.query.frontEntries.findFirst({
@@ -233,7 +233,7 @@ export async function GET(request: Request) {
 
 // POST /api/front — start a new front entry (ends any current one first)
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const requestId = getRequestId(request);
@@ -495,7 +495,7 @@ export async function POST(request: Request) {
 
 // DELETE /api/front — end the current front entry
 export async function DELETE(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
   const requestId = `front_${createId()}`;
   const expectedSignature = request.headers.get('x-front-expected-signature');

@@ -4,18 +4,7 @@ import { panelCopy, panelLabels } from "./WorldsCopy";
 
 import { displayTitle } from "./today-i18n";
 import { useState } from "react";
-import {
-  BookOpen,
-  CalendarDays,
-  Boxes,
-  ClipboardList,
-  Heart,
-  Library,
-  NotebookPen,
-  Handshake,
-  Plus,
-  Minus,
-} from "lucide-react";
+import { BookOpen, Plus, Minus } from "lucide-react";
 import type { PanelProps, RecordItem } from "./types";
 import * as h from "./organize-helpers";
 import { todayIso, formatLongDate } from "./continuity-format";
@@ -32,23 +21,14 @@ import s from "./WorldsPanels.module.css";
 
 const labels = h.organizeLabels;
 const prompts = {
-  event: ["newEvent", "nextEvent", "eventHint"],
-  task: ["newTask", "taskPrompt", "taskHint"],
-  agreement: ["newAgreement", "agreementPrompt", "agreementHint"],
-  inventory: ["newItem", "itemPrompt", "itemHint"],
-  wish: ["newWish", "wishPrompt", "wishHint"],
-  library: ["add", "references", "libraryHint"],
-  diary: ["write", "pageToday", "diaryHint"],
+  event: ["newEvent", "eventHint"],
+  task: ["newTask", "taskHint"],
+  agreement: ["newAgreement", "agreementHint"],
+  inventory: ["newItem", "itemHint"],
+  wish: ["newWish", "wishHint"],
+  library: ["add", "libraryHint"],
+  diary: ["write", "diaryHint"],
 } as const;
-const icons = {
-  event: CalendarDays,
-  task: ClipboardList,
-  agreement: Handshake,
-  inventory: Boxes,
-  wish: Heart,
-  library: Library,
-  diary: NotebookPen,
-};
 
 export default function Organize(props: PanelProps) {
   const { language } = useLanguage();
@@ -57,8 +37,7 @@ export default function Organize(props: PanelProps) {
   const [kind, change] = useState<h.OrganizeKind>("event");
   const records = useRecords(props);
   const entries = props.items.filter((item) => item.kind === kind);
-  const [add, empty, hint] = prompts[kind].map(tr);
-  const Icon = icons[kind];
+  const [add, hint] = prompts[kind].map(tr);
   const today = todayIso();
   const groups = () => {
     if (kind === "task") {
@@ -109,7 +88,9 @@ export default function Organize(props: PanelProps) {
     return (
       <article key={item.id} className={s.card}>
         {kind === "event" && time && (
-          <strong>{h.localizedTime(time, language)}</strong>
+          <time className={s.time} dateTime={time}>
+            {h.localizedTime(time, language)}
+          </time>
         )}
         <h4>
           {done ? (
@@ -218,8 +199,6 @@ export default function Organize(props: PanelProps) {
   return (
     <Section
       title={tr("organize")}
-      subtitle={tr("organizeSub")}
-      icon={ClipboardList}
       kind={kind}
       options={panelLabels(labels, language)}
       add={add}
@@ -228,25 +207,19 @@ export default function Organize(props: PanelProps) {
     >
       {!entries.length ? (
         <div className={s.empty}>
-          {kind === "event" ? (
-            <Stationery calendar />
-          ) : (
-            <Icon size={32} aria-hidden />
-          )}
-          <h3>{empty}</h3>
+          {kind === "event" && <Stationery calendar />}
+
           <p>{hint}</p>
         </div>
       ) : (
-        groups().map((group, index) => (
-          <section key={index} className={s.stack}>
-            {group.label && <h3>{group.label}</h3>}
-            {group.items.length ? (
+        groups()
+          .filter((group) => group.items.length)
+          .map((group, index) => (
+            <section key={index} className={s.stack}>
+              {group.label && <h3>{group.label}</h3>}
               <div className={s.grid}>{group.items.map(card)}</div>
-            ) : (
-              <p className={s.muted}>{tr("emptyTasks")}</p>
-            )}
-          </section>
-        ))
+            </section>
+          ))
       )}
       {records.editing !== undefined && (
         <Compose kind={kind} records={records} members={props.members} />

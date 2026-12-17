@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { frontEntries, memberExternalLinks, members, systemIntegrations } from '@/lib/db/schema';
-import { requireAuth, ok, err, isRecord, parseJsonRecord } from '@/lib/api/helpers';
+import { requireSystemAuth, ok, err, isRecord, parseJsonRecord } from '@/lib/api/helpers';
 import { consumeDurableRateLimit } from '@/lib/rate-limit';
 import { createId } from '@paralleldrive/cuid2';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
@@ -92,7 +92,7 @@ class RemoteSyncError extends Error {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);

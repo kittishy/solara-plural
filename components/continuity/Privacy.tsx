@@ -5,12 +5,7 @@ import {
   Check,
   Download,
   EyeOff,
-  FileLock2,
-  KeyRound,
-  Lock,
-  Pause,
   RotateCcw,
-  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -37,10 +32,17 @@ import styles from "./Privacy.module.css";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { displayTitle, todayCopy } from "./today-i18n";
 import {
-  BackupIssue, backupIssue, backupSummary, privacyMessages, recordKind, type PrivacyMessage,
+  BackupIssue,
+  backupIssue,
+  backupSummary,
+  privacyMessages,
+  recordKind,
+  type PrivacyMessage,
 } from "./PrivacyCopy";
 
-function summarizeKinds(document: BackupDocument): Array<{ kind: string; count: number }> {
+function summarizeKinds(
+  document: BackupDocument,
+): Array<{ kind: string; count: number }> {
   const counts = new Map<string, number>();
   for (const item of document.items) {
     counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
@@ -50,59 +52,80 @@ function summarizeKinds(document: BackupDocument): Array<{ kind: string; count: 
 
 export default function Privacy({ items, create, update, remove }: PanelProps) {
   const { language } = useLanguage();
-  const text = (key: PrivacyMessage) => privacyMessages[key][language].replace("{min}", String(MIN_PASSWORD_LENGTH));
-  const title = (item: PanelProps["items"][number]) => displayTitle(item, language) || text("untitled");
-  const preferenceRecord = items.find((item) => item.kind === PREFERENCES_KIND) ?? null;
+  const text = (key: PrivacyMessage) =>
+    privacyMessages[key][language].replace(
+      "{min}",
+      String(MIN_PASSWORD_LENGTH),
+    );
+  const title = (item: PanelProps["items"][number]) =>
+    displayTitle(item, language) || text("untitled");
+  const preferenceRecord =
+    items.find((item) => item.kind === PREFERENCES_KIND) ?? null;
   const persistedPreferences = parsePrivacyPreferences(items);
-  const [prefsDraft, setPrefsDraft] = React.useState<PrivacyPreferences | null>(null);
+  const [prefsDraft, setPrefsDraft] = React.useState<PrivacyPreferences | null>(
+    null,
+  );
   const preferences = prefsDraft ?? persistedPreferences;
   const [savingPrefs, setSavingPrefs] = React.useState(false);
-  const [prefsError, setPrefsError] = React.useState<PrivacyMessage | null>(null);
+  const [prefsError, setPrefsError] = React.useState<PrivacyMessage | null>(
+    null,
+  );
   const [prefsSaved, setPrefsSaved] = React.useState(false);
 
   const [hidden, setHidden] = React.useState(false);
   const hideTriggerRef = React.useRef<HTMLButtonElement>(null);
-  const wasHidden = React.useRef(false);
+  const mask = React.useRef<HTMLDialogElement>(null);
 
-  const [trashError, setTrashError] = React.useState<PrivacyMessage | null>(null);
-  const [trashPendingId, setTrashPendingId] = React.useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
+  const [trashError, setTrashError] = React.useState<PrivacyMessage | null>(
+    null,
+  );
+  const [trashPendingId, setTrashPendingId] = React.useState<string | null>(
+    null,
+  );
+  const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(
+    null,
+  );
 
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [exporting, setExporting] = React.useState(false);
-  const [exportError, setExportError] = React.useState<PrivacyMessage | null>(null);
-  const [exportNotice, setExportNotice] = React.useState<PrivacyMessage | null>(null);
+  const [exportError, setExportError] = React.useState<PrivacyMessage | null>(
+    null,
+  );
+  const [exportNotice, setExportNotice] = React.useState<PrivacyMessage | null>(
+    null,
+  );
 
   const [importPassword, setImportPassword] = React.useState("");
   const [importing, setImporting] = React.useState(false);
-  const [importError, setImportError] = React.useState<PrivacyMessage | null>(null);
-  const [preview, setPreview] = React.useState<{ document: BackupDocument; fileName: string } | null>(
-    null
+  const [importError, setImportError] = React.useState<PrivacyMessage | null>(
+    null,
   );
+  const [preview, setPreview] = React.useState<{
+    document: BackupDocument;
+    fileName: string;
+  } | null>(null);
 
   const { active, trashed } = partitionTrashed(items);
   const trashable = active.filter((item) => item.kind !== PREFERENCES_KIND);
 
   React.useEffect(() => {
-    if (hidden) {
-      wasHidden.current = true;
-      const onKeyDown = (event: KeyboardEvent) => {
-        if (event.key === "Escape") setHidden(false);
-      };
-      window.addEventListener("keydown", onKeyDown);
-      return () => window.removeEventListener("keydown", onKeyDown);
-    }
-    if (wasHidden.current) {
-      wasHidden.current = false;
-      hideTriggerRef.current?.focus();
-    }
-    return undefined;
+    if (!hidden) return;
+    const dialog = mask.current;
+    const trigger = hideTriggerRef.current;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      trigger?.focus();
+    };
   }, [hidden]);
 
   const togglePreference = async (key: keyof PrivacyPreferences) => {
     if (savingPrefs) return;
-    const next: PrivacyPreferences = { ...preferences, [key]: !preferences[key] };
+    const next: PrivacyPreferences = {
+      ...preferences,
+      [key]: !preferences[key],
+    };
     setPrefsDraft(next);
     setSavingPrefs(true);
     setPrefsError(null);
@@ -112,7 +135,10 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
       if (preferenceRecord) {
         await update(preferenceRecord.id, input);
       } else {
-        await create({ ...input, extra: { ...input.extra, generatedTitle: PREFERENCES_KIND } });
+        await create({
+          ...input,
+          extra: { ...input.extra, generatedTitle: PREFERENCES_KIND },
+        });
       }
       setPrefsSaved(true);
     } catch {
@@ -180,7 +206,9 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
     try {
       const backupDoc = buildBackupDocument(trashable);
       const envelope = await encryptBackup(backupDoc, password);
-      const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify(envelope, null, 2)], {
+        type: "application/json",
+      });
       if (blob.size > MAX_BACKUP_BYTES) throw new BackupIssue("backupLarge");
       const url = URL.createObjectURL(blob);
       const anchor = window.document.createElement("a");
@@ -235,28 +263,12 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
   };
 
   return (
-    <section className={styles.root} aria-labelledby="privacy-title">
-      <header className={styles.header}>
-        <span className={styles.headerIcon} aria-hidden>
-          <ShieldCheck size={22} strokeWidth={1.7} />
-        </span>
-        <div>
-          <h1 id="privacy-title" className={styles.title}>
-            {text("title")}
-          </h1>
-          <p className={styles.subtitle}>
-            {text("subtitle")}
-          </p>
-        </div>
-      </header>
-
+    <section className={styles.root} aria-label={text("title")}>
       <section className={styles.card} aria-labelledby="privacy-prefs-title">
         <h2 id="privacy-prefs-title" className={styles.cardTitle}>
           {text("preferences")}
         </h2>
-        <p className={styles.cardHint}>
-          {text("prefsHint")}
-        </p>
+        <p className={styles.cardHint}>{text("prefsHint")}</p>
 
         <button
           type="button"
@@ -274,7 +286,9 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
           </span>
           <span
             className={
-              preferences.lowStim ? `${styles.switchTrack} ${styles.switchOn}` : styles.switchTrack
+              preferences.lowStim
+                ? `${styles.switchTrack} ${styles.switchOn}`
+                : styles.switchTrack
             }
             aria-hidden
           >
@@ -298,7 +312,9 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
           </span>
           <span
             className={
-              preferences.noPressure ? `${styles.switchTrack} ${styles.switchOn}` : styles.switchTrack
+              preferences.noPressure
+                ? `${styles.switchTrack} ${styles.switchOn}`
+                : styles.switchTrack
             }
             aria-hidden
           >
@@ -322,9 +338,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         <h2 id="privacy-discreet-title" className={styles.cardTitle}>
           {text("discreet")}
         </h2>
-        <p className={styles.cardHint}>
-          {text("discreetHint")}
-        </p>
+        <p className={styles.cardHint}>{text("discreetHint")}</p>
         <button
           ref={hideTriggerRef}
           type="button"
@@ -339,9 +353,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         <h2 id="privacy-trash-title" className={styles.cardTitle}>
           {text("trash")}
         </h2>
-        <p className={styles.cardHint}>
-          {text("trashHint")}
-        </p>
+        <p className={styles.cardHint}>{text("trashHint")}</p>
 
         {trashError && (
           <p className={styles.error} role="alert">
@@ -350,19 +362,23 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         )}
 
         {trashable.length > 0 && (
-          <>
-            <p className={styles.listLabel}>{text("active")}</p>
+          <details className={styles.activeRecords}>
+            <summary>{text("active")}</summary>
             <ul className={styles.recordList}>
               {trashable.map((item) => (
                 <li key={item.id} className={styles.recordRow}>
                   <span className={styles.recordText}>
                     <span className={styles.recordTitle}>{title(item)}</span>
-                    <span className={styles.recordKind}>{recordKind(item.kind, language)}</span>
+                    <span className={styles.recordKind}>
+                      {recordKind(item.kind, language)}
+                    </span>
                   </span>
                   <button
                     type="button"
                     className={styles.iconButton}
-                    aria-label={text("moveLabel").replace("{name}", () => title(item))}
+                    aria-label={text("moveLabel").replace("{name}", () =>
+                      title(item),
+                    )}
                     onClick={() => void handleTrash(item.id)}
                     disabled={trashPendingId === item.id}
                   >
@@ -371,7 +387,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
                 </li>
               ))}
             </ul>
-          </>
+          </details>
         )}
 
         {trashed.length === 0 ? (
@@ -384,7 +400,9 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
                 <li key={item.id} className={styles.recordRow}>
                   <span className={styles.recordText}>
                     <span className={styles.recordTitle}>{title(item)}</span>
-                    <span className={styles.recordKind}>{recordKind(item.kind, language)}</span>
+                    <span className={styles.recordKind}>
+                      {recordKind(item.kind, language)}
+                    </span>
                   </span>
                   <span className={styles.rowActions}>
                     <button
@@ -417,7 +435,9 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
                       <button
                         type="button"
                         className={styles.iconButton}
-                        aria-label={text("deleteLabel").replace("{name}", () => title(item))}
+                        aria-label={text("deleteLabel").replace("{name}", () =>
+                          title(item),
+                        )}
                         onClick={() => setConfirmDeleteId(item.id)}
                       >
                         <X size={17} aria-hidden />
@@ -435,14 +455,10 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         <h2 id="privacy-backup-title" className={styles.cardTitle}>
           {text("backup")}
         </h2>
-        <p className={styles.cardHint}>
-          {text("backupHint")}
-        </p>
+        <p className={styles.cardHint}>{text("backupHint")}</p>
 
         <div className={styles.backupGroup}>
-          <h3 className={styles.groupTitle}>
-            <FileLock2 size={16} aria-hidden /> {text("exportTitle")}
-          </h3>
+          <h3 className={styles.groupTitle}>{text("exportTitle")}</h3>
           <label className={styles.label} htmlFor="privacy-export-password">
             {text("backupPassword")}
           </label>
@@ -469,16 +485,15 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
             autoComplete="new-password"
             onChange={(event) => setConfirmPassword(event.target.value)}
           />
-          <p className={styles.hint}>
-            <KeyRound size={14} aria-hidden /> {text("passwordHint")}
-          </p>
+          <p className={styles.hint}>{text("passwordHint")}</p>
           <button
             type="button"
             className={styles.secondaryButton}
             onClick={() => void handleExport()}
             disabled={exporting}
           >
-            <Download size={18} aria-hidden /> {exporting ? text("encrypting") : text("download")}
+            <Download size={18} aria-hidden />{" "}
+            {exporting ? text("encrypting") : text("download")}
           </button>
           {exportError && (
             <p className={styles.error} role="alert">
@@ -493,12 +508,8 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         </div>
 
         <div className={styles.backupGroup}>
-          <h3 className={styles.groupTitle}>
-            <Lock size={16} aria-hidden /> {text("preview")}
-          </h3>
-          <p className={styles.hint}>
-            {text("previewHint")}
-          </p>
+          <h3 className={styles.groupTitle}>{text("preview")}</h3>
+          <p className={styles.hint}>{text("previewHint")}</p>
           <label className={styles.label} htmlFor="privacy-import-password">
             {text("filePassword")}
           </label>
@@ -539,21 +550,25 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
             <div className={styles.preview} role="status">
               <p className={styles.previewTitle}>{text("validated")}</p>
               <p className={styles.previewText}>
-                {backupSummary(preview.document.items.length, preview.fileName, language)}
+                {backupSummary(
+                  preview.document.items.length,
+                  preview.fileName,
+                  language,
+                )}
               </p>
               <p className={styles.previewText}>
-                {text("exported")} {new Date(preview.document.exportedAt).toLocaleString(language)}
+                {text("exported")}{" "}
+                {new Date(preview.document.exportedAt).toLocaleString(language)}
               </p>
               <ul className={styles.previewKinds}>
                 {summarizeKinds(preview.document).map((entry) => (
                   <li key={entry.kind}>
-                    {recordKind(entry.kind, language)}: {entry.count.toLocaleString(language)}
+                    {recordKind(entry.kind, language)}:{" "}
+                    {entry.count.toLocaleString(language)}
                   </li>
                 ))}
               </ul>
-              <p className={styles.hint}>
-                {text("previewOnly")}
-              </p>
+              <p className={styles.hint}>{text("previewOnly")}</p>
               <button
                 type="button"
                 className={styles.quietButton}
@@ -566,14 +581,15 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
         </div>
       </section>
 
-      <p className={styles.footer}>
-        {text("footer")}
-      </p>
-
       {hidden && (
-        <div className={styles.discreetOverlay} role="dialog" aria-modal="true" aria-label={text("hidden")}>
+        <dialog
+          className={styles.discreetOverlay}
+          ref={mask}
+          onCancel={() => setHidden(false)}
+          aria-modal="true"
+          aria-label={text("hidden")}
+        >
           <div className={styles.discreetCard}>
-            <Pause size={20} aria-hidden className={styles.discreetIcon} />
             <p className={styles.discreetTitle}>{text("paused")}</p>
             <button
               type="button"
@@ -584,7 +600,7 @@ export default function Privacy({ items, create, update, remove }: PanelProps) {
               {text("back")}
             </button>
           </div>
-        </div>
+        </dialog>
       )}
     </section>
   );

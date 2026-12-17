@@ -16,6 +16,7 @@ import {
 import useSWR from "swr";
 import { cn } from "@/lib/utils";
 import { BottomSheet } from "@/components/glass/BottomSheet";
+import { useAccountType } from "@/components/providers/AccountTypeProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useHaptics } from "@/lib/haptics";
 import { stripLanguageFromPathname } from "@/lib/i18n";
@@ -27,7 +28,7 @@ function getCurrentRoute(pathname: string, href: string) {
   return undefined;
 }
 
-const tabClass = "solara-tab relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-xs font-bold solara-pressable md:flex-row md:gap-2 md:text-sm";
+const tabClass = "solara-tab relative flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 py-2 text-xs font-semibold [overflow-wrap:anywhere] solara-pressable md:flex-row md:gap-2 md:text-sm";
 
 export function TabBar() {
   const pathname = stripLanguageFromPathname(usePathname() ?? "/");
@@ -37,17 +38,22 @@ export function TabBar() {
   const moreBadgeId = useId();
   const notificationBadgeId = useId();
 
-  const tabs = [
-    { href: "/", icon: Home, label: t("nav.home") },
+  const singlet = useAccountType() === "singlet";
+  const home = { href: "/", icon: Home, label: t("nav.home") };
+  const friends = { href: "/friends", icon: Users, label: t("nav.friends") };
+  const notifications = { href: "/notifications", icon: Bell, label: t("nav.notifications") };
+  const settings = { href: "/settings", icon: Settings, label: t("nav.settings") };
+  const tabs = singlet ? [home, friends, notifications, settings] : [
+    home,
     { href: "/members", icon: Users, label: t("nav.members") },
     { href: "/front", icon: Layers, label: t("front.title") },
   ];
 
-  const moreItems = [
-    { href: "/friends", icon: Users, label: t("nav.friends") },
+  const moreItems = singlet ? [] : [
+    friends,
     { href: "/notes", icon: FileText, label: t("notes.title") },
-    { href: "/notifications", icon: Bell, label: t("nav.notifications") },
-    { href: "/settings", icon: Settings, label: t("nav.settings") },
+    notifications,
+    settings,
   ];
 
   const { data: notifData } = useSWR<{ notifications: unknown[]; unreadCount: number }>(
@@ -60,8 +66,9 @@ export function TabBar() {
     : null;
 
   const router = useLocalizedRouter();
-  const onMoreRoute = moreItems.some(({ href }) => getCurrentRoute(pathname, href));
-  const routeIndex = onMoreRoute ? tabs.length : tabs.findIndex(({ href }) => getCurrentRoute(pathname, href));
+  const activePath = pathname.startsWith("/systems/") ? "/friends" : pathname;
+  const onMoreRoute = moreItems.some(({ href }) => getCurrentRoute(activePath, href));
+  const routeIndex = onMoreRoute ? tabs.length : tabs.findIndex(({ href }) => getCurrentRoute(activePath, href));
   const [target, selectTab] = useOptimistic(routeIndex);
   const selected = sheetOpen ? tabs.length : target;
   const isMoreActive = selected === tabs.length;
@@ -89,17 +96,8 @@ export function TabBar() {
 
   return (
     <>
-      <div
-        className="fixed left-1/2 z-50 w-[calc(100%-24px)] max-w-[360px] -translate-x-1/2 md:max-w-[520px]"
-        style={{
-          bottom: "calc(max(env(safe-area-inset-bottom, 0px), 12px) + 16px)",
-        }}
-      >
-        <nav
-          aria-label={t("nav.mobilePrimary")}
-          className="glass-bar solara-tabs rounded-full shadow-ios-md dark:shadow-ios-dark"
-          style={{ border: "1px solid var(--tabbar-border)" }}
-        >
+      <div className="solara-tab-dock fixed inset-x-0 bottom-0 z-50">
+        <nav aria-label={t("nav.mobilePrimary")} className="solara-tabs mx-auto max-w-2xl">
           {selected >= 0 && (
             <span
               aria-hidden="true"
@@ -108,7 +106,8 @@ export function TabBar() {
             />
           )}
           {tabs.map(({ href, icon: Icon, label }, index) => {
-            const current = getCurrentRoute(pathname, href);
+            const current = pathname !== activePath && href === activePath ? "location" : getCurrentRoute(pathname, href);
+            const announce = href === "/notifications" && unreadDescription;
             return (
               <Link
                 key={href}
@@ -119,85 +118,94 @@ export function TabBar() {
                   navigate(href, index);
                 }}
                 aria-current={current}
+                aria-describedby={announce ? notificationBadgeId : undefined}
                 onPointerDown={() => { if (!current) selection(); }}
                 className={cn(tabClass, selected === index ? "text-ios-blue" : "text-muted-foreground")}
               >
-                <Icon
-                  aria-hidden="true"
-                  size={23}
-                  strokeWidth={selected === index ? 2.4 : 1.8}
-                />
+                <span className="relative" aria-hidden="true">
+                  <Icon size={23} strokeWidth={selected === index ? 2.4 : 1.8} />
+                  {announce && <UnreadBadge count={unreadCount} />}
+                </span>
                 <span>{label}</span>
+                {announce && <span hidden id={notificationBadgeId}>{unreadDescription}</span>}
               </Link>
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            onPointerDown={() => selection()}
-            aria-haspopup="dialog"
-            aria-expanded={sheetOpen}
-            aria-describedby={unreadDescription ? moreBadgeId : undefined}
-            className={cn(tabClass, isMoreActive ? "text-ios-blue" : "text-muted-foreground")}
-          >
-            <div className="relative" aria-hidden="true">
-              <Grid3X3
-                size={23}
-                strokeWidth={isMoreActive ? 2.4 : 1.8}
-              />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] bg-ios-red rounded-full flex items-center justify-center text-[9px] font-bold text-white px-0.5">
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              )}
-            </div>
-            <span>{t("nav.more")}</span>
-            {unreadDescription && <span hidden id={moreBadgeId}>{unreadDescription}</span>}
-          </button>
+          {!singlet && (
+            <button
+              type="button"
+              onClick={() => setSheetOpen(true)}
+              onPointerDown={() => selection()}
+              aria-haspopup="dialog"
+              aria-expanded={sheetOpen}
+              aria-describedby={unreadDescription ? moreBadgeId : undefined}
+              className={cn(tabClass, isMoreActive ? "text-ios-blue" : "text-muted-foreground")}
+            >
+              <div className="relative" aria-hidden="true">
+                <Grid3X3
+                  size={23}
+                  strokeWidth={isMoreActive ? 2.4 : 1.8}
+                />
+                {unreadCount > 0 && (
+                  <UnreadBadge count={unreadCount} />
+                )}
+              </div>
+              <span>{t("nav.more")}</span>
+              {unreadDescription && <span hidden id={moreBadgeId}>{unreadDescription}</span>}
+            </button>
+          )}
         </nav>
       </div>
 
-      <BottomSheet
-        open={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-        title={t("nav.more")}
-      >
-        <div className="grid grid-cols-2 gap-3">
-          {moreItems.map(({ href, icon: Icon, label }) => {
-            const showBadge = href === "/notifications" && unreadCount > 0;
-            return (
-              <Link
-                key={href}
-                href={href}
-                prefetch={pathname !== href}
-                aria-current={getCurrentRoute(pathname, href)}
-                aria-describedby={showBadge ? notificationBadgeId : undefined}
-                onNavigate={(event) => {
-                  event.preventDefault();
-                  navigate(href, tabs.length);
-                }}
-                className="solara-row rounded-ios-xl border border-border/50 bg-[var(--ios-bg-secondary)]/75 p-4 flex flex-col items-center gap-2.5 ios-press active:scale-95 ios-transition"
-              >
-                <div className="relative" aria-hidden="true">
-                  <div className="w-12 h-12 rounded-ios flex items-center justify-center bg-ios-blue/10 text-ios-blue">
-                    <Icon size={24} strokeWidth={2} />
+      {!singlet && (
+        <BottomSheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          title={t("nav.more")}
+        >
+          <div className="divide-y divide-border">
+            {moreItems.map(({ href, icon: Icon, label }) => {
+              const showBadge = href === "/notifications" && unreadCount > 0;
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  prefetch={pathname !== href}
+                  aria-current={getCurrentRoute(pathname, href)}
+                  aria-describedby={showBadge ? notificationBadgeId : undefined}
+                  onNavigate={(event) => {
+                    event.preventDefault();
+                    navigate(href, tabs.length);
+                  }}
+                  className="solara-row flex min-h-14 items-center gap-4 px-1 py-3 ios-press"
+                >
+                  <div className="relative" aria-hidden="true">
+                    <div className="solara-link flex items-center justify-center text-ios-blue">
+                      <Icon size={22} strokeWidth={1.8} />
+                    </div>
+                    {showBadge && (
+                      <UnreadBadge count={unreadCount} />
+                    )}
                   </div>
-                  {showBadge && (
-                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 bg-ios-red rounded-full flex items-center justify-center text-[10px] font-bold text-white px-1">
-                      {unreadCount > 99 ? "99+" : unreadCount}
-                    </span>
-                  )}
-                </div>
-                <span className="text-sm font-semibold text-foreground text-center [overflow-wrap:anywhere]">
-                  {label}
-                </span>
-                {showBadge && <span hidden id={notificationBadgeId}>{unreadDescription}</span>}
-              </Link>
-            );
-          })}
-        </div>
-      </BottomSheet>
+                  <span className="text-body font-semibold text-foreground [overflow-wrap:anywhere]">
+                    {label}
+                  </span>
+                  {showBadge && <span hidden id={notificationBadgeId}>{unreadDescription}</span>}
+                </Link>
+              );
+            })}
+          </div>
+        </BottomSheet>
+      )}
     </>
+  );
+}
+
+function UnreadBadge({ count }: { count: number }) {
+  return (
+    <span className="absolute -top-1.5 -right-2 solara-unread min-w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-bold px-1">
+      {count > 99 ? "99+" : count}
+    </span>
   );
 }

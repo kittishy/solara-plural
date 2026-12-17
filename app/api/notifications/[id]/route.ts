@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { notifications } from '@/lib/db/schema';
 import { err, ok, requireAuth, parseJsonBody } from '@/lib/api/helpers';
@@ -7,7 +7,7 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Params) {
   const { id } = await params;
-  const auth = await requireAuth();
+  const auth = await requireAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonBody<{ read?: unknown }>(request);
@@ -18,6 +18,7 @@ export async function PATCH(request: Request, { params }: Params) {
     .where(and(
       eq(notifications.id, id),
       eq(notifications.recipientSystemId, auth.systemId),
+      ne(notifications.type, 'friend_front_changed'),
     ))
     .returning();
 

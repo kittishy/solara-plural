@@ -23,8 +23,8 @@ export function NavBar({
   return (
     <header
       className={cn(
-        "sticky top-0 z-40 flex items-center h-11 px-4 pt-[var(--safe-top)] box-content",
-        !transparent && "glass-bar border-b border-[var(--tabbar-border)]",
+        "sticky top-0 z-40 flex items-center min-h-12 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] pt-[var(--safe-top)] box-content",
+        !transparent && "border-b border-border bg-[var(--ios-bg)]",
         className
       )}
     >

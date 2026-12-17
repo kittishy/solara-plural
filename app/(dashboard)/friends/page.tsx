@@ -3,9 +3,28 @@
 import { TabPage } from "@/components/layout/TabPage";
 
 import useSWR, { mutate } from "swr";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  FriendRow,
+  SystemAvatar,
+  type Friend,
+  type SystemSummary,
+} from "@/components/friends/FriendRow";
+import { friendCopy, profileFields } from "@/components/friends/copy";
+import {
+  defaultFieldVisibilityForLevel,
+  type FriendMemberFieldVisibility,
+} from "@/lib/friends";
+import {
+  useAccountType,
+  useDashboardSystemId,
+} from "@/components/providers/AccountTypeProvider";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { useShareExpiry } from "@/lib/use-share-expiry";
-import type { FriendSharePresetId, VisibleFriendMember } from "@/lib/friend-visibility";
+import type {
+  FriendSharePresetId,
+  VisibleFriendMember,
+} from "@/lib/friend-visibility";
 import {
   UserPlus,
   Check,
@@ -13,14 +32,10 @@ import {
   Ban,
   Users as UsersIcon,
   Mail,
-  Shield,
-  Eye,
-  EyeOff,
-  Layers,
   UserMinus,
 } from "lucide-react";
 import { LargeTitle } from "@/components/layout/NavBar";
-import { GlassCard } from "@/components/glass/GlassCard";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,36 +48,23 @@ import { cn } from "@/lib/utils";
 import { useHaptics } from "@/lib/haptics";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useToast } from "@/components/providers/ToastProvider";
-import { LocalizedLink } from "@/components/navigation/LocalizedLink";
 import { useListPosition } from "@/components/navigation/useListPosition";
 
-type SystemSummary = {
-  id: string;
-  name: string;
-  accountType?: string;
-  description?: string | null;
-  avatarMode?: string;
-  avatarEmoji?: string;
-  avatarUrl?: string | null;
-};
-
-type FrontMember = { expiresAt?: string | null; id: string; name: string; avatarUrl?: string | null; color?: string | null };
+function mutationHeaders(systemId: string | undefined): Record<string, string> {
+  return systemId ? { "X-Solara-System": systemId } : {};
+}
 
 type FriendsPayload = {
-  friends: (SystemSummary & {
-    friendshipId: string;
-    connectedAt: string;
-    sharedMembers?: FrontMember[];
-    currentFront?: { startedAt: string; members: FrontMember[] } | null;
-  })[];
+  account?: { id: string; accountType: string };
+  friends: (Friend & { friendshipId: string })[];
   incomingRequests: {
-    friendshipId: string;
+    requestId: string;
     from: SystemSummary;
     message?: string | null;
     createdAt: string;
   }[];
   outgoingRequests: {
-    friendshipId: string;
+    requestId: string;
     to: SystemSummary;
     message?: string | null;
     createdAt: string;
@@ -73,62 +75,57 @@ type FriendsPayload = {
   };
 };
 
-function SystemAvatar({
-  system,
-  size = 40,
-}: {
-  system: SystemSummary;
-  size?: number;
-}) {
-  if (system.avatarMode === "url" && system.avatarUrl) {
-    return (
-      <div
-        className="rounded-full overflow-hidden flex-shrink-0"
-        style={{ width: size, height: size }}
-      >
-        <DynamicAvatarImage
-          src={system.avatarUrl}
-          alt={system.name}
-          className="w-full h-full object-cover"
-        />
-      </div>
-    );
-  }
-  return (
-    <div
-      className="rounded-full bg-secondary flex items-center justify-center flex-shrink-0 text-xl"
-      style={{ width: size, height: size, fontSize: size * 0.45 }}
-    >
-      {system.avatarEmoji || "☀️"}
-    </div>
-  );
-}
-
 export default function FriendsPage() {
-  const { t } = useLanguage();
+  const systemId = useDashboardSystemId();
+  const accountType = useAccountType();
+  const { t, language } = useLanguage();
+  const text = friendCopy(language);
   const { showToast } = useToast();
   const { success, selection } = useHaptics();
-  const { data, isLoading } = useSWR<FriendsPayload>(
-    swrKeys.friends,
-    apiFetcher,
-    { revalidateOnMount: true, dedupingInterval: 0, keepPreviousData: false, refreshInterval: 30_000 }
-  );
+  const {
+    data: result,
+    isLoading,
+    error,
+    mutate: refresh,
+  } = useSWR<FriendsPayload>(swrKeys.friends, apiFetcher, {
+    revalidateOnMount: true,
+    dedupingInterval: 0,
+    keepPreviousData: false,
+    refreshInterval: 30_000,
+  });
+  const data =
+    !error && (!systemId || result?.account?.id === systemId)
+      ? result
+      : undefined;
+  const canShare =
+    accountType === "system" && data?.account?.accountType === "system";
   const { rememberPosition } = useListPosition("friends", Boolean(data));
 
   const [tab, setTab] = useState<"friends" | "received" | "sent" | "blocked">(
-    "friends"
+    "friends",
   );
   const [showInvite, setShowInvite] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteMessage, setInviteMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [inviteError, setInviteError] = useState("");
-  const [sharingFriend, setSharingFriend] = useState<{ id: string; name: string } | null>(null);
-  const [removingFriend, setRemovingFriend] = useState<{ id: string; name: string } | null>(null);
+  const [sharingFriend, setSharingFriend] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [removingFriend, setRemovingFriend] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState("");
   const [respondingId, setRespondingId] = useState<string | null>(null);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "received") setTab("received");
+    if (params.get("invite") === "1") setShowInvite(true);
+  }, []);
   async function sendRequest(e: React.FormEvent) {
     e.preventDefault();
     setInviteError("");
@@ -137,7 +134,10 @@ export default function FriendsPage() {
       const res = await fetch("/api/friends", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...mutationHeaders(systemId),
+        },
         body: JSON.stringify({
           email: inviteEmail.trim(),
           message: inviteMessage.trim() || undefined,
@@ -145,7 +145,7 @@ export default function FriendsPage() {
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setInviteError(json.error ?? t("friends.sendError"));
+        setInviteError(t("friends.sendError"));
         return;
       }
       setInviteEmail("");
@@ -153,12 +153,17 @@ export default function FriendsPage() {
       setShowInvite(false);
       success();
       void mutate(swrKeys.friends);
+    } catch {
+      setInviteError(t("friends.sendError"));
     } finally {
       setSending(false);
     }
   }
 
-  async function respondRequest(id: string, action: "accept" | "decline" | "cancel") {
+  async function respondRequest(
+    id: string,
+    action: "accept" | "decline" | "cancel",
+  ) {
     // In-flight guard: without it, tapping Accept+Decline (or double-tapping)
     // fires two POSTs for one request. The server now claims atomically, but
     // the UI should not offer contradictory actions mid-flight either.
@@ -171,7 +176,10 @@ export default function FriendsPage() {
       const res = await fetch(`/api/friends/requests/${id}`, {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...mutationHeaders(systemId),
+        },
         body: JSON.stringify({ action }),
       });
       if (!res.ok) showToast(t("common.error"));
@@ -182,11 +190,12 @@ export default function FriendsPage() {
     setRespondingId(null);
   }
 
-  async function unblock(systemId: string) {
+  async function unblock(blockedId: string) {
     selection();
     try {
-      const res = await fetch(`/api/friends/blocks/${systemId}`, {
+      const res = await fetch(`/api/friends/blocks/${blockedId}`, {
         method: "DELETE",
+        headers: mutationHeaders(systemId),
         credentials: "same-origin",
       });
       if (!res.ok) showToast(t("common.error"));
@@ -207,12 +216,19 @@ export default function FriendsPage() {
     try {
       const res = await fetch(`/api/friends/${friendSystemId}`, {
         method: "DELETE",
+        headers: mutationHeaders(systemId),
         credentials: "same-origin",
       });
       if (res.ok) {
         // A firmer tick to confirm a connection was undone.
         selection();
         setRemovingFriend(null);
+        void mutate("/api/friends/" + friendSystemId, undefined, {
+          revalidate: false,
+        });
+        void mutate("/api/friends/sharing/" + friendSystemId, undefined, {
+          revalidate: false,
+        });
         void mutate(swrKeys.friends);
       } else {
         setRemoveError(t("friends.removeError"));
@@ -225,13 +241,7 @@ export default function FriendsPage() {
     }
   }
 
-  const currentShare = useShareExpiry(data?.friends.flatMap((f) => f.currentFront?.members ?? []) ?? []);
-  const friends = (data?.friends ?? []).map((friend) => ({
-    ...friend,
-    currentFront: friend.currentFront && {
-      ...friend.currentFront, members: friend.currentFront.members.filter(currentShare),
-    },
-  }));
+  const friends = data?.friends ?? [];
   const incoming = data?.incomingRequests ?? [];
   const outgoing = data?.outgoingRequests ?? [];
   const blockedByMe = data?.blocks?.blockedByMe ?? [];
@@ -244,216 +254,236 @@ export default function FriendsPage() {
   ] as const;
 
   return (
-    <TabPage busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
+    <TabPage
+      busy={isLoading}
+      className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]"
+      onClickCapture={rememberPosition}
+    >
       <div className="px-4 pt-14 pb-2 flex items-end justify-between">
         <LargeTitle className="px-0">{t("friends.title")}</LargeTitle>
-        <Button size="icon" className="mb-1" onClick={() => setShowInvite(true)} aria-label={t("friends.inviteTitle")}>
+        <Button
+          size="icon"
+          className="mb-1 size-12"
+          onClick={() => setShowInvite(true)}
+          aria-label={t("friends.inviteTitle")}
+        >
           <UserPlus size={20} />
         </Button>
       </div>
 
-      {/* Tabs */}
-      <div className="px-4 mb-4">
-        <div className="flex gap-1 p-1 rounded-ios-md bg-secondary overflow-x-auto">
-          {tabs.map((tabItem) => (
-            <button
-              key={tabItem.id}
-              onClick={() => { if (tab !== tabItem.id) selection(); setTab(tabItem.id); }}
+      <div
+        role="group"
+        aria-label={t("friends.title")}
+        className="mx-4 mb-4 flex flex-wrap justify-between gap-x-2 border-b border-[var(--separator)] max-[359px]:grid max-[359px]:grid-cols-2"
+      >
+        {tabs.map((tabItem) => (
+          <button
+            key={tabItem.id}
+            type="button"
+            aria-pressed={tab === tabItem.id}
+            onClick={() => {
+              if (tab !== tabItem.id) selection();
+              setTab(tabItem.id);
+            }}
+            className={cn(
+              "flex min-h-12 grow items-stretch justify-center text-[0.875rem] sm:text-subheadline",
+              tab === tabItem.id
+                ? "font-bold text-foreground"
+                : "font-medium text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <span
               className={cn(
-                "flex-1 px-3 py-1.5 rounded-ios-sm text-caption-1 font-semibold ios-press whitespace-nowrap",
-                tab === tabItem.id
-                  ? "bg-white dark:bg-ios-gray-3/30 text-foreground shadow-sm"
-                  : "text-muted-foreground"
+                "relative flex items-center justify-center border-b-2 py-1 sm:gap-1.5",
+                tab === tabItem.id ? "border-ios-blue" : "border-transparent",
               )}
             >
               {tabItem.label}
               {tabItem.count > 0 && (
-                <span className="ml-1 text-ios-blue">{tabItem.count}</span>
+                <span className="sr-only text-xs tabular-nums sm:not-sr-only">
+                  {tabItem.count}
+                </span>
               )}
-            </button>
-          ))}
-        </div>
+              {tabItem.id === "received" && tabItem.count > 0 && (
+                <span
+                  aria-hidden
+                  className="absolute top-1 size-1.5 rounded-full bg-ios-blue sm:hidden"
+                />
+              )}
+            </span>
+          </button>
+        ))}
       </div>
 
       {/* Content */}
       <div className="px-4">
-        <GlassCard padding="none" className="overflow-hidden">
-          {isLoading ? (
-            <div className="p-4 flex flex-col gap-3">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="flex gap-3">
-                  <Skeleton className="w-10 h-10 rounded-full" />
-                  <Skeleton className="h-4 w-32" />
-                </div>
-              ))}
-            </div>
-          ) : tab === "friends" ? (
-            friends.length === 0 ? (
-              <EmptyState
-                icon={UsersIcon}
-                title={t("friends.noFriends")}
-                description={t("friends.emptyDescription")}
-                action={
-                  <Button variant="outline" size="sm" onClick={() => setShowInvite(true)}>
-                    <UserPlus size={16} />
-                    {t("friends.addFriend")}
-                  </Button>
-                }
-              />
-            ) : (
-              friends.map((f) => (
-                <div key={f.friendshipId} className="flex items-center border-b border-border/50 last:border-0">
-                  <LocalizedLink
-                    href={`/systems/${f.id}`}
-                    className="flex-1 flex items-center gap-3 px-4 py-3 active:bg-muted/50 ios-transition min-w-0 solara-pressable"
-                    style={{ ["--press-scale" as string]: "0.99" }}
-                  >
-                    <SystemAvatar system={f} />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-body font-semibold text-foreground truncate">
-                        {f.name}
-                      </p>
-                      {/* Front preview */}
-                      {f.currentFront && f.currentFront.members.length > 0 ? (
-                        <div className="flex items-center gap-1 mt-0.5">
-                          <Layers size={10} className="text-ios-green flex-shrink-0" />
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            {f.currentFront.members.map((m) => (
-                              <div key={m.id} className="flex items-center gap-0.5 max-w-full">
-                                {m.avatarUrl ? (
-                                  <div className="w-3.5 h-3.5 rounded-full overflow-hidden flex-shrink-0">
-                                    <DynamicAvatarImage src={m.avatarUrl} alt={m.name} className="w-full h-full object-cover" />
-                                  </div>
-                                ) : (
-                                  <div
-                                    className="w-3.5 h-3.5 rounded-full flex-shrink-0"
-                                    style={{ background: m.color ?? "#8E8E93" }}
-                                  />
-                                )}
-                                <span className="text-caption-2 text-ios-green font-medium break-words">
-                                  {m.name}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ) : f.description ? (
-                        <p className="text-caption-1 text-muted-foreground truncate">
-                          {f.description}
-                        </p>
-                      ) : null}
-                    </div>
-                  </LocalizedLink>
-                  <button
-                    onClick={() => setSharingFriend({ id: f.id, name: f.name })}
-                    className="flex-shrink-0 w-8 h-8 rounded-full bg-secondary flex items-center justify-center ios-press text-muted-foreground"
-                    aria-label={t("sharing.title")}
-                  >
-                    <Shield size={15} />
-                  </button>
-                  <button
-                    onClick={() => { setRemoveError(""); setRemovingFriend({ id: f.id, name: f.name }); }}
-                    className="flex-shrink-0 ml-2 mr-3 w-8 h-8 rounded-full bg-secondary flex items-center justify-center ios-press text-ios-red"
-                    aria-label={t("friends.removeFriend")}
-                  >
-                    <UserMinus size={15} />
-                  </button>
-                </div>
-              ))
-            )
-          ) : tab === "received" ? (
-            incoming.length === 0 ? (
-              <EmptyState icon={Mail} title={t("friends.noReceived")} tint="var(--ios-green)" />
-            ) : (
-              incoming.map((r) => (
-                <div
-                  key={r.friendshipId}
-                  className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
-                >
-                  <SystemAvatar system={r.from} />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-body font-semibold text-foreground truncate">
-                      {r.from.name}
-                    </p>
-                    {r.message && (
-                      <p className="text-caption-1 text-muted-foreground truncate">
-                        “{r.message}”
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    onClick={() => respondRequest(r.friendshipId, "decline")}
-                    disabled={respondingId !== null}
-                    className="w-9 h-9 rounded-full bg-secondary flex items-center justify-center ios-press disabled:opacity-50"
-                    aria-label={t("friends.reject")}
-                  >
-                    <X size={16} />
-                  </button>
-                  <button
-                    onClick={() => respondRequest(r.friendshipId, "accept")}
-                    disabled={respondingId !== null}
-                    className="w-9 h-9 rounded-full bg-ios-blue text-white flex items-center justify-center ios-press disabled:opacity-50"
-                    aria-label={t("friends.accept")}
-                  >
-                    <Check size={16} strokeWidth={3} />
-                  </button>
-                </div>
-              ))
-            )
-          ) : tab === "sent" ? (
-            outgoing.length === 0 ? (
-              <EmptyState icon={UserPlus} title={t("friends.noSent")} tint="var(--ios-orange)" />
-            ) : (
-              outgoing.map((r) => (
-                <div
-                  key={r.friendshipId}
-                  className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
-                >
-                  <SystemAvatar system={r.to} />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-body font-semibold text-foreground truncate">
-                      {r.to.name}
-                    </p>
-                    <p className="text-caption-1 text-muted-foreground">
-                      {t("friends.waitingReply")}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => respondRequest(r.friendshipId, "cancel")}
-                    disabled={respondingId !== null}
-                    className="text-subheadline text-ios-red ios-press disabled:opacity-50"
-                  >
-                    {t("friends.cancel")}
-                  </button>
-                </div>
-              ))
-            )
-          ) : (
-            blockedByMe.length === 0 ? (
-              <EmptyState icon={Ban} title={t("friends.noBlocked")} tint="var(--ios-gray)" />
-            ) : (
-              blockedByMe.map((b) => (
-                <div
-                  key={b.system.id}
-                  className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
-                >
-                  <Ban size={20} className="text-ios-red flex-shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-body font-semibold text-foreground truncate">
-                      {b.system.name}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => unblock(b.system.id)}
-                    className="text-subheadline text-ios-blue ios-press"
-                  >
-                    {t("friends.unblock")}
-                  </button>
-                </div>
-              ))
-            )
+        {canShare && tab === "friends" && friends.length > 0 && (
+          <p className="mb-2 text-footnote text-muted-foreground">
+            {text("manage")}
+          </p>
+        )}
+        {tab === "received" &&
+          incoming.length > 0 &&
+          (canShare ||
+            incoming.some(
+              (request) => request.from.accountType === "system",
+            )) && (
+            <p
+              id="friend-accept-info"
+              className="mb-2 text-footnote text-muted-foreground"
+            >
+              {text(canShare ? "defaultNotice" : "singletNotice")}
+            </p>
           )}
-        </GlassCard>
+        {error ? (
+          <ErrorState onRetry={() => refresh()} />
+        ) : isLoading ? (
+          <div className="p-4 flex flex-col gap-3">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="flex gap-3">
+                <Skeleton className="w-10 h-10 rounded-full" />
+                <Skeleton className="h-4 w-32" />
+              </div>
+            ))}
+          </div>
+        ) : tab === "friends" ? (
+          friends.length === 0 ? (
+            <EmptyState
+              icon={UsersIcon}
+              title={t("friends.noFriends")}
+              description={t("friends.emptyDescription")}
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowInvite(true)}
+                >
+                  <UserPlus size={16} />
+                  {t("friends.addFriend")}
+                </Button>
+              }
+            />
+          ) : (
+            friends.map((f) => (
+              <FriendRow
+                key={f.friendshipId}
+                friend={f}
+                canShare={canShare}
+                onShare={() => setSharingFriend({ id: f.id, name: f.name })}
+                onRemove={() => {
+                  setRemoveError("");
+                  setRemovingFriend({ id: f.id, name: f.name });
+                }}
+              />
+            ))
+          )
+        ) : tab === "received" ? (
+          incoming.length === 0 ? (
+            <EmptyState
+              icon={Mail}
+              title={t("friends.noReceived")}
+              tint="var(--ios-green)"
+            />
+          ) : (
+            incoming.map((r) => (
+              <div
+                key={r.requestId}
+                className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
+              >
+                <SystemAvatar system={r.from} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-body font-semibold text-foreground truncate">
+                    {r.from.name}
+                  </p>
+                  {r.message && (
+                    <p className="text-caption-1 text-muted-foreground truncate">
+                      “{r.message}”
+                    </p>
+                  )}
+                </div>
+                <button
+                  onClick={() => respondRequest(r.requestId, "decline")}
+                  disabled={respondingId !== null}
+                  className="w-12 h-12 shrink-0 rounded-full bg-secondary flex items-center justify-center ios-press disabled:opacity-50"
+                  aria-label={t("friends.reject") + " · " + r.from.name}
+                >
+                  <X size={16} />
+                </button>
+                <button
+                  onClick={() => respondRequest(r.requestId, "accept")}
+                  disabled={respondingId !== null}
+                  className="w-12 h-12 shrink-0 rounded-full bg-ios-blue text-white flex items-center justify-center ios-press disabled:opacity-50"
+                  aria-label={t("friends.accept") + " · " + r.from.name}
+                  aria-describedby={
+                    canShare || r.from.accountType === "system"
+                      ? "friend-accept-info"
+                      : undefined
+                  }
+                >
+                  <Check size={16} strokeWidth={3} />
+                </button>
+              </div>
+            ))
+          )
+        ) : tab === "sent" ? (
+          outgoing.length === 0 ? (
+            <EmptyState
+              icon={UserPlus}
+              title={t("friends.noSent")}
+              tint="var(--ios-orange)"
+            />
+          ) : (
+            outgoing.map((r) => (
+              <div
+                key={r.requestId}
+                className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
+              >
+                <SystemAvatar system={r.to} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-body font-semibold text-foreground truncate">
+                    {r.to.name}
+                  </p>
+                  <p className="text-caption-1 text-muted-foreground">
+                    {t("friends.waitingReply")}
+                  </p>
+                </div>
+                <button
+                  onClick={() => respondRequest(r.requestId, "cancel")}
+                  disabled={respondingId !== null}
+                  className="min-h-12 text-subheadline text-ios-red ios-press disabled:opacity-50"
+                >
+                  {t("friends.cancel")}
+                </button>
+              </div>
+            ))
+          )
+        ) : blockedByMe.length === 0 ? (
+          <EmptyState
+            icon={Ban}
+            title={t("friends.noBlocked")}
+            tint="var(--ios-gray)"
+          />
+        ) : (
+          blockedByMe.map((b) => (
+            <div
+              key={b.system.id}
+              className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
+            >
+              <Ban size={20} className="text-ios-red flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-body font-semibold text-foreground truncate">
+                  {b.system.name}
+                </p>
+              </div>
+              <button
+                onClick={() => unblock(b.system.id)}
+                className="min-h-12 text-subheadline text-ios-blue ios-press"
+              >
+                {t("friends.unblock")}
+              </button>
+            </div>
+          ))
+        )}
       </div>
 
       {/* Invite sheet */}
@@ -489,12 +519,17 @@ export default function FriendsPage() {
               value={inviteMessage}
               onChange={(e) => setInviteMessage(e.target.value)}
               rows={3}
-              maxLength={500}
+              maxLength={280}
               placeholder={t("friends.messagePlaceholder")}
               className="min-h-[80px] px-4 py-3 rounded-ios-sm bg-[var(--ios-bg-secondary)] text-body resize-y focus:outline-none focus:ring-2 focus:ring-ios-blue"
             />
           </div>
 
+          {accountType === "system" && (
+            <p className="text-footnote text-muted-foreground">
+              {text("defaultNotice")}
+            </p>
+          )}
           {inviteError && (
             <p className="text-subheadline text-ios-red text-center">
               {inviteError}
@@ -513,22 +548,28 @@ export default function FriendsPage() {
       </BottomSheet>
 
       {/* Per-friend sharing settings sheet */}
-      {sharingFriend && (
-        <SharingSheet
-          friend={sharingFriend}
-          onClose={() => setSharingFriend(null)}
-        />
-      )}
+      {canShare &&
+        sharingFriend &&
+        friends.some((f) => f.id === sharingFriend.id) && (
+          <SharingSheet
+            friend={sharingFriend}
+            onClose={() => setSharingFriend(null)}
+          />
+        )}
 
       {/* Remove friend confirmation sheet */}
       <BottomSheet
         open={!!removingFriend}
-        onClose={() => { if (!removing) resetRemoveState(); }}
+        onClose={() => {
+          if (!removing) resetRemoveState();
+        }}
         title={t("friends.removeConfirmTitle")}
       >
         <div className="flex flex-col gap-4">
           <p className="text-body text-muted-foreground text-center">
-            {t("friends.removeConfirmMessage", { name: removingFriend?.name ?? "" })}
+            {t("friends.removeConfirmMessage", {
+              name: removingFriend?.name ?? "",
+            })}
           </p>
           {removeError && (
             <p className="text-subheadline text-ios-red text-center">
@@ -540,10 +581,14 @@ export default function FriendsPage() {
               variant="destructive"
               className="w-full"
               disabled={removing}
-              onClick={() => { if (removingFriend) void removeFriend(removingFriend.id); }}
+              onClick={() => {
+                if (removingFriend) void removeFriend(removingFriend.id);
+              }}
             >
               <UserMinus size={16} />
-              {removing ? t("friends.removing") : t("friends.removeConfirmAction")}
+              {removing
+                ? t("friends.removing")
+                : t("friends.removeConfirmAction")}
             </Button>
             <Button
               variant="secondary"
@@ -566,10 +611,13 @@ type SharingMember = {
   id: string;
   name: string;
   isArchived: boolean;
+  fieldVisibility: FriendMemberFieldVisibility;
+  expiresAt: string | null;
   visibility: "hidden" | "profile" | "full";
 };
 
 type SharingPayload = {
+  ownerId: string;
   friend: { id: string; name: string };
   members: SharingMember[];
   preview: VisibleFriendMember[];
@@ -585,34 +633,62 @@ function SharingSheet({
 }) {
   const { t, language } = useLanguage();
   const { showToast } = useToast();
+  const systemId = useDashboardSystemId();
+  const text = friendCopy(language);
   const endpoint = `/api/friends/sharing/${friend.id}`;
-  const { data, error, isLoading, mutate: reload } = useSWR<SharingPayload>(
-    endpoint, apiFetcher, { refreshInterval: 30000, revalidateOnMount: true }
-  );
+  const {
+    data,
+    error,
+    isLoading,
+    mutate: reload,
+  } = useSWR<SharingPayload>(endpoint, apiFetcher, {
+    keepPreviousData: false,
+    refreshInterval: 30000,
+    revalidateOnMount: true,
+  });
   const [saving, setSaving] = useState(false);
-  const [memberId, setMemberId] = useState("");
-  const [duration, setDuration] = useState("24");
-  const [preset, setPreset] = useState<FriendSharePresetId | null>(null);
+  const [memberId, setMemberId] = useState("*");
+  const [fields, setFields] = useState(() =>
+    defaultFieldVisibilityForLevel("hidden"),
+  );
+  const [duration, setDuration] = useState("");
+  const [preset, setPreset] = useState<FriendSharePresetId | "custom" | null>(
+    null,
+  );
   const active = (data?.members ?? []).filter((m) => !m.isArchived);
   const currentShare = useShareExpiry(data?.preview ?? []);
   const preview = (data?.preview ?? []).filter(currentShare);
 
+  const bulk = memberId === "*";
+  const member = active.find((m) => m.id === memberId);
+  const valid = !!preset && (bulk ? active.length > 0 : !!member);
   async function save() {
-    if (!preset || saving) return;
+    if (!valid || saving) return;
     setSaving(true);
     try {
       const response = await fetch(endpoint, {
-        method: memberId ? "PUT" : "PATCH",
+        method: bulk ? "PATCH" : "PUT",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...mutationHeaders(systemId),
+        },
         body: JSON.stringify({
-          preset, memberId: memberId || undefined,
-          durationHours: preset === "private" || !duration ? null : Number(duration),
+          ...(preset === "custom"
+            ? { visibility: "profile", fieldVisibility: fields }
+            : { preset }),
+          memberId: bulk ? undefined : memberId,
+          durationHours:
+            preset === "private" || !duration ? null : Number(duration),
         }),
       });
       if (!response.ok) throw new Error();
       await reload();
+      setMemberId("*");
+      setDuration("");
+      setFields(defaultFieldVisibilityForLevel("hidden"));
       setPreset(null);
+      showToast(text("saved"));
       void mutate(swrKeys.friends);
     } catch {
       showToast(t("common.saveError"));
@@ -625,59 +701,176 @@ function SharingSheet({
     ["private", t("sharing.hidden"), t("sharing.hiddenDesc")],
     ["essential", t("sharing.essential"), t("sharing.essentialDesc")],
     ["profile", t("sharing.profile"), t("sharing.profileDesc")],
-    ["full", t("sharing.full"), t("sharing.fullDesc")],
+    ["full", text("defaultFull"), t("sharing.fullDesc")],
   ] as const;
-  const selectClass = "w-full rounded-ios-lg min-h-12 bg-secondary px-3 text-body text-foreground";
+  const selectClass =
+    "w-full rounded-ios-lg min-h-12 bg-secondary px-3 text-body text-foreground";
 
   return (
     <BottomSheet open onClose={onClose} title={t("sharing.title")}>
-      {isLoading ? <Skeleton className="h-16 rounded-ios-lg" /> : error || !data ? (
+      {isLoading ? (
+        <Skeleton className="h-16 rounded-ios-lg" />
+      ) : error ||
+        !data ||
+        data.ownerId !== systemId ||
+        data.friend.id !== friend.id ? (
         <Button onClick={() => void reload()}>{t("common.retry")}</Button>
       ) : (
         <div className="flex flex-col gap-4">
-          <section aria-live="polite" className="rounded-ios-lg bg-secondary/60 p-3">
-            <h3 className="font-semibold text-body">{t("sharing.preview", { name: friend.name })}</h3>
-            {!preview.length && <p className="text-muted-foreground text-footnote">{t("sharing.empty")}</p>}
-            <ul className="max-h-48 overflow-auto divide-y divide-border/50">
+          <section
+            aria-live="polite"
+            className="border-b border-[var(--separator)] pb-3"
+          >
+            <h3 className="font-semibold text-body">
+              {t("sharing.preview", { name: friend.name })}
+            </h3>
+            {!preview.length && (
+              <p className="text-muted-foreground text-footnote">
+                {t("sharing.empty")}
+              </p>
+            )}
+            <ul className="max-h-32 overflow-auto divide-y divide-border/50">
               {preview.map((m) => (
-                <li key={m.id} className="flex items-start gap-3 py-2 text-footnote">
-                  {m.avatarUrl && <DynamicAvatarImage src={m.avatarUrl} alt="" className="rounded-full w-10 h-10 object-cover" />}
+                <li
+                  key={m.id}
+                  className="flex items-start gap-3 py-2 text-footnote"
+                >
+                  {m.avatarUrl && (
+                    <DynamicAvatarImage
+                      src={m.avatarUrl}
+                      alt=""
+                      className="rounded-full w-10 h-10 object-cover"
+                    />
+                  )}
                   <div className="min-w-0 break-words">
-                    <p className="font-semibold">{m.name} {m.pronouns}
-                      {data.frontIds?.includes(m.id) && <span className="ml-2 text-ios-green">{t("sharing.front")}</span>}
+                    <p className="font-semibold">
+                      {m.name} {m.pronouns}
+                      {data.frontIds?.includes(m.id) && (
+                        <span className="ml-2 text-ios-green">
+                          {t("sharing.front")}
+                        </span>
+                      )}
                     </p>
                     {m.description && <p>{m.description}</p>}
-                    <p className="text-muted-foreground">{[m.role, ...m.tags, m.color].filter(Boolean).join(" · ")}</p>
-                    {m.expiresAt && <p>{t("sharing.until", { date: new Date(m.expiresAt).toLocaleString(language) })}</p>}
+                    <p className="text-muted-foreground">
+                      {[m.role, ...m.tags, m.color].filter(Boolean).join(" · ")}
+                    </p>
+                    {m.expiresAt && (
+                      <p>
+                        {t("sharing.until", {
+                          date: new Date(m.expiresAt).toLocaleString(language),
+                        })}
+                      </p>
+                    )}
                   </div>
                 </li>
               ))}
             </ul>
           </section>
           <fieldset disabled={saving} className="flex flex-col gap-3 min-w-0">
-            <label className="flex flex-col gap-1 text-footnote font-semibold">{t("sharing.scope")}
-              <select className={selectClass} value={memberId} onChange={(e) => { setMemberId(e.target.value); setPreset(null); }}>
-                <option value="">{t("sharing.all")} ({active.length})</option>
-                {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            <label className="flex flex-col gap-1 text-footnote font-semibold">
+              {t("sharing.scope")}
+              <select
+                className={selectClass}
+                value={memberId}
+                onChange={(e) => {
+                  setMemberId(e.target.value);
+                  setDuration("");
+                  setPreset(null);
+                  const m = active.find((row) => row.id === e.target.value);
+                  setFields(
+                    m && currentShare(m)
+                      ? { ...m.fieldVisibility, notes: false }
+                      : defaultFieldVisibilityForLevel("hidden"),
+                  );
+                }}
+              >
+                <option value="*">
+                  {t("sharing.all")} ({active.length})
+                </option>
+                {active.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
               </select>
             </label>
-            <div className="grid gap-2">
-              {choices.map(([id, label, description]) => (
-                <button key={id} type="button" aria-pressed={preset === id} onClick={() => setPreset(id)}
-                  className={cn("flex items-center gap-3 px-4 py-3 rounded-ios-lg border ios-transition ios-press text-left",
-                    preset === id ? "border-ios-green bg-ios-green/10" : "border-border/50")}>
-                  {id === "private" ? <EyeOff size={19} /> : <Eye size={19} />}
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-body font-semibold">{label}</span>
-                    <span className="block text-caption-1 text-muted-foreground">{description}</span>
-                  </span>
-                  {preset === id && <Check size={18} />}
-                </button>
-              ))}
-            </div>
-            {preset !== "private" && (
-              <label className="flex flex-col gap-1 text-footnote font-semibold">{t("sharing.duration")}
-                <select className={selectClass} value={duration} onChange={(e) => setDuration(e.target.value)}>
+            <p className="text-footnote text-muted-foreground">
+              {text("future")}
+            </p>
+            {(member || bulk) && (
+              <fieldset className="divide-y divide-[var(--separator)]">
+                <legend className="text-footnote font-semibold">
+                  {text("permissions")}
+                </legend>
+                {choices.map(([id, label, description]) => (
+                  <label
+                    key={id}
+                    className="flex min-h-12 cursor-pointer items-center gap-3 py-2"
+                  >
+                    <input
+                      type="radio"
+                      name="permissions"
+                      className="size-5 shrink-0 accent-ios-blue"
+                      checked={preset === id}
+                      onChange={() => setPreset(id)}
+                    />
+                    <span>
+                      <span className="block text-body font-semibold">
+                        {label}
+                      </span>
+                      <span className="block text-footnote text-muted-foreground">
+                        {description}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+                <label className="flex min-h-12 cursor-pointer items-center gap-3">
+                  <input
+                    type="radio"
+                    name="permissions"
+                    className="size-5 accent-ios-blue"
+                    checked={preset === "custom"}
+                    onChange={() => setPreset("custom")}
+                  />
+                  {text("custom")}
+                </label>
+              </fieldset>
+            )}
+            {preset === "custom" && (
+              <div>
+                <p className="text-footnote text-muted-foreground">
+                  {text("customHelp")}
+                </p>
+                <div className="grid grid-cols-2">
+                  {profileFields.map((field) => (
+                    <label
+                      key={field}
+                      className="flex min-h-12 cursor-pointer items-center gap-2 text-subheadline"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={fields[field]}
+                        className="size-5 shrink-0 accent-ios-blue"
+                        onChange={(e) =>
+                          setFields({ ...fields, [field]: e.target.checked })
+                        }
+                      />
+                      {text(field)}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {preset && preset !== "private" && (
+              <label className="flex flex-col gap-1 text-footnote font-semibold">
+                {t("sharing.duration")}
+                <select
+                  className={selectClass}
+                  value={duration}
+                  onChange={(e) => setDuration(e.target.value)}
+                >
                   <option value="1">{t("sharing.hour")}</option>
                   <option value="24">{t("sharing.day")}</option>
                   <option value="168">{t("sharing.week")}</option>
@@ -685,9 +878,17 @@ function SharingSheet({
                 </select>
               </label>
             )}
-            <p className="text-footnote text-muted-foreground">{t("sharing.warning")}</p>
-            <Button disabled={!preset || saving || (!active.length && preset !== "private")} onClick={save}>
-              {t("common.save")}
+            <p className="text-footnote text-muted-foreground">
+              {preset !== "custom" &&
+                preset !== "private" &&
+                text("frontAccess")}{" "}
+              {t("sharing.warning")}
+            </p>
+            {bulk && preset && (
+              <p className="text-footnote font-semibold">{text("bulk")}</p>
+            )}
+            <Button disabled={!valid || saving} onClick={save}>
+              {bulk ? text("applyAll") : t("common.save")}
             </Button>
           </fieldset>
         </div>

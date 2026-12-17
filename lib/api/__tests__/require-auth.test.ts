@@ -68,3 +68,10 @@ it('refuses a stale continuity tab after a system switch', async () => {
   const res = await requireAuth(new Request('https://solara.local/api/notes', { headers: { 'X-Solara-System': 'system_a' } }));
   expect(res.error?.status).toBe(403);
 });
+
+it('refuses a stale system-only tab even when the new session is also a system', async () => {
+  mocks.auth.mockResolvedValue({ user: { id: 'new' } });
+  mocks.findSystem.mockResolvedValue({ suspendedAt: null, accountType: 'system' });
+  const request = new Request('https://solara.local/api/continuity', { headers: { 'X-Solara-System': 'old' } });
+  expect((await requireSystemAuth(request)).error?.status).toBe(403);
+});

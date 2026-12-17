@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { members } from '@/lib/db/schema';
-import { requireAuth, ok, err, parseJsonBody } from '@/lib/api/helpers';
+import { requireSystemAuth, ok, err, parseJsonBody } from '@/lib/api/helpers';
 import {
   coerceImportedTags,
   findDuplicateInsideImport,
@@ -197,7 +197,7 @@ function uniqueNames(names: string[]): string[] {
 //
 // Any other shape returns a 400 with a clear message.
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const rate = await consumeDurableRateLimit(`import:${auth.systemId}`, {

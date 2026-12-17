@@ -142,6 +142,24 @@ export function Constellation({
               d="M39 43a20 20 0 0 1-21-30a17 17 0 1 0 21 30"
               fill="#f7deab"
             />
+            <path
+              d="M0 234Q40 219 83 237T177 235T280 240T360 225V252H0Z"
+              fill="#9386ad"
+              opacity=".18"
+            />
+            <path
+              d="M0 232Q50 248 119 241T245 240T360 231V252H0Z"
+              fill="#131a33"
+              opacity=".55"
+            />
+            <path
+              d="M262 35l50 -21"
+              stroke="#fee8c0"
+              strokeWidth=".6"
+              strokeLinecap="round"
+              opacity=".52"
+            />
+            <path d="M262 30q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5" fill="#ffeac7" />
             {map.edges.map((edge) => (
               <polyline
                 key={edge.id}
@@ -272,41 +290,81 @@ export function Blossom({
   );
 }
 export function Garden({ items }: { items: RecordItem[] }) {
-  const { language } = useLanguage();
-  const tr = panelCopy(language);
-
   const plants = items.slice(0, 30);
   const spots = w.plantLayout(plants);
+  const columns = Math.max(1, Math.min(5, spots.length));
   return (
     <div className={c.garden}>
       <svg aria-hidden viewBox="0 0 360 176" preserveAspectRatio="none">
+        <path
+          d="M17 34q7-9 16-6q6-19 24-9q9 4 8 10q16-4 22 5Z M196 53q4-7 11-5q9-16 22 0q10-3 16 5Z"
+          fill="#fffdf3"
+          opacity=".72"
+        />
+        <path
+          d="M111 46q5-2 9 3q3-4 8-4m-34 7q4-2 6 2q3-3 6-3"
+          fill="none"
+          stroke="#746e65"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+        />
         <path d="M0 114 Q70 32 180 94T360 79V176H0" fill="#b2cf99" />
         <path d="M0 117Q80 154 200 98T360 114V176H0" fill="#95b77a" />
         <path d="M0 137Q80 110 200 139T360 137V176H0" fill="#7d9f61" />
+        {Array.from({ length: 48 }, (_, i) => (
+          <g
+            key={i}
+            transform={
+              "translate(" +
+              ((i * 71) % 360) +
+              " " +
+              (122 + ((i * i * 17) % 52)) +
+              ")"
+            }
+          >
+            <path
+              d="M-3 -5L0 1L3 -4"
+              stroke={i % 2 ? "#668b54" : "#bbd590"}
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              fill="none"
+            />
+            {i % 4 === 1 && <circle cy="-4" r="1.8" fill="#fff0b0" />}
+          </g>
+        ))}
       </svg>
-      {!plants.length && <p>{tr("gardenTitle")}</p>}
-      {spots.map((spot, i) => (
-        <a
-          key={spot.id}
-          href={"#registro-" + spot.id}
-          aria-label={plants[i].title}
-          style={{
-            left: spot.x + "%",
-            bottom: (88 - spot.y) * 0.86 + "%",
-            transform:
-              "translateX(-50%) rotate(" +
-              spot.tilt +
-              "deg) scale(" +
-              spot.scale +
-              ")",
-          }}
-        >
-          <Blossom
-            flower={w.flowerKind(plants[i].extra.flower)}
-            color={w.flowerColor(plants[i].extra.color)}
-          />
-        </a>
-      ))}
+      <div
+        className={c.bed}
+        style={{
+          gridTemplateColumns: "repeat(" + columns + ", minmax(0,1fr))",
+        }}
+      >
+        {spots.map((spot, i) => (
+          <a
+            key={spot.id}
+            href={"#registro-" + spot.id}
+            aria-label={plants[i].title}
+          >
+            <span
+              style={{
+                transform:
+                  "translateY(" +
+                  Math.round((spot.y - 60) / 3) +
+                  "px) rotate(" +
+                  spot.tilt +
+                  "deg) scale(" +
+                  spot.scale +
+                  ")",
+              }}
+            >
+              <Blossom
+                flower={w.flowerKind(plants[i].extra.flower)}
+                color={w.flowerColor(plants[i].extra.color)}
+              />
+            </span>
+          </a>
+        ))}
+      </div>
     </div>
   );
 }

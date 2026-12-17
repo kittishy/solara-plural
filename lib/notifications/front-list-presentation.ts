@@ -1,4 +1,4 @@
-import { isShareActive } from '@/lib/friend-visibility';
+import { isShareActive, shareForConfirmedFriend } from '@/lib/friend-visibility';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
@@ -80,7 +80,7 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
 
   const [owner, activeEntry] = await Promise.all([
     db.query.systems.findFirst({
-      columns: { name: true },
+      columns: { name: true, accountType: true, suspendedAt: true },
       where: eq(systems.id, ownerSystemId),
     }),
     db.query.frontEntries.findFirst({
@@ -90,7 +90,8 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
     }),
   ]);
 
-  const ownerName = owner?.name ?? 'A friend';
+  if (owner?.accountType !== 'system' || owner.suspendedAt) return null;
+  const ownerName = owner.name;
   if (!activeEntry) {
     return { ownerName, active: false, visibleNames: [] };
   }
@@ -104,6 +105,7 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
     db.query.systemFriendMemberShares.findMany({
       columns: { memberId: true, visibility: true, fieldVisibility: true },
       where: and(
+        inArray(systemFriendMemberShares.memberId, memberIds),
         eq(systemFriendMemberShares.ownerSystemId, ownerSystemId),
         eq(systemFriendMemberShares.friendSystemId, recipientSystemId),
       ),
@@ -120,8 +122,10 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
     }),
   ]);
 
-  const visibleMemberIds = new Set(
-    visibleShares.filter((share) => isShareActive(share)).map((share) => share.memberId),
+  const byMember = new Map(visibleShares.map((share) => [share.memberId, share]));
+  const visibleMemberIds = new Set(memberRows
+    .map((member) => member.id)
+    .filter((id) => isShareActive(shareForConfirmedFriend(id, byMember.get(id), friendship.id))),
   );
   const nameById = new Map(memberRows.map((member) => [member.id, member.name]));
   return liveFrontFromParts({ ownerName, activeEntryMemberIds: memberIds, visibleMemberIds, nameById });

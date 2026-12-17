@@ -7,6 +7,7 @@ import {
   parseShareDurationHours,
   parseShareExpiresAt,
   resolveShare,
+  shareForConfirmedFriend,
   serializeShareFieldVisibility,
   shareExpiryFromHours,
   visibleMemberFromShare,
@@ -68,10 +69,18 @@ describe('friend visibility presets', () => {
     });
   });
 
-  it('maps private to hidden and full to all fields', () => {
+  it('shares all six profile fields in full mode while keeping notes private', () => {
     expect(friendSharePresets.private.visibility).toBe('hidden');
     expect(friendSharePresets.full.visibility).toBe('full');
-    expect(Object.values(friendSharePresets.full.fieldVisibility).every(Boolean)).toBe(true);
+    expect(friendSharePresets.full.fieldVisibility).toEqual({
+      pronouns: true,
+      description: true,
+      avatarUrl: true,
+      color: true,
+      role: true,
+      tags: true,
+      notes: false,
+    });
   });
 });
 
@@ -146,13 +155,13 @@ describe('resolveShare', () => {
 
   it('hides expired shares while preserving metadata for the owner', () => {
     const expiry = new Date('2026-12-16T11:59:59.000Z');
-    const resolved = resolveShare(share({
-      visibility: 'full',
-      fieldVisibility: serializeShareFieldVisibility(
-        friendSharePresets.full.fieldVisibility,
-        expiry,
-      ),
-    }), NOW);
+    const resolved = resolveShare(
+      share({
+        visibility: 'full',
+        fieldVisibility: serializeShareFieldVisibility(friendSharePresets.full.fieldVisibility, expiry),
+      }),
+      NOW,
+    );
     expect(resolved.effectiveVisibility).toBe('hidden');
     expect(resolved.storedVisibility).toBe('full');
     expect(resolved.expired).toBe(true);
@@ -161,24 +170,27 @@ describe('resolveShare', () => {
   });
 
   it('treats expiry equal to now as expired', () => {
-    const resolved = resolveShare(share({
-      fieldVisibility: serializeShareFieldVisibility(
-        friendSharePresets.profile.fieldVisibility,
-        NOW,
-      ),
-    }), NOW);
+    const resolved = resolveShare(
+      share({
+        fieldVisibility: serializeShareFieldVisibility(friendSharePresets.profile.fieldVisibility, NOW),
+      }),
+      NOW,
+    );
     expect(resolved.effectiveVisibility).toBe('hidden');
     expect(resolved.expired).toBe(true);
   });
 
   it('does not flag hidden stored shares as expired', () => {
-    const resolved = resolveShare(share({
-      visibility: 'hidden',
-      fieldVisibility: serializeShareFieldVisibility(
-        friendSharePresets.private.fieldVisibility,
-        new Date('2026-12-16T11:00:00.000Z'),
-      ),
-    }), NOW);
+    const resolved = resolveShare(
+      share({
+        visibility: 'hidden',
+        fieldVisibility: serializeShareFieldVisibility(
+          friendSharePresets.private.fieldVisibility,
+          new Date('2026-12-16T11:00:00.000Z'),
+        ),
+      }),
+      NOW,
+    );
     expect(resolved.effectiveVisibility).toBe('hidden');
     expect(resolved.expired).toBe(false);
   });
@@ -195,6 +207,30 @@ describe('resolveShare', () => {
 });
 
 describe('visibleMemberFromShare', () => {
+  it('respects an explicit allowlist even for full shares', () => {
+    const record = visibleMemberFromShare(
+      member,
+      share({ visibility: 'full', fieldVisibility: JSON.stringify({ description: true }) }),
+      NOW,
+    );
+    expect(record).toMatchObject({
+      description: member.description,
+      pronouns: null,
+      avatarUrl: null,
+      role: null,
+      tags: [],
+      color: null,
+    });
+  });
+  it('does not fall back to public fields when all flags are invalid', () => {
+    expect(
+      visibleMemberFromShare(
+        member,
+        share({ fieldVisibility: JSON.stringify({ description: 'false' }) }),
+        NOW,
+      ),
+    ).toBeNull();
+  });
   it('returns null for archived members', () => {
     expect(visibleMemberFromShare({ ...member, isArchived: 1 }, share(), NOW)).toBeNull();
   });
@@ -216,9 +252,13 @@ describe('visibleMemberFromShare', () => {
   });
 
   it('filters every field according to the essential preset', () => {
-    const visible = visibleMemberFromShare(member, share({
-      fieldVisibility: serializeShareFieldVisibility(friendSharePresets.essential.fieldVisibility),
-    }), NOW);
+    const visible = visibleMemberFromShare(
+      member,
+      share({
+        fieldVisibility: serializeShareFieldVisibility(friendSharePresets.essential.fieldVisibility),
+      }),
+      NOW,
+    );
     expect(visible).toEqual({
       id: 'mem-1',
       name: 'Ana',
@@ -234,13 +274,17 @@ describe('visibleMemberFromShare', () => {
   });
 
   it('keeps full public fields and parses tags without exposing notes', () => {
-    const visible = visibleMemberFromShare(member, share({
-      visibility: 'full',
-      fieldVisibility: serializeShareFieldVisibility(
-        friendSharePresets.full.fieldVisibility,
-        new Date('2026-12-17T12:00:00.000Z'),
-      ),
-    }), NOW);
+    const visible = visibleMemberFromShare(
+      member,
+      share({
+        visibility: 'full',
+        fieldVisibility: serializeShareFieldVisibility(
+          friendSharePresets.full.fieldVisibility,
+          new Date('2026-12-17T12:00:00.000Z'),
+        ),
+      }),
+      NOW,
+    );
     expect(visible).not.toBeNull();
     expect(visible).not.toHaveProperty('notes');
     expect(visible?.description).toBe('Gosta de chá');
@@ -256,7 +300,47 @@ describe('visibleMemberFromShare', () => {
   });
 });
 describe('corrupt grants', () => {
-  it.each(['not-a-date', '2035', '2035-02-31T15:30:00.000Z', true, 123, null])('hides malformed expiry %j', (expiresAt) => {
-    expect(isShareActive(share({fieldVisibility: JSON.stringify({expiresAt})}), NOW)).toBe(false);
+  it.each(['not-a-date', '2035', '2035-02-31T15:30:00.000Z', true, 123, null])(
+    'hides malformed expiry %j',
+    (expiresAt) => {
+      expect(isShareActive(share({ fieldVisibility: JSON.stringify({ expiresAt }) }), NOW)).toBe(false);
+    },
+  );
+});
+
+describe('default sharing for confirmed friends', () => {
+  const confirmedPair = 'accepted-friendship';
+
+  it('does not infer permission from a missing friendship', () => {
+    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, ''))).toBe(false);
+    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, ' '))).toBe(false);
+    expect(isShareActive(undefined)).toBe(false);
+  });
+
+  it('defaults a missing grant to full for any confirmed friendship, excluding notes and archived members', () => {
+    const record = { ...member, notes: 'private' };
+    const grant = shareForConfirmedFriend(member.id, undefined, confirmedPair);
+    expect(visibleMemberFromShare(record, grant)).toMatchObject({
+      visibility: 'full',
+      role: member.role,
+      description: member.description,
+      tags: ['calma', 'arte'],
+    });
+    expect(visibleMemberFromShare(record, grant)).not.toHaveProperty('notes');
+    expect(visibleMemberFromShare({ ...record, isArchived: 1 }, grant)).toBeNull();
+  });
+
+  it('never overrides hidden, expired, mismatched, restricted or malformed grants', () => {
+    for (const row of [
+      share({ visibility: 'hidden' }),
+      share({ fieldVisibility: '{' }),
+      share({ fieldVisibility: '{"pronouns":true,"expiresAt":false}' }),
+      share({ fieldVisibility: '{"pronouns":true,"description":"no"}' }),
+      share({ fieldVisibility: serializeShareFieldVisibility(friendSharePresets.full.fieldVisibility, NOW) }),
+      share({ memberId: 'other' }),
+    ]) {
+      expect(isShareActive(shareForConfirmedFriend(member.id, row, confirmedPair), NOW)).toBe(false);
+    }
+    expect(shareForConfirmedFriend(member.id, share(), confirmedPair)).toEqual(share());
   });
 });

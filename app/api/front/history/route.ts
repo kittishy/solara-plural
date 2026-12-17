@@ -1,7 +1,7 @@
 import { db } from '@/lib/db';
 import { frontEntries, members } from '@/lib/db/schema';
 import { eq, and, isNotNull, desc, inArray } from 'drizzle-orm';
-import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
+import { requireSystemAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { parsePaginationParams } from '@/lib/api/pagination';
 import { CAPS } from '@/lib/api/validate';
 import { createId } from '@paralleldrive/cuid2';
@@ -11,7 +11,7 @@ import { revalidatePath } from 'next/cache';
 
 // GET /api/front/history — front history
 export async function GET(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(request.url);
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
 
 // POST /api/front/history — create a retroactive front entry
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);

@@ -3,7 +3,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { panelCopy, panelLabels } from "./WorldsCopy";
 
 import { useRef, useState, useEffect, type PointerEvent } from "react";
-import { Heart, Mail, MailOpen, Pin, Vote, Bell } from "lucide-react";
+import { Pin, ChevronDown } from "lucide-react";
 import type { PanelProps, RecordItem } from "./types";
 import {
   Actions,
@@ -32,13 +32,6 @@ const labels = {
   thanks: "thanks",
   conditional: "onFront",
 } as const;
-const icons = {
-  letter: MailOpen,
-  board: Pin,
-  poll: Vote,
-  thanks: Heart,
-  conditional: Bell,
-};
 const add = {
   letter: "newLetter",
   board: "newNotice",
@@ -54,6 +47,35 @@ const hints = {
   conditional: "onFrontHint",
 } as const;
 
+function StampIcon() {
+  return (
+    <svg
+      aria-hidden
+      width="56"
+      height="45"
+      className={c.stamp}
+      viewBox="0 0 56 45"
+      fill="none"
+    >
+      <path
+        d="M3 6H53V39H3Z"
+        fill="var(--theme-soft)"
+        stroke="var(--theme-accent)"
+        strokeWidth="1.3"
+      />
+      <path
+        d="M3 6 28 25 53 6M3 39 22 21M53 39 34 21"
+        stroke="var(--theme-accent)"
+        strokeWidth="1.3"
+      />
+      <circle cx="28" cy="24" r="7.5" fill="var(--theme-accent)" />
+      <path
+        d="M28 18q0 6 6 6-6 0-6 6 0-6-6-6 6 0 6-6"
+        fill="var(--theme-soft)"
+      />
+    </svg>
+  );
+}
 function Sketch({
   initial,
   onChange,
@@ -321,12 +343,9 @@ export default function Messages(props: PanelProps) {
       ? m.splitVisibleMessages(props.items, props.frontIds)
           .hiddenConditionalCount
       : 0;
-  const Icon = icons[kind];
   return (
     <Section
       title={tr("mailbox")}
-      subtitle={tr("mailSub")}
-      icon={Mail}
       kind={kind}
       options={panelLabels(labels, language)}
       change={change}
@@ -339,13 +358,13 @@ export default function Messages(props: PanelProps) {
       )}
       {items.length === 0 ? (
         <div className={s.empty}>
-          {kind === "letter" ? <Stationery /> : <Icon size={30} aria-hidden />}
-          <h3>{tr(labels[kind])}</h3>
+          {kind === "letter" && <Stationery />}
+
           <p>{tr(hints[kind])}</p>
         </div>
-      ) : (
+      ) : kind === "letter" || kind === "conditional" || kind === "poll" ? (
         <p className={s.muted}>{tr(hints[kind])}</p>
-      )}
+      ) : null}
       {hidden > 0 && (
         <p className={s.muted}>
           {tr("waiting")} {hidden}
@@ -405,9 +424,10 @@ export default function Messages(props: PanelProps) {
               style={themeStyle(themeForItem(item))}
             >
               <summary>
-                <Mail size={24} aria-hidden />
+                <StampIcon />
                 <strong>{item.title}</strong>
                 <span>{meta}</span>
+                <ChevronDown size={18} aria-hidden className={c.arrow} />
               </summary>
               <div className={s.stack}>{body}</div>
             </details>

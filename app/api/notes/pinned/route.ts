@@ -1,10 +1,10 @@
 import { and, eq } from 'drizzle-orm';
-import { requireAuth, ok } from '@/lib/api/helpers';
+import { requireSystemAuth, ok } from '@/lib/api/helpers';
 import { db } from '@/lib/db';
 import { systems, systemNotes } from '@/lib/db/schema';
 
-export async function GET() {
-  const auth = await requireAuth();
+export async function GET(request: Request) {
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
   const [note] = await db
     .select({ id: systemNotes.id, title: systemNotes.title })

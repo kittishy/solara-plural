@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import DynamicAvatarImage from "@/components/ui/DynamicAvatarImage";
 import { prepareAvatarDataUrl } from "@/lib/client/avatar-upload";
+import { useAccountType } from "@/components/providers/AccountTypeProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
 const EMOJI_OPTIONS = ["☀️", "🌙", "⭐", "✨", "🌸", "🌈", "🦋", "🌊", "🔥", "💎", "🌷", "🍃"];
@@ -19,6 +20,7 @@ const EMOJI_OPTIONS = ["☀️", "🌙", "⭐", "✨", "🌸", "🌈", "🦋", "
 export default function ProfileSettingsPage() {
   const router = useLocalizedRouter();
   const { t } = useLanguage();
+  const singlet = useAccountType() === "singlet";
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -207,7 +209,7 @@ export default function ProfileSettingsPage() {
 
         <GlassCard padding="lg" className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="name">{t("settings.systemNameLabel")} *</Label>
+            <Label htmlFor="name">{t(singlet ? "auth.register.displayName" : "settings.systemNameLabel")} *</Label>
             <Input
               id="name"
               value={name}

@@ -1072,3 +1072,51 @@ checks the system again and derives the same opaque record ID on retries.
 The optional neutral push setting uses a reserved internal record excluded
 from the public record list and mutations. Only delivery payloads are
 redacted. Failed preference lookups default to a generic alert.
+
+## [2026-12-16] D058 — Give the dashboard a stable reading surface
+
+Home leads with the system greeting and Solara’s sunrise. Members, Notes
+and Front share simple dividers and readable touch controls. The four tabs
+stay anchored above the system inset with an animated selection line.
+Existing tab destinations, scroll restoration and reduced motion remain
+in place. The opaque bars use the current theme. The dashboard softens
+a chosen wallpaper behind text, while high contrast and sign-in keep a
+solid background.
+
+## [2026-12-17] D059 — Review visible members before bulk deletion
+
+System accounts can select up to 500 loaded members. Search removes hidden
+members from the selection. The confirmation lists every selected name.
+The server verifies the original account, locks the visible profiles and
+checks their IDs and names. A stale or unauthorized selection deletes
+nothing. Single and bulk deletion share the same transaction and front
+lock, so removed members leave the active front together.
+
+## [2026-12-17] D060 — Separate singlet and system dashboards
+
+The authenticated layout and server pages share a request-scoped account
+lookup. A singlet sees friends, notifications and settings. Home uses the
+existing friends response and hides expired front grants. The same account
+can return to system mode in Settings without losing saved data. Export,
+profile, accessibility and notification preferences remain available.
+
+Member, front, note, Continuity, custom field, import and integration routes
+enforce system mode on the server. API checks also reject an unexpected
+account ID. Front notification jobs and replay check the current sender type.
+The recipient can be a singlet or a system.
+
+## [2026-12-17] D061 — Default to full member profiles for accepted friends
+
+For accepted, unblocked friendships, an active member of a system with
+no saved per-friend permission is visible at the full level. This applies
+immediately to existing friendships and profiles, future members, and
+accounts returning to system mode. No migration or second confirmation
+is required. Explicit restrictions remain in force. Expired or invalid
+grants stay hidden. Bulk changes cover current members only.
+
+Full includes name, avatar, color, pronouns, description, role, tags and
+current front presence. Notes, front history, custom fields and Continuity
+remain private. Earlier versions could delete the permission row when a
+profile was hidden. These missing rows cannot be distinguished from an
+unset preference, so previously hidden profiles may become visible.
+Privacy settings explain this risk and link to per-friend controls.

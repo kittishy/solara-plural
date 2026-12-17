@@ -1,7 +1,7 @@
 import { db } from '@/lib/db';
 import { systemNotes, systems } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
-import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
+import { requireSystemAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { createId } from '@paralleldrive/cuid2';
 import { revalidatePath } from 'next/cache';
 import { resolveOptionalOwnedMemberId } from '@/lib/api/member-ownership';
@@ -11,7 +11,7 @@ import { CAPS, firstCapViolation } from '@/lib/api/validate';
 // Bounded like every other list route (members 500, journal 50, history 100).
 // The response stays a plain array so existing clients keep working.
 export async function GET(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(request.url);
@@ -46,7 +46,7 @@ export async function GET(request: Request) {
 
 // POST /api/notes
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);

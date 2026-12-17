@@ -7,7 +7,7 @@ import { auth } from './config';
 
 export const getCachedSession = cache(async () => auth());
 
-export const requireSystemId = cache(async () => {
+export const requireDashboardAccount = cache(async () => {
   const session = await getCachedSession();
   const systemId = session?.user?.id;
 
@@ -18,36 +18,22 @@ export const requireSystemId = cache(async () => {
   // Server pages must not trust a stale JWT either: a suspended or deleted
   // account loses access immediately, mirroring requireAuth() in the API.
   const account = await db.query.systems.findFirst({
-    columns: { suspendedAt: true },
+    columns: { suspendedAt: true, accountType: true, name: true },
     where: eq(systems.id, systemId),
   });
   if (!account || account.suspendedAt) {
     redirect('/login');
   }
 
-  return systemId;
+  const accountType: 'system' | 'singlet' = account.accountType === 'system' ? 'system' : 'singlet';
+  return { systemId, accountType, name: account.name };
 });
 
-export const getAccountType = cache(async (): Promise<'system' | 'singlet'> => {
-  const session = await getCachedSession();
-  const systemId = session?.user?.id;
-  if (systemId) {
-    const account = await db.query.systems.findFirst({
-      columns: { accountType: true },
-      where: eq(systems.id, systemId),
-    });
-    if (account) {
-      return account.accountType === 'singlet' ? 'singlet' : 'system';
-    }
-  }
-  return session?.user?.accountType === 'singlet' ? 'singlet' : 'system';
-});
+export const requireSystemId = async () => (await requireDashboardAccount()).systemId;
+export const getAccountType = async () => (await requireDashboardAccount()).accountType;
 
 export const requireSystemAccount = cache(async () => {
-  const systemId = await requireSystemId();
-  const accountType = await getAccountType();
-  if (accountType === 'singlet') {
-    redirect('/');
-  }
+  const { systemId, accountType } = await requireDashboardAccount();
+  if (accountType !== 'system') redirect('/');
   return systemId;
 });

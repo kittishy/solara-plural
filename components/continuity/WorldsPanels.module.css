@@ -3,14 +3,14 @@
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 16px;
-  max-width: 800px;
+  max-width: 44rem;
+  --accent-ink: color-mix(in srgb, var(--ios-blue) 58%, hsl(var(--foreground)));
   width: 100%;
   margin: auto;
-  padding: 18px 12px 48px;
+  padding: 0 0 48px;
   color: hsl(var(--foreground));
   overflow-wrap: anywhere;
 }
-.heading,
 .tools,
 .actions,
 .row,
@@ -19,10 +19,7 @@
   align-items: center;
   gap: 10px;
 }
-.heading > svg {
-  flex: none;
-  color: hsl(var(--primary));
-}
+
 .root h2,
 .root h3,
 .root h4,
@@ -30,7 +27,8 @@
   margin: 0;
 }
 .root h2 {
-  font-size: 22px;
+  font-size: clamp(1.2rem, 5vw, 1.5rem);
+  letter-spacing: -0.025em;
   font-weight: 750;
   line-height: 1.2;
 }
@@ -45,7 +43,6 @@
   line-height: 1.55;
   white-space: pre-wrap;
 }
-.heading p,
 .root .muted,
 .root small {
   font-size: 14px;
@@ -59,9 +56,9 @@
 .root summary,
 .root a {
   font: inherit;
-  min-height: 44px;
+  min-height: 48px;
   min-width: 0;
-  border-radius: 12px;
+  border-radius: 9px;
   max-width: 100%;
 }
 .root :is(select, input, textarea):not([type="checkbox"]) {
@@ -90,9 +87,23 @@
 .root a {
   text-decoration: underline;
 }
+.root button,
+.root a {
+  color: var(--accent-ink);
+  min-width: 48px;
+}
 .root button {
-  background: hsl(var(--secondary));
-  color: hsl(var(--secondary-foreground));
+  background: transparent;
+}
+.root button svg,
+.sectionPicker svg {
+  flex: none;
+}
+.root button:hover {
+  color: hsl(var(--foreground));
+}
+.root .actions button:hover {
+  background: hsl(var(--muted));
 }
 .root button:disabled {
   opacity: 0.55;
@@ -101,7 +112,8 @@
 .root button:active {
   filter: brightness(0.93);
 }
-.root .primary {
+.root .primary,
+.root .primary:hover {
   background: hsl(var(--primary));
   color: hsl(var(--primary-foreground));
   font-weight: 700;
@@ -117,24 +129,47 @@
 .tools {
   flex-wrap: wrap;
   justify-content: space-between;
+  gap: 0 8px;
+  border-bottom: 1px solid var(--separator);
+  padding-bottom: 0.35rem;
+}
+.sectionPicker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  gap: 6px;
+  max-width: 100%;
+}
+.sectionPicker svg {
+  color: var(--accent-ink);
+}
+.root .sectionPicker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.sectionPicker:focus-within {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.root .tools .primary {
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 0.975rem;
+  padding-inline: 0;
+}
+.root .tools .primary:hover {
+  text-decoration: underline;
 }
 .picker {
-  position: relative;
+  flex: 1 1 150px;
   min-width: 0;
-  flex: 1 1 130px;
-}
-.root .picker select {
-  appearance: none;
-  background: hsl(var(--card));
-  padding-right: 34px;
-  font-weight: 650;
-}
-.picker svg {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
+  max-width: 22rem;
 }
 .actions,
 .row {
@@ -143,10 +178,11 @@
 }
 .actions {
   justify-content: flex-end;
+  gap: 0;
 }
 .actions > button[aria-label],
 .dialog header button {
-  width: 44px;
+  width: 48px;
   padding: 0;
   background: transparent;
   color: inherit;
@@ -162,29 +198,61 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
-.card,
-.empty {
-  background: hsl(var(--card));
-  border-radius: 18px;
-  padding: 16px;
-  border: 1px solid hsl(var(--border));
-  align-content: start;
+.card {
+  padding: 1rem 0 0.25rem;
+  gap: 5px;
+  scroll-margin-top: 6rem;
 }
-.empty {
-  background: transparent;
-  padding: 32px 18px;
-  border-style: dashed;
-  text-align: center;
-  color: hsl(var(--muted-foreground));
-  justify-items: center;
+.card:target {
+  border-inline-start: 3px solid var(--accent-ink);
+  padding-inline-start: 1rem;
 }
-.empty h3 {
-  color: hsl(var(--foreground));
+.card + .card {
+  border-top: 1px solid var(--separator);
+}
+.card > a[href] {
+  justify-self: start;
+  padding-inline: 0;
 }
 .grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 252px), 1fr));
+  min-width: 0;
+}
+.grid:empty {
+  display: none;
+}
+.grid .card:first-child {
+  padding-top: 0;
+}
+.time {
+  font-size: 0.95rem;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+section.stack > h3 {
+  font-size: 0.97rem;
+  color: var(--accent-ink);
+  padding: 0 0 0.5rem;
+  border-bottom: 1px solid var(--separator);
+}
+.card header {
+  gap: 4px;
+}
+.card header span {
+  font-size: 0.875rem;
+  color: hsl(var(--muted-foreground));
+}
+.empty {
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0 1.5rem;
+  max-width: 34rem;
+  color: hsl(var(--muted-foreground));
+}
+.empty svg {
+  flex: none;
+  width: clamp(64px, 20vw, 106px);
+  height: auto;
 }
 .dialog {
   position: fixed;
@@ -232,15 +300,4 @@
 }
 .dialog textarea {
   resize: vertical;
-}
-@media (min-width: 640px) {
-  .root {
-    padding: 24px;
-  }
-  .picker {
-    max-width: 330px;
-  }
-  .card {
-    padding: 20px;
-  }
 }

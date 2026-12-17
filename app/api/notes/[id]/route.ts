@@ -1,15 +1,15 @@
 import { db } from '@/lib/db';
 import { systemNotes, systems } from '@/lib/db/schema';
 import { eq, and } from 'drizzle-orm';
-import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
+import { requireSystemAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { revalidatePath } from 'next/cache';
 import { resolveOptionalOwnedMemberId } from '@/lib/api/member-ownership';
 import { CAPS, firstCapViolation } from '@/lib/api/validate';
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function GET(_req: Request, { params }: Params) {
-  const auth = await requireAuth();
+export async function GET(request: Request, { params }: Params) {
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
   const { id } = await params;
 
@@ -27,7 +27,7 @@ export async function GET(_req: Request, { params }: Params) {
 }
 
 export async function PUT(request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
   const { id } = await params;
 
@@ -80,8 +80,8 @@ export async function PUT(request: Request, { params }: Params) {
   return ok(updated[0]);
 }
 
-export async function DELETE(_req: Request, { params }: Params) {
-  const auth = await requireAuth();
+export async function DELETE(request: Request, { params }: Params) {
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
   const { id } = await params;
 

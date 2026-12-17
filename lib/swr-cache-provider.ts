@@ -46,6 +46,8 @@ function isPersistable(key: string): boolean {
 
 // Removes every persisted cache blob for every user on this device.
 export function clearPersistentSwrCache(): void {
+  // A reload fires beforeunload/pagehide and must not write the old map back.
+  currentPersist = null;
   if (typeof window === 'undefined') return;
   try {
     const toRemove: string[] = [];

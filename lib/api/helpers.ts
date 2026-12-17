@@ -51,7 +51,7 @@ export async function parseJsonRecord(
   return { data: parsed.data };
 }
 
-export async function requireAuth(request?: Request): Promise<
+async function requireAccount(systemOnly: boolean, request?: Request): Promise<
   { systemId: string; error?: never } | { systemId?: never; error: NextResponse }
 > {
   const systemId = await getSystemId();
@@ -66,30 +66,22 @@ export async function requireAuth(request?: Request): Promise<
   // changes after login must take effect immediately, not at token expiry.
   // One PK lookup per API call keeps every handler honest.
   const account = await db.query.systems.findFirst({
-    columns: { suspendedAt: true },
-    where: eq(systems.id, systemId),
-  });
-  if (!account) return { error: err('Unauthorized', 401) };
-  if (account.suspendedAt) return { error: err('Account suspended', 403) };
-
-  return { systemId };
-}
-
-export async function requireSystemAuth(): Promise<
-  { systemId: string; error?: never } | { systemId?: never; error: NextResponse }
-> {
-  const session = await auth();
-  const systemId = session?.user?.id ?? null;
-  if (!systemId) return { error: err('Unauthorized', 401) };
-
-  const account = await db.query.systems.findFirst({
     columns: { suspendedAt: true, accountType: true },
     where: eq(systems.id, systemId),
   });
   if (!account) return { error: err('Unauthorized', 401) };
   if (account.suspendedAt) return { error: err('Account suspended', 403) };
-  if (account.accountType === 'singlet') {
+
+  if (systemOnly && account.accountType !== 'system') {
     return { error: err('This feature is only available for system accounts', 403) };
   }
   return { systemId };
+}
+
+export function requireAuth(request?: Request) {
+  return requireAccount(false, request);
+}
+
+export function requireSystemAuth(request?: Request) {
+  return requireAccount(true, request);
 }

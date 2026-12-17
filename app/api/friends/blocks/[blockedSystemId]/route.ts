@@ -9,7 +9,7 @@ type Params = { params: Promise<{ blockedSystemId: string }> };
 // DELETE /api/friends/blocks/[blockedSystemId]
 // Removes a directional block created by the signed-in account.
 export async function DELETE(_request: Request, { params }: Params) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(_request);
   if (auth.error) return auth.error;
 
   const { blockedSystemId } = await params;

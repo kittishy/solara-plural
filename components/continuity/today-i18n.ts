@@ -49,23 +49,24 @@ const pt = {
   added: "Adicionado ao dia.",
   preferences: "Preferências",
   preferencesSaved: "Preferências atualizadas.",
-  oneDay: "Um dia de cada vez.",
+
   noFront: "Frente não marcada",
   forFront: "Recados para quem está na frente",
   prompt: "Como você chega hoje?",
   summary: "Seu check-in de hoje",
-  checkinHint: "Energia, humor e necessidades.",
+
   energy: "Energia",
   mood: "Humor (opcional)",
   needs: "Do que você precisa agora? (opcional)",
   needsExample: "Ex. alguns minutos de silêncio",
   saveCheckin: "Guardar check-in",
   cancel: "Cancelar",
-  checkinHintEdit: "Você pode mudar de ideia ao longo do dia.",
+
   editCheckin: "Atualizar check-in",
+  toMember: "Para",
   leftOff: "Onde paramos",
-  handoffHint: "Contexto e recados para quem chegar depois.",
-  handoffEmpty: "Deixe aqui o que estava fazendo e qual seria o próximo passo.",
+
+  handoffEmpty: "O que a próxima pessoa precisa saber?",
   closeNote: "Fechar recado",
   writeNote: "Deixar um recado",
   optionalTitle: "Título (opcional)",
@@ -75,10 +76,10 @@ const pt = {
   forWho: "Para quem? (opcional)",
   anyone: "Qualquer pessoa do sistema",
   saveHandoff: "Guardar recado",
-  timeline: "O dia de hoje",
-  timelineHint: "Frente, notas, tarefas e eventos de hoje.",
-  noPressureHint: "Sem pressão. Registre apenas o que quiser.",
-  nothing: "Nada marcado para hoje. O dia pode ficar em branco.",
+  timeline: "Linha do tempo",
+
+
+  nothing: "Nenhum compromisso ou anotação hoje.",
   done: "· feito",
   addToday: "Adicionar ao dia",
   type: "Tipo",
@@ -87,22 +88,22 @@ const pt = {
   event: "Evento",
   title: "Título",
   exampleTask: "Ex.: Caminhar 10 minutos",
-  journalHint: "Frente incerta e co-consciência, se fizer sentido registrar.",
-  journalEmpty: "Sem registros hoje. É opcional — escreva só se ajudar.",
+
+  journalEmpty: "Registre uma frente incerta ou momentos de co-consciência.",
   independent: "Este registro é seu e não altera a frente real.",
   closeJournal: "Fechar diário",
   writeJournal: "Escrever no diário",
   notice: "O que você percebe agora?",
-  noticeHint: "Sem compromisso de conclusão…",
+  noticeHint: "Escreva o que quiser guardar…",
   uncertainDetail: "Frente incerta (não sei quem está por perto)",
   awareDetail: "Percebi co-consciência / mais de uma presença",
-  noChange: "Isto não altera a frente real do sistema.",
+
   prefsHint: "Os ajustes ficam salvos para o sistema.",
   lowStim: "Baixo estímulo",
   lowStimHint: "Menos movimento e efeitos visuais.",
   noPressure: "Sem pressão",
-  noCounts: "Esconde contagens e cobranças do dia.",
-  prefsDetail: "As preferências ficam salvas neste sistema e podem ser mudadas a qualquer hora.",
+  noCounts: "Oculta as contagens em Hoje.",
+
   lowActive: "Modo baixo estímulo ativo.",
   noPressureActive: "Modo sem pressão ativo.",
   low: "Baixa",
@@ -123,13 +124,13 @@ const pt = {
   currentFront: "Frente atual",
   untitled: "Sem título",
   genericError: "Não foi possível salvar agora. Tente de novo em instantes.",
-  severalFront: "Vocês estão na frente agora.",
-  singleFront: "Aqui está o que ficou para hoje.",
-  emptyFront: "Ninguém está marcado na frente agora. Se a frente estiver incerta, tudo bem registrar isso.",
-  oneThing: "Uma coisa de cada vez.",
-  choose: "Escolha por onde começar.",
-  noPressureToday: "Sem pressão hoje. Só o que couber.",
-  lowActiveAlt: "Modo de baixo estímulo ativo.",
+
+
+
+
+
+
+
   saving: "Guardando…",
   close: "Fechar",
   adding: "Adicionando…",
@@ -138,7 +139,7 @@ const pt = {
   sensory: "Sensorial",
   orientation: "Orientação",
   datedDiary: "Diário de",
-  greeting: "Um dia de cada vez,",
+
 };
 
 export const todayCopy: Record<Language, typeof pt> = {
@@ -191,23 +192,24 @@ export const todayCopy: Record<Language, typeof pt> = {
     added: "Added to today.",
     preferences: "Preferences",
     preferencesSaved: "Preferences updated.",
-    oneDay: "One day at a time.",
+
     noFront: "No one marked as fronting",
     forFront: "Messages for those fronting",
     prompt: "How are you today?",
     summary: "Your check-in today",
-    checkinHint: "Energy, mood and needs.",
+
     energy: "Energy",
     mood: "Mood (optional)",
     needs: "What do you need right now? (optional)",
     needsExample: "A few quiet minutes, for example",
     saveCheckin: "Save check-in",
     cancel: "Cancel",
-    checkinHintEdit: "You can change this throughout the day.",
+
     editCheckin: "Update check-in",
+    toMember: "For",
     leftOff: "Where we left off",
-    handoffHint: "Context and notes for whoever comes next.",
-    handoffEmpty: "Write down what you were doing and what comes next.",
+
+    handoffEmpty: "What should the next person know?",
     closeNote: "Close note",
     writeNote: "Leave a note",
     optionalTitle: "Title (optional)",
@@ -217,10 +219,10 @@ export const todayCopy: Record<Language, typeof pt> = {
     forWho: "Who is it for? (optional)",
     anyone: "Anyone in the system",
     saveHandoff: "Save note",
-    timeline: "Today’s timeline",
-    timelineHint: "Today’s front, notes, tasks and events.",
-    noPressureHint: "No pressure. Only log what you want to.",
-    nothing: "Nothing scheduled for today. It’s fine to leave it empty.",
+    timeline: "Timeline",
+
+
+    nothing: "No plans or notes today.",
     done: "· done",
     addToday: "Add to today",
     type: "Type",
@@ -229,22 +231,22 @@ export const todayCopy: Record<Language, typeof pt> = {
     event: "Event",
     title: "Title",
     exampleTask: "Example: Walk for 10 minutes",
-    journalHint: "You can note an uncertain front or co-consciousness here.",
-    journalEmpty: "No entries today. Write only if it helps.",
+
+    journalEmpty: "Note an uncertain front or times you felt co-conscious.",
     independent: "This entry doesn’t change the current front.",
     closeJournal: "Close journal",
     writeJournal: "Write in journal",
     notice: "What are you noticing right now?",
-    noticeHint: "You don’t need to have an answer…",
+    noticeHint: "Write what you want to remember…",
     uncertainDetail: "Uncertain front (I’m not sure who’s nearby)",
     awareDetail: "I noticed co-consciousness or more than one presence",
-    noChange: "This won’t change who’s marked as fronting.",
+
     prefsHint: "These settings are saved for the system.",
     lowStim: "Low stimulation",
     lowStimHint: "Less motion and fewer visual effects.",
     noPressure: "No pressure",
-    noCounts: "Hide counts and reminders for today.",
-    prefsDetail: "You can change the system’s preferences at any time.",
+    noCounts: "Hide counts in Today.",
+
     lowActive: "Low stimulation is on.",
     noPressureActive: "No pressure mode is on.",
     low: "Low",
@@ -265,13 +267,13 @@ export const todayCopy: Record<Language, typeof pt> = {
     currentFront: "Current front",
     untitled: "Untitled",
     genericError: "Couldn’t save right now. Try again soon.",
-    severalFront: "You’re fronting together now.",
-    singleFront: "Here’s what’s left for today.",
-    emptyFront: "No one is marked as fronting. You can record an uncertain front if you like.",
-    oneThing: "One thing at a time.",
-    choose: "Choose where to start.",
-    noPressureToday: "No pressure today. Take it at your pace.",
-    lowActiveAlt: "Low stimulation is on.",
+
+
+
+
+
+
+
     saving: "Saving…",
     close: "Close",
     adding: "Adding…",
@@ -280,7 +282,7 @@ export const todayCopy: Record<Language, typeof pt> = {
     sensory: "Sensory",
     orientation: "Orientation",
     datedDiary: "Diary for",
-    greeting: "One day at a time,",
+
   },
   es: {
     today: "Hoy",
@@ -330,23 +332,24 @@ export const todayCopy: Record<Language, typeof pt> = {
     added: "Se añadió al día.",
     preferences: "Preferencias",
     preferencesSaved: "Preferencias actualizadas.",
-    oneDay: "Un día a la vez.",
+
     noFront: "Frente sin registrar",
     forFront: "Mensajes para quienes están al frente",
     prompt: "¿Cómo llegas hoy?",
     summary: "Tu registro de hoy",
-    checkinHint: "Energía, ánimo y necesidades.",
+
     energy: "Energía",
     mood: "Estado de ánimo (opcional)",
     needs: "¿Qué necesitas ahora? (opcional)",
     needsExample: "Por ejemplo, unos minutos de silencio",
     saveCheckin: "Guardar registro",
     cancel: "Cancelar",
-    checkinHintEdit: "Puedes cambiarlo a lo largo del día.",
+
     editCheckin: "Actualizar registro",
+    toMember: "Para",
     leftOff: "Dónde nos quedamos",
-    handoffHint: "Contexto y mensajes para quien llegue después.",
-    handoffEmpty: "Anota lo que estabas haciendo y cuál sería el siguiente paso.",
+
+    handoffEmpty: "¿Qué necesita saber la próxima persona?",
     closeNote: "Cerrar mensaje",
     writeNote: "Dejar un mensaje",
     optionalTitle: "Título (opcional)",
@@ -356,10 +359,10 @@ export const todayCopy: Record<Language, typeof pt> = {
     forWho: "¿Para quién? (opcional)",
     anyone: "Cualquier persona del sistema",
     saveHandoff: "Guardar mensaje",
-    timeline: "El día de hoy",
-    timelineHint: "Frente, notas, tareas y eventos de hoy.",
-    noPressureHint: "Sin presión. Registra solo lo que quieras.",
-    nothing: "Nada programado para hoy. Puedes dejar el día en blanco.",
+    timeline: "Cronología",
+
+
+    nothing: "No hay planes ni notas para hoy.",
     done: "· hecho",
     addToday: "Añadir al día",
     type: "Tipo",
@@ -368,22 +371,22 @@ export const todayCopy: Record<Language, typeof pt> = {
     event: "Evento",
     title: "Título",
     exampleTask: "Ejemplo: Caminar 10 minutos",
-    journalHint: "Aquí puedes anotar un frente incierto o la coconsciencia.",
-    journalEmpty: "Sin entradas hoy. Escribe solo si te ayuda.",
+
+    journalEmpty: "Anota un frente incierto o momentos de coconsciencia.",
     independent: "Esta entrada no cambia el frente actual.",
     closeJournal: "Cerrar diario",
     writeJournal: "Escribir en el diario",
     notice: "¿Qué notas ahora?",
-    noticeHint: "No hace falta llegar a una conclusión…",
+    noticeHint: "Escribe lo que quieras recordar…",
     uncertainDetail: "Frente incierto (no sé quién está cerca)",
     awareDetail: "Noté coconsciencia o más de una presencia",
-    noChange: "Esto no cambia quién figura al frente.",
+
     prefsHint: "Los ajustes se guardan para el sistema.",
     lowStim: "Baja estimulación",
     lowStimHint: "Menos movimiento y efectos visuales.",
     noPressure: "Sin presión",
-    noCounts: "Oculta los recuentos y recordatorios del día.",
-    prefsDetail: "Puedes cambiar las preferencias del sistema en cualquier momento.",
+    noCounts: "Oculta los recuentos en Hoy.",
+
     lowActive: "Modo de baja estimulación activo.",
     noPressureActive: "Modo sin presión activo.",
     low: "Baja",
@@ -404,13 +407,13 @@ export const todayCopy: Record<Language, typeof pt> = {
     currentFront: "Frente actual",
     untitled: "Sin título",
     genericError: "No se pudo guardar. Inténtalo de nuevo en unos instantes.",
-    severalFront: "Están al frente en este momento.",
-    singleFront: "Esto es lo que queda para hoy.",
-    emptyFront: "Nadie figura al frente. Puedes anotar un frente incierto si quieres.",
-    oneThing: "Una cosa a la vez.",
-    choose: "Elige por dónde empezar.",
-    noPressureToday: "Sin presión hoy. Ve a tu ritmo.",
-    lowActiveAlt: "Modo de baja estimulación activo.",
+
+
+
+
+
+
+
     saving: "Guardando…",
     close: "Cerrar",
     adding: "Añadiendo…",
@@ -419,7 +422,7 @@ export const todayCopy: Record<Language, typeof pt> = {
     sensory: "Sensorial",
     orientation: "Orientación",
     datedDiary: "Diario del",
-    greeting: "Un día a la vez,",
+
   },
 };
 

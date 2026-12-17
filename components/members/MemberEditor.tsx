@@ -137,7 +137,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
       );
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success !== true) {
-        setError(typeof json?.error === "string" ? json.error : t("common.saveError"));
+        setError(t("common.saveError"));
         return;
       }
       revalidateMembersAndFront();
@@ -161,7 +161,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success !== true) {
         setConfirmDelete(false);
-        setError(typeof json?.error === "string" ? json.error : t("common.error"));
+        setError(t("common.error"));
         return;
       }
       revalidateMembersAndFront();
@@ -218,6 +218,9 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
       </div>
 
       <form onSubmit={handleSave} className="flex flex-col gap-3 sm:gap-4 px-3 sm:px-4 pt-3 sm:pt-4">
+        {isNew && (
+          <p className="px-1 text-subheadline text-muted-foreground">{t("members.newMemberSharing")}</p>
+        )}
         {error && <p role="alert" className="text-subheadline text-ios-red text-center">{error}</p>}
         <GlassCard padding="none" className="flex flex-col gap-4 p-4 sm:p-6 sm:gap-5">
           <AvatarUpload
@@ -313,6 +316,7 @@ export function MemberEditor({ memberId }: MemberEditorProps) {
                     key={tag}
                     type="button"
                     onClick={() => removeTag(tag)}
+                    aria-label={t("members.removeTag", { tag })}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary text-caption-1 font-semibold ios-press"
                   >
                     {tag}

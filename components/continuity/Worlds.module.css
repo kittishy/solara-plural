@@ -1,7 +1,7 @@
 .sky,
 .garden {
   position: relative;
-  border-radius: 22px;
+  border-radius: 14px;
   overflow: hidden;
 }
 .sky {
@@ -46,37 +46,32 @@
   border-radius: 10px;
   padding: 1px 6px;
 }
-.stars p,
-.garden p {
+.stars p {
   position: absolute;
   inset: 35% 8% auto;
   text-align: center;
   font-weight: 600;
 }
+.sky .stars button:hover {
+  color: white;
+}
+.sky .stars button:focus-visible {
+  outline-color: #ffeac7;
+}
 .paper {
-  background: var(--theme-soft);
-  color: var(--theme-deep);
-  padding: 16px;
-  border-radius: 12px;
-  position: relative;
+  border-inline-start: 4px solid var(--theme-accent);
+  padding-inline-start: 0.9rem;
+  display: grid;
+  gap: 4px;
 }
-.paper::before {
-  content: "";
-  display: block;
-  width: 44px;
-  height: 12px;
-  background: var(--theme-accent);
-  opacity: 0.28;
-  position: absolute;
-  right: 10px;
-  top: -5px;
-  transform: rotate(-7deg);
-}
-.paper span {
-  font-size: 14px;
+.paper h3 {
+  color: color-mix(in srgb, var(--theme-accent) 30%, hsl(var(--foreground)));
 }
 .garden {
-  height: 230px;
+  min-height: 230px;
+  display: grid;
+  align-items: end;
+  isolation: isolate;
   background:
     radial-gradient(circle at 80% 22%, #ffefb3 24px, transparent 25px),
     linear-gradient(#c5e1ed, #fff4d3);
@@ -84,11 +79,28 @@
 }
 .garden > svg {
   height: 100%;
-}
-.garden > a[href] {
   position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.bed {
+  display: grid;
+  gap: 8px 0;
+  justify-items: center;
+  padding: 100px 4px 20px;
+}
+.garden .bed > a[href] {
   padding: 0;
-  scroll-margin-top: 80px;
+  min-width: 48px;
+  width: 100%;
+  max-width: 60px;
+  height: 80px;
+}
+.garden .bed a:focus-visible {
+  outline-color: #243528;
+}
+.garden a span {
+  pointer-events: none;
 }
 .flower {
   width: 60px;

@@ -2,7 +2,7 @@ import {
   defaultFieldVisibilityForLevel,
   friendShareFieldKeys,
   parseFriendMemberVisibility,
-  parseStoredFieldVisibilityJson,
+  parseFriendMemberFieldVisibility,
   type FriendMemberFieldVisibility,
   type FriendMemberVisibility,
 } from './friends';
@@ -152,12 +152,23 @@ export function resolveShare(
 
   const storedVisibility = parseFriendMemberVisibility(share.visibility) ?? 'hidden';
   const expiresAt = parseShareExpiresAt(share.fieldVisibility);
-  // A corrupt time limit must not turn a temporary grant into a permanent one.
-  if (share.fieldVisibility && !expiresAt) {
+  // Keep legacy level-only shares. Corrupt flags or expiry must never widen a grant.
+  let allowed = defaultFieldVisibilityForLevel(storedVisibility);
+  if (share.fieldVisibility !== null) {
     try {
       const raw: unknown = JSON.parse(share.fieldVisibility);
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || SHARE_EXPIRY_META_KEY in raw) return resolveShare(null, now);
-    } catch { return resolveShare(null, now); }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return resolveShare(null, now);
+      if (SHARE_EXPIRY_META_KEY in raw && !expiresAt) return resolveShare(null, now);
+      const flags = raw as Record<string, unknown>;
+      if (friendShareFieldKeys.some((key) => key in flags && typeof flags[key] !== 'boolean')) {
+        return resolveShare(null, now);
+      }
+      const fields = parseFriendMemberFieldVisibility(raw);
+      if (!fields) return resolveShare(null, now);
+      allowed = fields;
+    } catch {
+      return resolveShare(null, now);
+    }
   }
   const expired = storedVisibility !== 'hidden' && Boolean(
     expiresAt && expiresAt.getTime() <= now.getTime(),
@@ -167,7 +178,7 @@ export function resolveShare(
 
   const fieldVisibility = effectiveVisibility === 'hidden'
     ? defaultFieldVisibilityForLevel('hidden')
-    : parseStoredFieldVisibilityJson(share.fieldVisibility, effectiveVisibility);
+    : allowed;
 
   return {
     effectiveVisibility,
@@ -202,6 +213,21 @@ export type FriendShareRow = {
   visibility: string;
   fieldVisibility: string | null;
 };
+
+// Only call with a confirmed, unblocked friendship and an owner in system
+// mode. Neither an incoming request nor an arbitrary member ID proves access.
+// Only absence defaults to full. Explicit rows still pass through the
+// normal allowlist, expiry and corruption checks, including stored 'hidden'.
+export function shareForConfirmedFriend(
+  memberId: string,
+  row: FriendShareRow | undefined,
+  friendshipId: string,
+): FriendShareRow {
+  const hidden: FriendShareRow = { memberId, visibility: 'hidden', fieldVisibility: null };
+  if (!friendshipId?.trim() || !memberId?.trim()) return hidden;
+  if (row !== undefined) return row?.memberId === memberId ? row : hidden;
+  return { memberId, visibility: 'full', fieldVisibility: null };
+}
 
 export type VisibleFriendMember = {
   id: string;

@@ -8,10 +8,8 @@ import { useMemo, useRef, useState } from "react";
 import { Clock, Plus, LoaderCircle, Pencil, Search, X } from "lucide-react";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
 import { LargeTitle } from "@/components/layout/NavBar";
-import { GlassCard } from "@/components/glass/GlassCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BottomSheet } from "@/components/glass/BottomSheet";
 import { RolePicker } from "@/components/front/RolePicker";
@@ -75,9 +73,8 @@ function MemberAvatar({ member, size = 12 }: { member: Member; size?: number }) 
         />
       ) : (
         <span
-          className="font-semibold"
+          className="font-bold text-foreground"
           style={{
-            color: member.color ?? "#8E8E93",
             fontSize: size <= 10 ? 14 : 16,
           }}
         >
@@ -482,7 +479,7 @@ export default function FrontPage() {
 
   return (
     <TabPage busy={loadingFront || loadingMembers || loadingHistory} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
-      <div className="px-4 pt-14 pb-2 flex items-end justify-between">
+      <div className="px-4 pt-[max(3rem,var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-x-3">
         <LargeTitle className="px-0">{t("front.title")}</LargeTitle>
         <Button
           className="mb-1 min-h-11 px-4"
@@ -503,21 +500,19 @@ export default function FrontPage() {
 
       {/* Currently fronting */}
       <div className="px-4 mb-4">
-        <div className="flex items-center justify-between mb-2 px-1">
-          <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide">
-            {t("front.now")}
-          </p>
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-2">
+          <h2 className="text-xl font-bold">{t("front.now")}</h2>
           {isFronting && (
             <button
               onClick={endFront}
               disabled={updating}
-              className="min-h-11 px-2 text-subheadline text-ios-red font-semibold ios-press disabled:opacity-50"
+              className="solara-danger min-h-12 px-1 text-subheadline font-semibold ios-press disabled:opacity-50"
             >
               {t("front.endAll")}
             </button>
           )}
         </div>
-        <GlassCard padding="none" className="overflow-hidden">
+        <div className="border-y border-border">
           {frontError && !currentFront ? (
             <ErrorState onRetry={() => mutateFront()} retrying={frontValidating} />
           ) : loadingFront ? (
@@ -539,7 +534,7 @@ export default function FrontPage() {
               <p className="text-subheadline text-muted-foreground">
                 {t("front.noOneFronting")}
               </p>
-              <p className="text-caption-1 text-ios-blue font-semibold">
+              <p className="solara-link text-subheadline text-ios-blue font-semibold">
                 {t("front.startFrontCta")}
               </p>
             </button>
@@ -550,16 +545,16 @@ export default function FrontPage() {
               return (
                   <div
                     key={id}
-                    className="flex items-center gap-3 px-4 py-3.5 border-b border-border/50 last:border-0"
+                    className="flex items-center gap-3 py-3 border-b border-border last:border-0"
                   >
                     <MemberAvatar member={m} size={12} />
                     <div className="flex-1 min-w-0">
-                      <p className="text-body font-semibold text-foreground">{m.name}</p>
+                      <p className="text-body font-bold text-foreground [overflow-wrap:anywhere]">{m.name}</p>
                       {m.pronouns && (
-                        <p className="text-caption-1 text-muted-foreground">{m.pronouns}</p>
+                        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{m.pronouns}</p>
                       )}
-                      <p className="text-caption-1 text-muted-foreground flex items-center gap-1 mt-0.5">
-                        <Clock size={11} />
+                      <p className="text-sm text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                        <Clock size={14} aria-hidden />
                         {t("members.sinceTime", { time: formatTime(currentFront!.startedAt, language) })}
                       </p>
                       {/* Role badge — tap to open the role picker modal. Roles
@@ -568,8 +563,7 @@ export default function FrontPage() {
                         <button
                           onClick={() => setRolePickerFor(id)}
                           disabled={updating}
-                          className="min-h-11 -my-2 pr-2 text-caption-1 font-semibold mt-1 inline-flex items-center gap-1 ios-press disabled:opacity-50"
-                          style={{ color: TIER_CONFIG[currentTiers[id]].color }}
+                          className="solara-link min-h-12 pr-2 text-subheadline font-semibold inline-flex items-center gap-1.5 text-ios-blue ios-press disabled:opacity-50"
                           title={t("front.chooseRole")}
                         >
                           <span
@@ -582,42 +576,39 @@ export default function FrontPage() {
                         <button
                           onClick={() => setRolePickerFor(id)}
                           disabled={updating}
-                          className="min-h-11 -my-2 pr-2 text-caption-1 font-semibold mt-1 inline-flex items-center gap-1 text-muted-foreground ios-press disabled:opacity-50"
+                          className="solara-link min-h-12 pr-2 text-subheadline font-semibold inline-flex items-center gap-1.5 text-ios-blue ios-press disabled:opacity-50"
                           title={t("front.chooseRole")}
                         >
-                          <Plus size={11} strokeWidth={2.5} />
+                          <Plus size={16} strokeWidth={2.25} aria-hidden />
                           {t("front.setRole")}
                         </button>
                       )}
                     </div>
-                    <Badge variant="success">{t("members.fronting")}</Badge>
                     <button
                       onClick={() => toggleMember(id)}
                       disabled={updating}
-                      className="w-11 h-11 -my-2 rounded-full flex items-center justify-center text-muted-foreground hover:text-ios-red hover:bg-ios-red/10 ios-transition disabled:opacity-50"
-                      title={t("front.removeMemberFront")}
-                      aria-label={t("front.removeMemberFront")}
+                      className="h-12 w-12 shrink-0 rounded-ios-sm flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary ios-transition disabled:opacity-50"
+                      title={t("front.removeNamedMember", { name: m.name })}
+                      aria-label={t("front.removeNamedMember", { name: m.name })}
                     >
-                      <X size={15} strokeWidth={2.5} />
+                      <X size={18} strokeWidth={2.25} aria-hidden />
                     </button>
                   </div>
               );
             })
           )}
-        </GlassCard>
+        </div>
       </div>
 
       {/* History */}
       <div className="px-4 mb-6">
-        <div className="flex items-center justify-between mb-2 px-1">
-          <p className="text-footnote font-semibold text-muted-foreground uppercase tracking-wide">
-            {t("front.history")}
-          </p>
-          <Link href="/front/history" className="text-subheadline text-ios-blue ios-press">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-2">
+          <h2 className="text-xl font-bold">{t("front.history")}</h2>
+          <Link href="/front/history" className="solara-link inline-flex min-h-12 items-center px-1 text-subheadline font-semibold text-ios-blue ios-press">
             {t("front.seeAll")}
           </Link>
         </div>
-        <GlassCard padding="none" className="overflow-hidden">
+        <div className="border-y border-border">
           {history.length === 0 ? (
             <div className="py-6 text-center text-muted-foreground text-subheadline">
               {t("front.noHistory")}
@@ -627,7 +618,7 @@ export default function FrontPage() {
               return (
                 <div
                   key={entry.id}
-                  className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
+                  className="flex items-center gap-3 py-3 border-b border-border last:border-0"
                 >
                   <Clock size={14} className="text-muted-foreground flex-shrink-0" />
                   <div className="flex-1 min-w-0">
@@ -638,8 +629,8 @@ export default function FrontPage() {
                         return (
                           <span
                             key={id}
-                            className="inline-flex items-center gap-1 text-caption-1 font-semibold"
-                            style={{ color: m?.color ?? "#8E8E93" }}
+                            className="inline-flex items-center gap-1 text-body font-semibold [overflow-wrap:anywhere]"
+                            style={m?.color ? { color: `color-mix(in srgb, ${m.color} 35%, hsl(var(--foreground)))` } : undefined}
                           >
                             {tier && (
                               <span
@@ -652,7 +643,7 @@ export default function FrontPage() {
                         );
                       })}
                     </div>
-                    <p className="text-caption-1 text-muted-foreground">
+                    <p className="text-sm text-muted-foreground">
                       {formatDate(entry.startedAt, language)} · {formatTime(entry.startedAt, language)}
                       {entry.endedAt && ` → ${formatTime(entry.endedAt, language)}`}
                     </p>
@@ -661,7 +652,7 @@ export default function FrontPage() {
               );
             })
           )}
-        </GlassCard>
+        </div>
       </div>
 
       {/* Front editor: choose everyone, edit every role and save once. */}

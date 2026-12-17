@@ -56,9 +56,9 @@ const copy = {
     "Crea una página con tus intereses, tu forma de comunicarte y tu historia.",
   ],
   gardenHint: [
-    "Plante uma flor com uma mensagem. O jardim fica aqui mesmo quando vocês saem.",
-    "Plant a flower with a message. Your garden will be here when you return.",
-    "Planta una flor con un mensaje. El jardín seguirá aquí cuando vuelvan.",
+    "Plante uma flor com uma mensagem. Toque nela para ler.",
+    "Plant a flower with a note. Tap the flower to read it.",
+    "Planta una flor con un mensaje. Toca la flor para leerlo.",
   ],
   spaceHint: [
     "Crie um cantinho com sua cor, objetos favoritos e um link para uma música ou imagem.",
@@ -161,11 +161,6 @@ const copy = {
   highlights: ["Destaques", "Highlights", "Destacados"],
   open: ["Abrir", "Open", "Abrir"],
   worlds: ["Mundos", "Worlds", "Mundos"],
-  worldsSub: [
-    "Histórias, vínculos e lugares de vocês.",
-    "Your stories, connections and places.",
-    "Sus historias, vínculos y lugares.",
-  ],
   filterProfiles: ["Filtrar perfis", "Filter profiles", "Filtrar perfiles"],
   allProfiles: ["Todos os perfis", "All profiles", "Todos los perfiles"],
   viewMember: ["Ver membro", "View member", "Ver miembro"],
@@ -195,11 +190,6 @@ const copy = {
   previous: ["Anterior", "Previous", "Anterior"],
   of: ["de", "of", "de"],
   next: ["Próxima", "Next", "Siguiente"],
-  gardenTitle: [
-    "Um jardim para cultivar juntos",
-    "A garden to grow together",
-    "Un jardín para cultivar juntos",
-  ],
   letters: ["Cartas", "Letters", "Cartas"],
   board: ["Mural", "Board", "Tablón"],
   polls: ["Enquetes", "Polls", "Encuestas"],
@@ -263,11 +253,6 @@ const copy = {
     "Votos sin identificar ·",
   ],
   mailbox: ["Correio interno", "System mail", "Correo interno"],
-  mailSub: [
-    "Um espaço compartilhado por todo o sistema.",
-    "A shared space for the entire system.",
-    "Un espacio compartido por todo el sistema.",
-  ],
   addRecipient: [
     "Adicionar destinatário à lista de membros",
     "Add a recipient to the member list",
@@ -283,67 +268,40 @@ const copy = {
   pin: ["Fixar", "Pin", "Fijar"],
   pinned: ["Fixado ·", "Pinned ·", "Fijado ·"],
   newEvent: ["Novo evento", "New event", "Nuevo evento"],
-  nextEvent: [
-    "O próximo compromisso",
-    "Next appointment",
-    "El próximo compromiso",
-  ],
   eventHint: [
     "Anote a data, o horário e quem pode acompanhar.",
     "Add the date, time and who can come along.",
     "Anota la fecha, la hora y quién puede acompañar.",
   ],
   newTask: ["Nova tarefa", "New task", "Nueva tarea"],
-  taskPrompt: ["Por onde começar?", "Where to start?", "¿Por dónde empezar?"],
   taskHint: [
     "Anote uma tarefa e mova entre as etapas quando quiser.",
     "Add a task and move it between stages at your own pace.",
     "Anota una tarea y muévela de etapa cuando quieras.",
   ],
   newAgreement: ["Novo acordo", "New agreement", "Nuevo acuerdo"],
-  agreementPrompt: [
-    "Combinados do sistema",
-    "System agreements",
-    "Acuerdos del sistema",
-  ],
   agreementHint: [
     "Escrevam uma decisão e escolham uma data para revê-la.",
     "Write down a decision and choose a date to review it.",
     "Anoten una decisión y elijan una fecha para revisarla.",
   ],
   newItem: ["Novo item", "New item", "Nuevo objeto"],
-  itemPrompt: ["Onde ficou?", "Where is it?", "¿Dónde quedó?"],
   itemHint: [
     "Registre um objeto e o lugar onde foi guardado.",
     "Record an item and where you put it.",
     "Anota un objeto y dónde lo guardaste.",
   ],
   newWish: ["Novo desejo", "New wish", "Nuevo deseo"],
-  wishPrompt: [
-    "O que vocês gostariam de realizar?",
-    "What would you like to achieve?",
-    "¿Qué les gustaría lograr?",
-  ],
   wishHint: [
     "Guarde um desejo individual ou de todo o sistema.",
     "Save a wish for yourself or the entire system.",
     "Guarda un deseo individual o de todo el sistema.",
   ],
   add: ["Adicionar", "Add", "Agregar"],
-  references: [
-    "Leituras e referências",
-    "Reading and resources",
-    "Lecturas y referencias",
-  ],
   libraryHint: [
     "Guarde livros, links e guias úteis para o dia a dia.",
     "Keep books, links and useful everyday guides here.",
     "Guarda libros, enlaces y guías útiles para el día a día.",
-  ],
-  pageToday: [
-    "Uma página para hoje",
-    "A page for today",
-    "Una página para hoy",
   ],
   diaryHint: [
     "Registre um acontecimento ou como foi o dia.",
@@ -371,16 +329,6 @@ const copy = {
   reopen: ["Reabrir", "Reopen", "Reabrir"],
   done: ["Realizado", "Fulfilled", "Cumplido"],
   organize: ["Organização", "Organization", "Organización"],
-  organizeSub: [
-    "A rotina do sistema, no seu ritmo.",
-    "Your system's routine, at your pace.",
-    "La rutina del sistema, a tu ritmo.",
-  ],
-  emptyTasks: [
-    "Sem tarefas nesta etapa.",
-    "No tasks at this stage.",
-    "Sin tareas en esta etapa.",
-  ],
   editing: ["Editar ·", "Edit ·", "Editar ·"],
   optional: ["(opcional)", "(optional)", "(opcional)"],
   where: ["Onde fica?", "Where is it kept?", "¿Dónde está?"],

@@ -1,7 +1,8 @@
+import { deleteMembers } from './delete-members';
 import { db } from '@/lib/db';
 import { members } from '@/lib/db/schema';
 import { eq, and, count } from 'drizzle-orm';
-import { requireAuth, ok, err, parseJsonRecord } from '@/lib/api/helpers';
+import { requireSystemAuth, isRecord, ok, err, parseJsonRecord } from '@/lib/api/helpers';
 import { CACHE_FRESH_MEDIUM } from '@/lib/api/cache-headers';
 import { createId } from '@paralleldrive/cuid2';
 import { revalidatePath } from 'next/cache';
@@ -11,7 +12,7 @@ import { CAPS, firstCapViolation, tagsCapViolation, isValidAvatarUrl, isValidCol
 
 // GET /api/members — list all members for current system
 export async function GET(request: Request) {
-  const auth = await requireAuth(request);
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const url = new URL(request.url);
@@ -54,7 +55,7 @@ export async function GET(request: Request) {
 
 // POST /api/members — create a new member
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireSystemAuth(request);
   if (auth.error) return auth.error;
 
   const parsed = await parseJsonRecord(request);
@@ -123,4 +124,26 @@ export async function POST(request: Request) {
   revalidatePath('/front');
 
   return ok({ ...newMember, tags, customFieldValues: savedCustomFieldValues }, 201);
+}
+
+// DELETE /api/members — remove exactly the profiles reviewed in the dialog.
+export async function DELETE(request: Request) {
+  const auth = await requireSystemAuth(request);
+  if (auth.error) return auth.error;
+  if (request.headers.get('X-Solara-System') !== auth.systemId) return err('Account changed', 403);
+
+  const parsed = await parseJsonRecord(request);
+  if (parsed.error) return parsed.error;
+  const batch = parsed.data.members;
+  if (!Array.isArray(batch) || !batch.length || batch.length > 500) return err('Invalid selection');
+
+  const confirmed = new Map<string, string>();
+  for (const item of batch) {
+    if (!isRecord(item) || typeof item.id !== 'string' || !item.id.trim() ||
+      item.id.length > 256 || confirmed.has(item.id) || typeof item.name !== 'string' ||
+      !item.name.trim() || item.name.length > CAPS.memberName) return err('Invalid selection');
+    confirmed.set(item.id, item.name);
+  }
+  const deleted = await deleteMembers(auth.systemId, confirmed);
+  return deleted ? ok({ deleted: confirmed.size }) : err('Selection changed', 409);
 }

@@ -11,36 +11,55 @@
   touch-action: none;
   cursor: crosshair;
 }
-.envelope {
-  background: var(--theme-soft);
-  color: var(--theme-deep);
-  border-radius: 16px;
-  overflow: hidden;
-  align-self: start;
-  border: 1px solid color-mix(in srgb, var(--theme-accent) 35%, transparent);
+.envelope + .envelope {
+  border-top: 1px solid var(--separator);
 }
 .envelope summary {
   list-style: none;
   display: grid;
-  gap: 3px;
-  padding: 18px 16px;
-  background: linear-gradient(150deg, transparent 70%, #ffffff55 70%);
-  min-height: 114px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 14px;
+  padding: 1rem 0;
 }
-.envelope summary:focus-visible {
-  outline-offset: -4px;
+.envelope summary::-webkit-details-marker {
+  display: none;
 }
 .envelope summary strong {
-  font-size: 19px;
+  font-size: 1.08rem;
+  line-height: 1.32;
 }
-.envelope summary span {
-  font-size: 14px;
+.envelope summary span,
+.arrow {
+  color: hsl(var(--muted-foreground));
+  font-size: 0.875rem;
+}
+.stamp {
+  grid-column: 1;
+  grid-row: 1/3;
+  transform: rotate(-5deg);
+}
+.arrow {
+  grid-column: 3;
+  grid-row: 1/3;
+}
+.envelope[open] .arrow {
+  transform: rotate(180deg);
+}
+.envelope[open] .stamp {
+  transform: rotate(3deg);
 }
 .envelope > div {
-  padding: 16px;
-  border-top: 1px dashed var(--theme-accent);
+  margin-bottom: 12px;
+  padding-inline-start: 1rem;
+  border-inline-start: 3px solid var(--theme-accent);
+}
+.envelope > div p {
+  font-size: 1.03rem;
+  line-height: 1.7;
 }
 button.vote {
+  box-shadow: inset 0 0 0 1px var(--separator);
   justify-content: space-between;
   text-align: left;
 }

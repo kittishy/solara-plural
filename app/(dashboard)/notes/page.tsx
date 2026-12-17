@@ -61,7 +61,7 @@ export default function NotesPage() {
 
   return (
     <TabPage busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
-      <div className="px-4 pt-14 pb-2 flex items-end justify-between">
+      <div className="px-4 pt-[max(3rem,var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-x-3">
         <LargeTitle className="px-0">{t("notes.title")}</LargeTitle>
         <Button asChild size="icon" className="mb-1 h-12 w-12">
           <Link href="/notes/new" aria-label={t("notes.new")}>
@@ -83,22 +83,22 @@ export default function NotesPage() {
             value={search}
             onChange={(e) => setFilters({ search: e.target.value, category: categoryFilter })}
             placeholder={t("notes.searchPlaceholder")}
-            className="pl-9"
+            className="pl-9 placeholder:text-muted-foreground"
           />
         </div>
       )}
 
       {/* Category filter */}
       {categories.length > 0 && (
-        <div className="px-4 mb-3 flex gap-1.5 overflow-x-auto scrollbar-none">
+        <div className="px-4 flex gap-4 overflow-x-auto scrollbar-none">
           <button
             onClick={() => { selection(); setCategoryFilter(null); }}
             aria-pressed={categoryFilter === null}
             className={cn(
-              "px-3 py-1.5 rounded-full text-caption-1 font-semibold whitespace-nowrap ios-press",
+              "min-h-12 border-b-2 px-1 text-subheadline font-semibold whitespace-nowrap ios-press focus-visible:-outline-offset-2",
               categoryFilter === null
-                ? "bg-ios-blue text-white"
-                : "bg-secondary text-muted-foreground"
+                ? "solara-link border-ios-blue text-ios-blue"
+                : "border-transparent text-muted-foreground"
             )}
           >
             {t("common.all")}
@@ -109,10 +109,10 @@ export default function NotesPage() {
               onClick={() => { selection(); setCategoryFilter(cat); }}
               aria-pressed={categoryFilter === cat}
               className={cn(
-                "px-3 py-1.5 rounded-full text-caption-1 font-semibold whitespace-nowrap ios-press",
+                "min-h-12 border-b-2 px-1 text-subheadline font-semibold whitespace-nowrap ios-press focus-visible:-outline-offset-2",
                 categoryFilter === cat
-                  ? "bg-ios-blue text-white"
-                  : "bg-ios-blue/10 text-ios-blue"
+                  ? "solara-link border-ios-blue text-ios-blue"
+                  : "border-transparent text-muted-foreground"
               )}
             >
               {cat}
@@ -122,7 +122,7 @@ export default function NotesPage() {
       )}
 
       <div className="px-4">
-        <div className="solara-surface overflow-hidden rounded-ios-lg border border-border bg-card">
+        <div className="border-y border-border">
           {error && !data ? (
             <ErrorState onRetry={() => mutate()} retrying={isValidating} />
           ) : isLoading ? (
@@ -163,15 +163,15 @@ export default function NotesPage() {
               <Link
                 key={note.id}
                 href={`/notes/${note.id}`}
-                className="flex flex-col gap-1.5 px-4 py-3.5 border-b border-border/50 last:border-0 active:bg-muted/50 ios-transition solara-row solara-pressable"
+                className="flex flex-col gap-1.5 py-4 border-b border-border last:border-0 active:bg-muted/50 ios-transition solara-row solara-pressable"
                 style={{ ["--press-scale" as string]: "0.99" }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-body font-semibold text-foreground truncate flex items-center gap-1.5">
+                  <p className="text-body font-bold text-foreground truncate flex items-center gap-1.5">
                     {note.isPrivate ? <Lock size={14} className="shrink-0" aria-label={t("notes.private")} /> : null}
                     <span className="min-w-0 truncate">{note.title || t("notes.untitled")}</span>
                   </p>
-                  <span className="text-caption-1 text-muted-foreground flex-shrink-0">
+                  <span className="text-sm text-muted-foreground flex-shrink-0">
                     {formatDate(note.updatedAt, language)}
                   </span>
                 </div>
@@ -181,7 +181,7 @@ export default function NotesPage() {
                   </p>
                 )}
                 {note.category && (
-                  <span className="self-start px-2 py-0.5 rounded-full text-caption-2 font-semibold bg-ios-blue/15 text-ios-blue">
+                  <span className="solara-link self-start text-sm font-semibold text-ios-blue [overflow-wrap:anywhere]">
                     {note.category}
                   </span>
                 )}

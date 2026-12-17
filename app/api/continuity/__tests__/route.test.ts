@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   deleteFn: vi.fn(),
   deleteWhere: vi.fn(),
   deleteReturning: vi.fn(),
-  requireAuth: vi.fn(),
+  requireSystemAuth: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -33,7 +33,7 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/api/helpers', () => ({
-  requireAuth: mocks.requireAuth,
+  requireSystemAuth: mocks.requireSystemAuth,
   ok: <T>(data: T, status = 200, init?: { headers?: Record<string, string> }) =>
     Response.json({ success: true, data }, { status, headers: init?.headers }),
   err: (message: string, status = 400) =>
@@ -90,7 +90,7 @@ function jsonRequest(url: string, method: string, body: unknown) {
 describe('/api/continuity', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.requireAuth.mockResolvedValue({ systemId: 'system_a' });
+    mocks.requireSystemAuth.mockResolvedValue({ systemId: 'system_a' });
     mocks.findRecords.mockResolvedValue([]);
     mocks.findMembers.mockResolvedValue([]);
     mocks.insert.mockReturnValue({ values: mocks.insertValues });
@@ -189,7 +189,7 @@ describe('/api/continuity', () => {
     });
 
     it('exige autenticação', async () => {
-      mocks.requireAuth.mockResolvedValue({
+      mocks.requireSystemAuth.mockResolvedValue({
         error: Response.json({ success: false, error: 'Unauthorized' }, { status: 401 }),
       });
 
@@ -332,7 +332,7 @@ describe('/api/continuity', () => {
     });
 
     it('exige autenticação', async () => {
-      mocks.requireAuth.mockResolvedValue({
+      mocks.requireSystemAuth.mockResolvedValue({
         error: Response.json({ success: false, error: 'Unauthorized' }, { status: 401 }),
       });
 
@@ -444,7 +444,7 @@ describe('/api/continuity', () => {
     });
 
     it('exige autenticação', async () => {
-      mocks.requireAuth.mockResolvedValue({
+      mocks.requireSystemAuth.mockResolvedValue({
         error: Response.json({ success: false, error: 'Unauthorized' }, { status: 401 }),
       });
 
@@ -497,7 +497,7 @@ describe('/api/continuity', () => {
     });
 
     it('exige autenticação', async () => {
-      mocks.requireAuth.mockResolvedValue({
+      mocks.requireSystemAuth.mockResolvedValue({
         error: Response.json({ success: false, error: 'Unauthorized' }, { status: 401 }),
       });
 

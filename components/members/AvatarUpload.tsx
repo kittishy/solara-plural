@@ -34,7 +34,7 @@ export function AvatarUpload({
   async function handleFile(file: File) {
     setError("");
     if (file.size > MAX_FILE_BYTES) {
-      setError("Arquivo muito grande (máx. 20MB).");
+      setError(t("avatar.fileTooLarge"));
       return;
     }
     setLoading(true);
@@ -42,7 +42,7 @@ export function AvatarUpload({
       const dataUrl = await prepareAvatarDataUrl(file);
       onUpload(dataUrl);
     } catch {
-      setError("Falha ao processar imagem.");
+      setError(t("avatar.uploadFailed"));
     } finally {
       setLoading(false);
     }
@@ -52,13 +52,13 @@ export function AvatarUpload({
     setError("");
     const trimmed = urlInput.trim();
     if (!trimmed) {
-      setError("Insira uma URL.");
+      setError(t("avatar.enterUrl"));
       return;
     }
     try {
       new URL(trimmed);
     } catch {
-      setError("URL inválida.");
+      setError(t("avatar.invalidUrl"));
       return;
     }
     onUpload(trimmed);
@@ -120,7 +120,7 @@ export function AvatarUpload({
               className="text-subheadline text-ios-red ios-press inline-flex items-center gap-1.5"
             >
               <X size={14} />
-              Remover
+              {t("avatar.remove")}
             </button>
           )}
           <div className="flex gap-1 rounded-ios-sm bg-secondary p-0.5">
@@ -135,7 +135,7 @@ export function AvatarUpload({
               )}
             >
               <Upload size={11} className="inline mr-1" />
-              Arquivo
+              {t("avatar.upload")}
             </button>
             <button
               type="button"
@@ -148,7 +148,7 @@ export function AvatarUpload({
               )}
             >
               <LinkIcon size={11} className="inline mr-1" />
-              URL
+              {t("avatar.url")}
             </button>
           </div>
         </div>
@@ -158,6 +158,7 @@ export function AvatarUpload({
         <input
           ref={fileInputRef}
           type="file"
+          aria-label={t("avatar.uploadPhoto")}
           accept="image/*"
           className="sr-only"
           onChange={(e) => {
@@ -171,6 +172,7 @@ export function AvatarUpload({
         <div className="flex gap-2">
           <input
             type="url"
+            aria-label={t("avatar.url")}
             placeholder="https://..."
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
@@ -181,13 +183,13 @@ export function AvatarUpload({
             onClick={handleUrlSubmit}
             className="h-10 px-4 rounded-ios-sm bg-ios-blue text-white text-subheadline font-semibold ios-press"
           >
-            Usar
+            {t("avatar.apply")}
           </button>
         </div>
       )}
 
       {error && (
-        <p className="text-caption-1 text-ios-red">{error}</p>
+        <p role="alert" className="text-caption-1 solara-danger">{error}</p>
       )}
     </div>
   );

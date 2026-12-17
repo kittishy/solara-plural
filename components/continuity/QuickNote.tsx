@@ -56,22 +56,55 @@ export default function QuickNote({ systemId, refresh }: { systemId: string; ref
 
   return (
     <details className={styles.draft}>
-      <summary><NotebookPen size={18} aria-hidden="true"/>{c.quickNote} {body && c.draft}</summary>
-      <p>{c.draftInfo}</p>
-      <textarea aria-label={c.quickNote} rows={3} maxLength={4000} value={body}
-        readOnly={status !== "idle" && status !== "saved"}
-        onChange={event => { setStatus("idle"); setBody(event.target.value); }} />
-      <button type="button" disabled={!body.trim() || status === "sending"} onClick={() => {
-        pending.current ??= { systemId, id: crypto.randomUUID(), date: formatLocalDayKey(new Date()), language, body: body.trim() };
-        void send();
-      }}>{status === "retry" || status === "account" || status === "waiting" ? c.retry : c.saveNote}</button>
-      {body && status !== "sending" && <button type="button" onClick={() => {
-        if (!window.confirm(c.confirmDiscard)) return;
-        pending.current = null;
-        setBody("");
-        setStatus("idle");
-      }}>{c.discard}</button>}
-      <p role="status">{messages[status]}</p>
+      <summary aria-label={body ? c.quickNote + " " + c.draft : c.quickNote} title={c.quickNote}>
+        <NotebookPen size={19} aria-hidden="true" />
+        <span>{c.quickNote}</span>
+        {body && <i aria-hidden="true" />}
+      </summary>
+      <div className={styles.editor}>
+        <p>{c.draftInfo}</p>
+        <textarea
+          aria-label={c.quickNote}
+          rows={3}
+          maxLength={4000}
+          value={body}
+          readOnly={status !== "idle" && status !== "saved"}
+          onChange={(event) => {
+            setStatus("idle");
+            setBody(event.target.value);
+          }}
+        />
+        <button
+          type="button"
+          disabled={!body.trim() || status === "sending"}
+          onClick={() => {
+            pending.current ??= {
+              systemId,
+              id: crypto.randomUUID(),
+              date: formatLocalDayKey(new Date()),
+              language,
+              body: body.trim(),
+            };
+            void send();
+          }}
+        >
+          {status === "retry" || status === "account" || status === "waiting" ? c.retry : c.saveNote}
+        </button>
+        {body && status !== "sending" && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!window.confirm(c.confirmDiscard)) return;
+              pending.current = null;
+              setBody("");
+              setStatus("idle");
+            }}
+          >
+            {c.discard}
+          </button>
+        )}
+        <p role="status">{messages[status]}</p>
+      </div>
     </details>
   );
 }

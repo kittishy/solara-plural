@@ -1,4 +1,4 @@
-import { visibleMemberFromShare, type VisibleFriendMember } from '@/lib/friend-visibility';
+import { shareForConfirmedFriend, visibleMemberFromShare, type VisibleFriendMember } from '@/lib/friend-visibility';
 import { indexLatestFronts, visibleFrontMembers } from '@/lib/friend-front';
 import { createId } from '@paralleldrive/cuid2';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
@@ -106,9 +106,15 @@ export async function GET() {
     : [];
 
   const relatedById = new Map(relatedProfiles.map((profile) => [profile.id, profile]));
-  const friendIds = friendships.map((friendship) => (
-    friendship.systemAId === auth.systemId ? friendship.systemBId : friendship.systemAId
-  ));
+  const blockedIds = new Set(blocks.map((block) => (
+    block.blockerSystemId === auth.systemId ? block.blockedSystemId : block.blockerSystemId
+  )));
+  const confirmedPairs = new Map<string,string>();
+  for (const pair of friendships) {
+    const friendId = pair.systemAId===auth.systemId?pair.systemBId:pair.systemAId;
+    if(!blockedIds.has(friendId) && relatedById.get(friendId)?.accountType==='system') confirmedPairs.set(friendId,pair.id);
+  }
+  const friendIds = Array.from(confirmedPairs.keys());
 
   const [incomingShareRows, sharedMemberRows, activeFrontRows] = friendIds.length > 0
     ? await Promise.all([
@@ -156,13 +162,15 @@ export async function GET() {
       ])
     : [[], [], []];
 
-  const shareByMemberId = new Map(incomingShareRows.map((row) => [row.memberId, row]));
+  const shareKey=(owner:string,member:string)=>JSON.stringify([owner,member]);
+  const shareByMemberId = new Map(incomingShareRows.map((row) => [shareKey(row.ownerSystemId,row.memberId), row]));
   const sharedMembersByFriendId = new Map<string, VisibleFriendMember[]>();
 
   for (const member of sharedMemberRows) {
-    const share = shareByMemberId.get(member.id);
-    if (share?.ownerSystemId !== member.systemId) continue;
-    const visibleMember = visibleMemberFromShare(member, share);
+    const friendshipId=confirmedPairs.get(member.systemId);
+    if(!friendshipId) continue;
+    const row=shareByMemberId.get(shareKey(member.systemId,member.id));
+    const visibleMember = visibleMemberFromShare(member, shareForConfirmedFriend(member.id,row,friendshipId));
     if (!visibleMember) continue;
 
     const existing = sharedMembersByFriendId.get(member.systemId) ?? [];
@@ -176,7 +184,7 @@ export async function GET() {
     .map((friendship) => {
       const friendId = friendship.systemAId === auth.systemId ? friendship.systemBId : friendship.systemAId;
       const profile = relatedById.get(friendId);
-      if (!profile) return null;
+      if (!profile || blockedIds.has(friendId)) return null;
 
       return {
         friendshipId: friendship.id,
@@ -212,7 +220,7 @@ export async function GET() {
   const incoming = incomingRequests
     .map((request) => {
       const from = relatedById.get(request.senderSystemId);
-      if (!from) return null;
+      if (!from || blockedIds.has(from.id)) return null;
 
       return {
         requestId: request.id,
@@ -230,7 +238,7 @@ export async function GET() {
   const outgoing = outgoingRequests
     .map((request) => {
       const to = relatedById.get(request.receiverSystemId);
-      if (!to) return null;
+      if (!to || blockedIds.has(to.id)) return null;
 
       return {
         requestId: request.id,
@@ -310,7 +318,7 @@ export async function GET() {
 // POST /api/friends
 // Body: { email: string, message?: string }
 export async function POST(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireAuth(request);
   if (auth.error) return auth.error;
 
   // Bounded per system: invites probe account existence by email, so the
