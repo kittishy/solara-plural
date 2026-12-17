@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useBackHandler } from "@/components/navigation/useBackHandler";
 
 interface BottomSheetProps {
   open: boolean;
@@ -28,6 +29,8 @@ export function BottomSheet({
   useEffect(() => {
     if (open) haptic("medium");
   }, [open]);
+
+  useBackHandler(open, onClose);
 
   return (
     <Dialog.Root open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>

@@ -3,11 +3,14 @@
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { todayCopy } from "./today-i18n";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, EyeOff } from "lucide-react";
 import useSWR, { SWRConfig } from "swr";
 import { TabPage } from "@/components/layout/TabPage";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
+import { previousAppPath } from "@/components/navigation/browser-history";
+import { useBackHandler } from "@/components/navigation/useBackHandler";
+import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
 import { swrKeys } from "@/lib/swr";
 import { useHidePreviews } from "@/lib/use-hide-previews";
 import {
@@ -52,6 +55,12 @@ function Workspace({ systemId }: { systemId: string }) {
   ];
   const [selected, select] = useState(0);
   const mask = useRef<HTMLDialogElement>(null);
+  const router = useLocalizedRouter();
+  const [needsBackFallback, setNeedsBackFallback] = useState(false);
+  useEffect(() => {
+    setNeedsBackFallback(previousAppPath() === null);
+  }, []);
+  useBackHandler(needsBackFallback, () => router.replace("/"));
   const hide = useHidePreviews();
   const [changed, setChanged] = useState(false);
   const apiFetcher = <T,>(path: string) => readPanel<T>(systemId, path, language);

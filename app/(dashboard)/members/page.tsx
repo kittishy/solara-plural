@@ -4,8 +4,8 @@ import { TabPage } from "@/components/layout/TabPage";
 
 import useSWR, { mutate } from "swr";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { LassoSelect, LoaderCircle, Plus, Search, Minus, Users } from "lucide-react";
-import { useState, useMemo, useCallback } from "react";
+import { LoaderCircle, Plus, Search, Minus, Users } from "lucide-react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { LargeTitle } from "@/components/layout/NavBar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,9 +25,9 @@ import { commitFrontMutationToCache } from "@/lib/front-mutation-cache";
 import { cn } from "@/lib/utils";
 import { useAccountType, useDashboardSystemId } from "@/components/providers/AccountTypeProvider";
 import { MemberSelection } from "@/components/members/MemberSelection";
-import { selectionCopy } from "@/components/members/selection-copy";
 import { filterMembers, selectedVisible, toggleVisible } from "@/components/members/selection";
 import { useListPosition } from "@/components/navigation/useListPosition";
+import { useBackHandler } from "@/components/navigation/useBackHandler";
 
 type Member = {
   id: string;
@@ -48,11 +48,25 @@ type FrontEntry = {
 };
 
 export default function MembersPage() {
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
   const systemId = useDashboardSystemId();
   const isSystem = useAccountType() === "system";
   const [checked, setChecked] = useState<Set<string> | null>(null);
   const selecting = isSystem && systemId && checked !== null;
+  useBackHandler(Boolean(selecting), () => setChecked(null));
+  const longPressTimerRef = useRef<number | null>(null);
+  const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickIdRef = useRef<string | null>(null);
+
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pressOriginRef.current = null;
+  }, []);
+
+  useEffect(() => clearLongPress, [clearLongPress]);
   const { showToast } = useToast();
   const {
     selection,
@@ -233,13 +247,6 @@ export default function MembersPage() {
         <LargeTitle className="px-0">{t("members.title")}</LargeTitle>
         {!selecting && (
           <div className="mb-1 flex items-center gap-4">
-            {isSystem && systemId && allMembers.length > 0 && (
-              <button type="button" className="solara-link inline-flex min-h-12 items-center gap-2 text-subheadline font-semibold"
-                disabled={updating} onClick={() => setChecked(new Set())}>
-                <LassoSelect size={18} aria-hidden />
-                {selectionCopy[language].select}
-              </button>
-            )}
             <Button asChild size="icon" className="h-12 w-12">
               <Link href="/members/new" aria-label={t("members.addMember")}>
                 <Plus size={20} />
@@ -379,8 +386,43 @@ export default function MembersPage() {
                 >
                   <Link
                     href={`/members/${member.id}`}
-                    className="flex-1 flex items-center gap-3 pr-3 py-3 active:bg-muted/50 ios-transition min-w-0 solara-row solara-pressable"
+                    className="flex-1 flex items-center gap-3 pr-3 py-3 active:bg-muted/50 ios-transition min-w-0 solara-row solara-pressable select-none"
                     style={{ ["--press-scale" as string]: "0.99" }}
+                    onPointerDown={(event) => {
+                      if (!isSystem || !systemId || updating) return;
+                      if (event.pointerType === "mouse" && event.button !== 0) return;
+                      clearLongPress();
+                      pressOriginRef.current = { x: event.clientX, y: event.clientY };
+                      longPressTimerRef.current = window.setTimeout(() => {
+                        longPressTimerRef.current = null;
+                        pressOriginRef.current = null;
+                        suppressClickIdRef.current = member.id;
+                        selection();
+                        setChecked(new Set([member.id]));
+                      }, 450);
+                    }}
+                    onPointerMove={(event) => {
+                      const origin = pressOriginRef.current;
+                      if (!origin || longPressTimerRef.current === null) return;
+                      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) {
+                        clearLongPress();
+                      }
+                    }}
+                    onPointerUp={clearLongPress}
+                    onPointerCancel={clearLongPress}
+                    onPointerLeave={clearLongPress}
+                    onClick={(event) => {
+                      if (suppressClickIdRef.current === member.id) {
+                        event.preventDefault();
+                        suppressClickIdRef.current = null;
+                      }
+                    }}
+                    onContextMenu={(event) => {
+                      if (!isSystem || !systemId) return;
+                      if (suppressClickIdRef.current === member.id || longPressTimerRef.current !== null) {
+                        event.preventDefault();
+                      }
+                    }}
                   >
                     {identity}
                   </Link>

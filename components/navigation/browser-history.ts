@@ -1,8 +1,14 @@
 import { stripLanguageFromPathname } from "@/lib/i18n";
+import { BACK_GUARD_KEY } from "./back-stack";
+
+type BrowserNavigationEntry = {
+  url: string | null;
+  getState?: () => unknown;
+};
 
 type BrowserNavigation = {
   currentEntry: { index: number; key: string } | null;
-  entries(): { url: string | null }[];
+  entries(): BrowserNavigationEntry[];
 };
 
 const excludedRoutes = new Set(["api", "login", "register", "forgot-password", "reset-password", "maintenance"]);
@@ -75,11 +81,27 @@ export function commitLegacyPush() {
   window.history.replaceState({ ...window.history.state, [LEGACY_PREVIOUS]: push.from }, "");
 }
 
+function findPreviousNavigationUrl(navigation: BrowserNavigation): string | null {
+  const index = navigation.currentEntry?.index ?? 0;
+  if (index <= 0) return null;
+
+  const entries = navigation.entries();
+  const currentUrl = entries[index]?.url;
+  for (let i = index - 1; i >= 0; i--) {
+    const entry = entries[i];
+    const state = entry?.getState?.() as Record<string, unknown> | undefined;
+    if (state && typeof state[BACK_GUARD_KEY] === "string") continue;
+    // Skip synthetic guard pushes on the exact same URL if getState is unavailable.
+    if (entry?.url && entry.url === currentUrl) continue;
+    return entry?.url ?? null;
+  }
+  return null;
+}
+
 export function previousAppPath(): string | null {
   const navigation = browserNavigation();
-  const index = navigation?.currentEntry?.index ?? 0;
   const previousUrl = navigation
-    ? index > 0 ? navigation.entries()[index - 1]?.url : null
+    ? findPreviousNavigationUrl(navigation)
     : restoreLegacyPrevious();
   if (typeof previousUrl !== "string" || !previousUrl) return null;
 

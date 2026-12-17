@@ -18,6 +18,7 @@ import {
 import styles from "./Care.module.css";
 
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useBackHandler } from "@/components/navigation/useBackHandler";
 import { careMessages, sensoryLabel, type CareMessage } from "./CareCopy";
 
 export default function Care({ items, create, update, remove }: PanelProps) {
@@ -37,6 +38,7 @@ export default function Care({ items, create, update, remove }: PanelProps) {
   const [savedKind, setSavedKind] = React.useState<CareKind | null>(null);
   const [confirmId, setConfirmId] = React.useState<string | null>(null);
   const [openPhrase, setOpenPhrase] = React.useState<string | null>(null);
+  useBackHandler(openPhrase !== null, () => setOpenPhrase(null));
   const phraseDialog = React.useRef<HTMLDialogElement>(null);
 
   const grouped = groupByCareKind(items);

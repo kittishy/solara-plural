@@ -1,5 +1,6 @@
 "use client";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useBackHandler } from "@/components/navigation/useBackHandler";
 import { displayTitle } from "./today-i18n";
 import { panelCopy } from "./WorldsCopy";
 
@@ -235,6 +236,9 @@ export function Editor({
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [error, setError] = useState("");
+  useBackHandler(true, () => {
+    if (!records.pending) records.close();
+  });
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();

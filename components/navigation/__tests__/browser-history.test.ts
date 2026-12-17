@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitLegacyPush, legacyListEntryKey, previousAppPath, rememberLegacyPush, watchLegacyTraversal,
 } from "../browser-history";
+import { BACK_GUARD_KEY, pushBackHandler, resetBackStackForTests } from "../back-stack";
 
 const origin = "https://solara.test";
 
@@ -15,7 +16,10 @@ function historyFrom(...entries: (string | null)[]) {
   });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  resetBackStackForTests();
+  vi.unstubAllGlobals();
+});
 
 describe("previous app screen", () => {
   it("finds the immediately preceding internal screen, including localized lists", () => {
@@ -76,5 +80,69 @@ describe("previous app screen", () => {
     } finally {
       stop?.();
     }
+  });
+
+  it("skips synthetic back-guard entries when computing previousAppPath", () => {
+    vi.stubGlobal("window", {
+      location: { origin },
+      navigation: {
+        currentEntry: { index: 2 },
+        entries: () => [
+          { url: `${origin}/pt-BR/members`, getState: () => ({}) },
+          { url: `${origin}/pt-BR/members/item`, getState: () => ({ [BACK_GUARD_KEY]: "solara-back-1" }) },
+          { url: `${origin}/pt-BR/members/item`, getState: () => ({}) },
+        ],
+      },
+    });
+    expect(previousAppPath()).toBe("/members");
+  });
+});
+
+describe("mobile back stack", () => {
+  it("closes nested overlays in LIFO order on popstate and cleans up on manual close", () => {
+    const events = new EventTarget();
+    const states: Record<string, unknown>[] = [{ existing: true }];
+    const back = vi.fn(() => {
+      states.pop();
+      events.dispatchEvent(new Event("popstate"));
+    });
+
+    vi.stubGlobal("window", {
+      location: { origin },
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+      history: {
+        get state() {
+          return states[states.length - 1];
+        },
+        pushState(next: Record<string, unknown>) {
+          states.push(next);
+        },
+        back,
+      },
+    });
+
+    const onCloseSelection = vi.fn();
+    const onCloseSheet = vi.fn();
+    const cleanupSelection = pushBackHandler(onCloseSelection);
+    const cleanupSheet = pushBackHandler(onCloseSheet);
+    expect(states.length).toBe(3);
+
+    // Device Back closes top-most sheet first without calling history.back() again.
+    states.pop();
+    events.dispatchEvent(new Event("popstate"));
+    expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    expect(onCloseSelection).not.toHaveBeenCalled();
+    expect(back).not.toHaveBeenCalled();
+
+    // Cleanup of already-popped sheet is a no-op on history.
+    cleanupSheet();
+    expect(back).not.toHaveBeenCalled();
+
+    // Manual Cancel of selection pops its synthetic guard cleanly without triggering onCloseSelection.
+    cleanupSelection();
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(onCloseSelection).not.toHaveBeenCalled();
+    expect(states).toEqual([{ existing: true }]);
   });
 });

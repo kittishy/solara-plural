@@ -1,8 +1,7 @@
 import type { Language } from "@/lib/i18n";
 
 const pt = {
-  select: "Selecionar",
-  visible: "Marcar visíveis",
+  visible: "Selecionar todos",
   clear: "Desmarcar todos",
   count: (n: number) => n === 1 ? "1 membro selecionado" : `${n} membros selecionados`,
   hint: "A busca desmarca quem sair dos resultados.",
@@ -16,8 +15,7 @@ const pt = {
 export const selectionCopy: Record<Language, typeof pt> = {
   "pt-BR": pt,
   en: {
-    select: "Select",
-    visible: "Select visible",
+    visible: "Select all",
     clear: "Deselect all",
     count: n => n === 1 ? "1 member selected" : `${n} members selected`,
     hint: "Searching deselects members outside the results.",
@@ -28,8 +26,7 @@ export const selectionCopy: Record<Language, typeof pt> = {
     error: "Couldn’t confirm deletion. Check the list before trying again.",
   },
   es: {
-    select: "Seleccionar",
-    visible: "Marcar visibles",
+    visible: "Seleccionar todos",
     clear: "Desmarcar todos",
     count: n => n === 1 ? "1 miembro seleccionado" : `${n} miembros seleccionados`,
     hint: "La búsqueda desmarca a quienes salen de los resultados.",
