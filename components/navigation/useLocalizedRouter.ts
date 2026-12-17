@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { localizeNavigationHref } from "./localized-href";
 import { previousAppPath, rememberLegacyPush } from "./browser-history";
+import { skipBackCleanupForNavigation } from "./back-stack";
 
 export function useLocalizedRouter() {
   const router = useRouter();
@@ -12,6 +13,7 @@ export function useLocalizedRouter() {
 
   const push = useCallback(
     (href: string, options?: Parameters<typeof router.push>[1]) => {
+      skipBackCleanupForNavigation();
       const localizedHref = localizeNavigationHref(href, language);
       rememberLegacyPush(localizedHref);
       return router.push(localizedHref, options);
@@ -19,8 +21,10 @@ export function useLocalizedRouter() {
     [language, router]
   );
   const replace = useCallback(
-    (href: string, options?: Parameters<typeof router.replace>[1]) =>
-      router.replace(localizeNavigationHref(href, language), options),
+    (href: string, options?: Parameters<typeof router.replace>[1]) => {
+      skipBackCleanupForNavigation();
+      return router.replace(localizeNavigationHref(href, language), options);
+    },
     [language, router]
   );
   const prefetch = useCallback(

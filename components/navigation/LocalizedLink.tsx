@@ -5,6 +5,7 @@ import type { ComponentProps } from "react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { localizeNavigationHref } from "./localized-href";
 import { rememberLegacyPush } from "./browser-history";
+import { skipBackCleanupForNavigation } from "./back-stack";
 
 export { localizeNavigationHref } from "./localized-href";
 
@@ -21,6 +22,7 @@ export function LocalizedLink({ href, onNavigate, replace, ...props }: Localized
       href={localizedHref}
       replace={replace}
       onNavigate={onNavigate ?? (() => {
+        skipBackCleanupForNavigation();
         if (!replace) rememberLegacyPush(localizedHref);
       })}
     />

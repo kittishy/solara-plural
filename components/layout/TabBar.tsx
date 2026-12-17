@@ -3,6 +3,7 @@
 import { startTransition, useId, useOptimistic, useState } from "react";
 import { useLocalizedRouter } from "@/components/navigation/useLocalizedRouter";
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
+import { skipBackCleanupForNavigation } from "@/components/navigation/back-stack";
 import { usePathname } from "next/navigation";
 import {
   Home,
@@ -76,13 +77,14 @@ export function TabBar() {
   // Paint the selection immediately. React reconciles it with the actual
   // route when navigation completes, fails or is superseded.
   function navigate(href: string, index: number) {
-    setSheetOpen(false);
-    // Only reselect the exact page. From a profile the tab still opens its list.
     if (pathname === href && target === index) {
+      setSheetOpen(false);
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       window.scrollTo({ top: 0, behavior: reduced ? "instant" : "smooth" });
       return;
     }
+    skipBackCleanupForNavigation();
+    setSheetOpen(false);
     startTransition(() => {
       selectTab(index);
       router.push(href);

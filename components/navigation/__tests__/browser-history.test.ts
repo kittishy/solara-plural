@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitLegacyPush, legacyListEntryKey, previousAppPath, rememberLegacyPush, watchLegacyTraversal,
 } from "../browser-history";
-import { BACK_GUARD_KEY, pushBackHandler, resetBackStackForTests } from "../back-stack";
+import { BACK_GUARD_KEY, pushBackHandler, resetBackStackForTests, skipBackCleanupForNavigation } from "../back-stack";
 
 const origin = "https://solara.test";
 
@@ -144,5 +144,32 @@ describe("mobile back stack", () => {
     expect(back).toHaveBeenCalledTimes(1);
     expect(onCloseSelection).not.toHaveBeenCalled();
     expect(states).toEqual([{ existing: true }]);
+  });
+
+  it("skips history.back() cleanup when closing an overlay due to in-app navigation", () => {
+    const events = new EventTarget();
+    const states: Record<string, unknown>[] = [{ existing: true }];
+    const back = vi.fn();
+
+    vi.stubGlobal("window", {
+      location: { origin },
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+      history: {
+        get state() {
+          return states[states.length - 1];
+        },
+        pushState(next: Record<string, unknown>) {
+          states.push(next);
+        },
+        back,
+      },
+    });
+
+    const cleanupMore = pushBackHandler(vi.fn());
+    skipBackCleanupForNavigation();
+    cleanupMore();
+
+    expect(back).not.toHaveBeenCalled();
   });
 });

@@ -8,6 +8,7 @@ import { LocalizedLink } from "./LocalizedLink";
 import { previousAppPath } from "./browser-history";
 import { useLocalizedRouter } from "./useLocalizedRouter";
 import { useBackHandler } from "./useBackHandler";
+import { skipBackCleanupForNavigation } from "./back-stack";
 
 type BackLinkProps = Omit<ComponentProps<typeof LocalizedLink>, "children" | "replace" | "onNavigate"> & {
   label?: string;
@@ -32,6 +33,7 @@ export function BackLink({ label, className, ...props }: BackLinkProps) {
       replace
       className={cn("inline-flex items-center gap-1 min-h-11 min-w-11 text-ios-blue ios-press -ml-1 pr-2", className)}
       onNavigate={(event) => {
+        skipBackCleanupForNavigation();
         if (needsFallback || previousAppPath() === null) return;
         event.preventDefault();
         window.history.back();

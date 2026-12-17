@@ -4,6 +4,7 @@ type BackEntry = {
   id: string;
   onBack: () => void;
   consumed: boolean;
+  skipHistoryBack: boolean;
 };
 
 let nextId = 1;
@@ -54,6 +55,7 @@ export function pushBackHandler(onBack: () => void): () => void {
     id: `solara-back-${nextId++}`,
     onBack,
     consumed: false,
+    skipHistoryBack: false,
   };
 
   if (!listening) {
@@ -82,6 +84,7 @@ export function pushBackHandler(onBack: () => void): () => void {
 
     if (
       !entry.consumed &&
+      !entry.skipHistoryBack &&
       typeof window.history?.back === "function" &&
       (window.history.state as Record<string, unknown> | null)?.[BACK_GUARD_KEY] === entry.id
     ) {
@@ -94,6 +97,16 @@ export function pushBackHandler(onBack: () => void): () => void {
       window.history.back();
     }
   };
+}
+
+/**
+ * Marks active back-guard entries so closing an overlay during an in-app
+ * route transition does not call `history.back()` and undo the navigation.
+ */
+export function skipBackCleanupForNavigation() {
+  for (const entry of stack) {
+    entry.skipHistoryBack = true;
+  }
 }
 
 export function resetBackStackForTests() {
