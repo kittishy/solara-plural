@@ -687,7 +687,7 @@ export default function FriendsPage() {
           <div className="flex flex-col gap-2">
             <Button
               variant="destructive"
-              className="w-full"
+              className="w-full bg-[#b42632]"
               disabled={removing}
               onClick={() => {
                 if (removingFriend) void removeFriend(removingFriend.id);
@@ -813,7 +813,7 @@ function SharingSheet({
                     <p className="font-semibold">
                       {m.name} {m.pronouns}
                       {data.frontIds?.includes(m.id) && (
-                        <span className="ml-2 text-ios-green">
+                        <span className="ml-2 font-semibold text-foreground">
                           {t("sharing.front")}
                         </span>
                       )}
