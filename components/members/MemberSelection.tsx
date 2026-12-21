@@ -58,14 +58,14 @@ export function MemberSelection({
   }
 
   return (
-    <div className="sticky top-[var(--safe-top)] z-10 border-b border-border bg-background px-4 py-1">
+    <div className="absolute inset-x-0 bottom-0 border-b border-border bg-background px-4 py-1">
       <div className="flex flex-wrap items-center justify-between gap-x-3 text-subheadline">
         <span role="status" className="font-semibold">{copy.count(selected.length)}</span>
         <button type="button" className="min-h-11 font-semibold" onClick={onCancel} disabled={deleting}>
           {t("common.cancel")}
         </button>
       </div>
-      <p className="text-footnote text-muted-foreground">{copy.hint}</p>
+      <p className="sr-only sm:not-sr-only text-footnote text-muted-foreground">{copy.hint}</p>
       <div className="flex flex-wrap items-center justify-between gap-x-3 text-subheadline font-semibold">
         <button type="button" disabled={deleting || !visibleCount} onClick={onSelectVisible}
           className="min-h-11 solara-link disabled:opacity-50">

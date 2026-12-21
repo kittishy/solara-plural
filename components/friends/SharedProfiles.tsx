@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronRight, Search } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import DynamicAvatarImage from "@/components/ui/DynamicAvatarImage";
 import type { VisibleFriendMember } from "@/lib/friend-visibility";
 import { useShareExpiry } from "@/lib/use-share-expiry";
+import { profileLabels, splitVisibleFront } from "./friend-display";
 import { friendCopy } from "./copy";
 
 function MemberDetail({ member }: { member: VisibleFriendMember }) {
@@ -24,7 +25,7 @@ function MemberDetail({ member }: { member: VisibleFriendMember }) {
       id={"member-" + member.id}
       className="group scroll-mt-20 [overflow-wrap:anywhere]"
     >
-      <summary className="flex min-h-16 cursor-pointer list-none items-center gap-3 py-2.5 [&::-webkit-details-marker]:hidden">
+      <summary className="solara-row flex min-h-16 cursor-pointer list-none items-center gap-3 rounded-ios-md py-2.5 [&::-webkit-details-marker]:hidden">
         <span
           aria-hidden
           className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary text-lg font-semibold"
@@ -41,18 +42,21 @@ function MemberDetail({ member }: { member: VisibleFriendMember }) {
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-body font-semibold">{member.name}</span>
+          <span className="block text-body font-semibold">
+            <span className="sr-only">{profileLabels[language].view} · </span>
+            {member.name}
+          </span>
           {member.pronouns && (
-            <span className="block text-footnote text-muted-foreground">
+            <span className="block text-footnote text-muted-foreground group-open:hidden">
               <span className="sr-only">{text("pronouns")} </span>
               {member.pronouns}
             </span>
           )}
         </span>
-        <ChevronDown
+        <ChevronRight
           aria-hidden
-          size={18}
-          className="shrink-0 text-muted-foreground group-open:rotate-180"
+          size={20}
+          className="solara-link mr-3 shrink-0 group-open:rotate-90"
         />
       </summary>
       <div className="grid gap-3 pb-5 pt-1 text-subheadline sm:pl-14">
@@ -69,18 +73,17 @@ function MemberDetail({ member }: { member: VisibleFriendMember }) {
             {member.description}
           </p>
         )}
-        {member.pronouns &&
-          !member.description &&
-          !member.avatarUrl &&
-          !color &&
-          !member.role &&
-          !member.tags.length && (
-            <p>
-              {text("pronouns")} · {member.pronouns}
-            </p>
-          )}
-        {(member.role || color || member.tags.length > 0) && (
+        {(member.pronouns ||
+          member.role ||
+          color ||
+          member.tags.length > 0) && (
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2">
+            {member.pronouns && (
+              <>
+                <dt className="text-muted-foreground">{text("pronouns")}</dt>
+                <dd>{member.pronouns}</dd>
+              </>
+            )}
             {member.role && (
               <>
                 <dt className="text-muted-foreground">{text("role")}</dt>
@@ -138,7 +141,13 @@ export function SharedProfiles({
   useEffect(() => {
     const reveal = () => {
       if (!location.hash.startsWith("#member-")) return;
-      const target = document.getElementById(location.hash.slice(1));
+      let id: string;
+      try {
+        id = decodeURIComponent(location.hash.slice(1));
+      } catch {
+        return;
+      }
+      const target = document.getElementById(id);
       if (!(target instanceof HTMLDetailsElement)) return;
       target.open = true;
       target.querySelector("summary")?.focus({ preventScroll: true });
@@ -152,11 +161,11 @@ export function SharedProfiles({
     return (
       <p className="text-subheadline text-muted-foreground">{text("empty")}</p>
     );
-  const front = new Set(frontIds);
   const filter = query.trim().toLocaleLowerCase(language);
   const matches = active.filter((m) =>
     m.name.toLocaleLowerCase(language).includes(filter),
   );
+  const { front, other } = splitVisibleFront(matches, frontIds);
   function group(label: string, items: VisibleFriendMember[]) {
     if (!items.length) return null;
     return (
@@ -187,14 +196,8 @@ export function SharedProfiles({
           />
         </label>
       )}
-      {group(
-        t("front.currentlyFronting"),
-        matches.filter((m) => front.has(m.id)),
-      )}
-      {group(
-        t("systems.sharedMembers"),
-        matches.filter((m) => !front.has(m.id)),
-      )}
+      {group(t("front.currentlyFronting"), front)}
+      {group(t("systems.sharedMembers"), other)}
       {!matches.length && <p role="status">{text("noMatch")}</p>}
       <p className="text-footnote text-muted-foreground">{text("shared")}</p>
     </div>

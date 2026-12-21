@@ -73,6 +73,9 @@ export const systemFriendships = pgTable('system_friendships', {
   id:        text('id').primaryKey(),
   systemAId: text('system_a_id').notNull().references(() => systems.id, { onDelete: 'cascade' }),
   systemBId: text('system_b_id').notNull().references(() => systems.id, { onDelete: 'cascade' }),
+  // Each side controls its own outgoing profile defaults for this friendship.
+  defaultShareA: text('default_share_a'),
+  defaultShareB: text('default_share_b'),
   createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
 }, (t) => ({
   systemAIdx: index('idx_friendships_system_a_id').on(t.systemAId),

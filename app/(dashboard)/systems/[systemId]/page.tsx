@@ -62,7 +62,7 @@ export default function ExternalSystemPage({
   if (error || (!isLoading && owner && data?.viewerId !== owner)) {
     return (
       <TabPage className="px-4 pt-20">
-        <BackLink href="/friends" />
+        <BackLink href="/friends" className="solara-link min-h-12" />
         <ErrorState onRetry={() => mutate()} retrying={isValidating} />
       </TabPage>
     );
@@ -84,6 +84,7 @@ export default function ExternalSystemPage({
   if (!data || data.id !== systemId) {
     return (
       <TabPage className="px-4 pt-20 text-center">
+        <BackLink href="/friends" className="solara-link min-h-12" />
         <p className="text-muted-foreground">{t("systems.notFound")}</p>
       </TabPage>
     );
@@ -91,14 +92,10 @@ export default function ExternalSystemPage({
 
   return (
     <TabPage className="mx-auto w-full max-w-2xl px-4 pb-8 pt-[var(--safe-top)] sm:px-6">
-      <BackLink
-        href="/friends"
-        label={t("friends.title")}
-        className="min-h-12"
-      />
-      <header className="flex items-center gap-4 py-6 [overflow-wrap:anywhere]">
+      <BackLink href="/friends" className="solara-link min-h-12" />
+      <header className="mb-6 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 pt-3 [overflow-wrap:anywhere]">
         <div
-          className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary text-4xl"
+          className="flex size-16 sm:size-20 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary text-4xl"
           aria-hidden
         >
           {data.avatarMode === "url" && data.avatarUrl ? (
@@ -111,14 +108,12 @@ export default function ExternalSystemPage({
             data.avatarEmoji || Array.from(data.name)[0]
           )}
         </div>
-        <div className="min-w-0">
-          <h1 className="text-title-1 font-bold">{data.name}</h1>
-          {data.description && (
-            <p className="mt-1 max-w-prose whitespace-pre-wrap text-subheadline text-muted-foreground">
-              {data.description}
-            </p>
-          )}
-        </div>
+        <h1 className="text-title-1 font-bold">{data.name}</h1>
+        {data.description && (
+          <p className="col-span-full max-w-prose whitespace-pre-wrap text-body">
+            {data.description}
+          </p>
+        )}
       </header>
       {data.accountType === "system" && (
         <SharedProfiles

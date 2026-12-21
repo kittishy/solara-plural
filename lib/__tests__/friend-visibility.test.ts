@@ -7,6 +7,9 @@ import {
   parseShareDurationHours,
   parseShareExpiresAt,
   resolveShare,
+  defaultShareForOwner,
+  resolveFriendDefault,
+  serializeFriendDefault,
   shareForConfirmedFriend,
   serializeShareFieldVisibility,
   shareExpiryFromHours,
@@ -312,14 +315,14 @@ describe('default sharing for confirmed friends', () => {
   const confirmedPair = 'accepted-friendship';
 
   it('does not infer permission from a missing friendship', () => {
-    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, ''))).toBe(false);
-    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, ' '))).toBe(false);
+    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, '', null))).toBe(false);
+    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, ' ', null))).toBe(false);
     expect(isShareActive(undefined)).toBe(false);
   });
 
   it('defaults a missing grant to full for any confirmed friendship, excluding notes and archived members', () => {
     const record = { ...member, notes: 'private' };
-    const grant = shareForConfirmedFriend(member.id, undefined, confirmedPair);
+    const grant = shareForConfirmedFriend(member.id, undefined, confirmedPair, null);
     expect(visibleMemberFromShare(record, grant)).toMatchObject({
       visibility: 'full',
       role: member.role,
@@ -339,8 +342,50 @@ describe('default sharing for confirmed friends', () => {
       share({ fieldVisibility: serializeShareFieldVisibility(friendSharePresets.full.fieldVisibility, NOW) }),
       share({ memberId: 'other' }),
     ]) {
-      expect(isShareActive(shareForConfirmedFriend(member.id, row, confirmedPair), NOW)).toBe(false);
+      expect(isShareActive(shareForConfirmedFriend(member.id, row, confirmedPair, null), NOW)).toBe(false);
     }
-    expect(shareForConfirmedFriend(member.id, share(), confirmedPair)).toEqual(share());
+    expect(shareForConfirmedFriend(member.id, share(), confirmedPair, null)).toEqual(share());
+  });
+});
+
+
+describe('directional defaults', () => {
+  it('separates both directions and rejects unrelated owners', () => {
+    const pair = {
+      systemAId: 'a', systemBId: 'b',
+      defaultShareA: serializeFriendDefault('hidden', friendSharePresets.private.fieldVisibility),
+      defaultShareB: null,
+    };
+    expect(resolveFriendDefault(defaultShareForOwner(pair, 'a')).effectiveVisibility).toBe('hidden');
+    expect(resolveFriendDefault(defaultShareForOwner(pair, 'b')).effectiveVisibility).toBe('full');
+    expect(resolveFriendDefault(defaultShareForOwner(pair, 'other')).effectiveVisibility).toBe('hidden');
+  });
+
+  it('uses one allowlist for current, future and imported members, except for explicit choices', () => {
+    const preset = serializeFriendDefault('profile', friendSharePresets.essential.fieldVisibility);
+    for (const id of ['existing', 'new', 'imported']) {
+      const row = shareForConfirmedFriend(id, undefined, 'pair', preset);
+      expect(visibleMemberFromShare({ ...member, id }, row, NOW)).toMatchObject({
+        pronouns: member.pronouns, description: null, role: null, tags: [],
+      });
+    }
+    const hidden = serializeFriendDefault('hidden', friendSharePresets.private.fieldVisibility);
+    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, 'pair', hidden))).toBe(false);
+    expect(isShareActive(shareForConfirmedFriend(member.id, share(), 'pair', hidden))).toBe(true);
+    for (const row of [
+      share({ visibility: 'hidden' }),
+      share({ fieldVisibility: 'malformed' }),
+      share({ fieldVisibility: serializeShareFieldVisibility(friendSharePresets.full.fieldVisibility, NOW) }),
+    ]) {
+      expect(isShareActive(shareForConfirmedFriend(member.id, row, 'pair', preset), NOW)).toBe(false);
+    }
+  });
+
+  it.each(['', '{bad', '[]', 'null', '{}', '{"visibility":"full","fieldVisibility":null}',
+    '{"visibility":"profile","fieldVisibility":{"role":true}}',
+    '{"visibility":"full","fieldVisibility":{"pronouns":"yes"}}',
+  ])('fails closed on malformed defaults %s', (input) => {
+    expect(resolveFriendDefault(input).effectiveVisibility).toBe('hidden');
+    expect(isShareActive(shareForConfirmedFriend(member.id, undefined, 'pair', input))).toBe(false);
   });
 });

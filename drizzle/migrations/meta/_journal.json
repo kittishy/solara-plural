@@ -50,6 +50,13 @@
       "when": 1797431254680,
       "tag": "0006_continuity_records",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797875048768,
+      "tag": "0007_friend_share_defaults",
+      "breakpoints": true
     }
   ]
 }

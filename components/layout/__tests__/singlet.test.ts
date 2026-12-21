@@ -65,6 +65,9 @@ describe.each(SUPPORTED_LANGUAGES)("singlet in %s", (language) => {
     expect(Array.from(state.calls)).toEqual([swrKeys.friends]);
     expect(home).toContain("/systems/friend");
     expect(home).toContain("/friends?tab=received");
+    expect(home).toContain("/friends?invite=1");
+    expect(home).toContain('href="/' + language + '/friends"');
+    expect(home).toContain(copy.common.seeAll + " · " + copy.nav.friends);
     expect(home).toContain("Lua");
     expect(home).toContain("Lia");
     expect(home).toContain(copy.home.nowFronting);

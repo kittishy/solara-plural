@@ -39,6 +39,16 @@ try {
     await sql`select pinned_note_id from public.systems limit 0`;
     await sql`select id, system_id, member_id, kind, title, body, date, extra, created_at, updated_at
               from public.continuity_records limit 0`;
+    await sql`select default_share_a, default_share_b from public.system_friendships limit 0`;
+    const [defaults] = await sql`
+      select count(*) = 2 as ready
+      from pg_attribute
+      where attrelid = 'public.system_friendships'::regclass
+        and attname in ('default_share_a', 'default_share_b')
+        and not attisdropped and not attnotnull and atttypid = 'text'::regtype
+        and has_column_privilege(current_user, attrelid, attname, 'UPDATE')
+    `;
+    if (defaults?.ready !== true) throw new Error('Missing or inaccessible friendship defaults');
     const [protection] = await sql`
       select c.relrowsecurity
         and has_table_privilege(current_user, c.oid, 'SELECT')

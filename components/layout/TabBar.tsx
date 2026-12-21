@@ -25,6 +25,7 @@ import { apiFetcher, swrKeys } from "@/lib/swr";
 
 function getCurrentRoute(pathname: string, href: string) {
   if (pathname === href) return "page";
+  if (href === "/friends" && pathname.startsWith("/systems/")) return "location";
   if (href !== "/" && pathname.startsWith(`${href}/`)) return "location";
   return undefined;
 }
@@ -67,9 +68,8 @@ export function TabBar() {
     : null;
 
   const router = useLocalizedRouter();
-  const activePath = pathname.startsWith("/systems/") ? "/friends" : pathname;
-  const onMoreRoute = moreItems.some(({ href }) => getCurrentRoute(activePath, href));
-  const routeIndex = onMoreRoute ? tabs.length : tabs.findIndex(({ href }) => getCurrentRoute(activePath, href));
+  const onMoreRoute = moreItems.some(({ href }) => getCurrentRoute(pathname, href));
+  const routeIndex = onMoreRoute ? tabs.length : tabs.findIndex(({ href }) => getCurrentRoute(pathname, href));
   const [target, selectTab] = useOptimistic(routeIndex);
   const selected = sheetOpen ? tabs.length : target;
   const isMoreActive = selected === tabs.length;
@@ -85,6 +85,12 @@ export function TabBar() {
     }
     skipBackCleanupForNavigation();
     setSheetOpen(false);
+    // The direct tab is already selected on a profile. Reuse the previous
+    // list entry when possible, without navigating back through an open sheet.
+    if (singlet && href === "/friends" && pathname.startsWith("/systems/")) {
+      router.returnTo(href);
+      return;
+    }
     startTransition(() => {
       selectTab(index);
       router.push(href);
@@ -108,7 +114,7 @@ export function TabBar() {
             />
           )}
           {tabs.map(({ href, icon: Icon, label }, index) => {
-            const current = pathname !== activePath && href === activePath ? "location" : getCurrentRoute(pathname, href);
+            const current = getCurrentRoute(pathname, href);
             const announce = href === "/notifications" && unreadDescription;
             return (
               <Link
@@ -168,13 +174,14 @@ export function TabBar() {
         >
           <div className="divide-y divide-border">
             {moreItems.map(({ href, icon: Icon, label }) => {
+              const current = getCurrentRoute(pathname, href);
               const showBadge = href === "/notifications" && unreadCount > 0;
               return (
                 <Link
                   key={href}
                   href={href}
                   prefetch={pathname !== href}
-                  aria-current={getCurrentRoute(pathname, href)}
+                  aria-current={current}
                   aria-describedby={showBadge ? notificationBadgeId : undefined}
                   onNavigate={(event) => {
                     event.preventDefault();
@@ -190,7 +197,7 @@ export function TabBar() {
                       <UnreadBadge count={unreadCount} />
                     )}
                   </div>
-                  <span className="text-body font-semibold text-foreground [overflow-wrap:anywhere]">
+                  <span className={cn("text-body [overflow-wrap:anywhere]", current ? "solara-link font-bold" : "font-semibold text-foreground")}>
                     {label}
                   </span>
                   {showBadge && <span hidden id={notificationBadgeId}>{unreadDescription}</span>}

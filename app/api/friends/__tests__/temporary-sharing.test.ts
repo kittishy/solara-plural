@@ -21,6 +21,12 @@ const fixture = vi.hoisted(() => ({
   hasShare: true,
   archived: false,
   friendshipId: 'legacy-pair',
+  defaultA: null as string | null,
+  defaultB: null as string | null,
+  lock: vi.fn(),
+  writeDefault: vi.fn(),
+  friendMissing: false,
+  memberMissing: false,
   remove: vi.fn(),
   upsert: vi.fn(),
 }));
@@ -48,11 +54,18 @@ vi.mock('@/lib/db', () => {
     pronouns: 'ela',
     tags: '[]',
   };
+  const pair = () => ({
+    id: fixture.friendshipId,
+    systemAId: 'owner',
+    systemBId: 'friend',
+    defaultShareA: fixture.defaultA,
+    defaultShareB: fixture.defaultB,
+  });
   const db = {
     query: {
       systemFriendships: {
-        findFirst: async () => ({ id: fixture.friendshipId }),
-        findMany: async () => [{ id: fixture.friendshipId, systemAId: 'owner', systemBId: 'friend' }],
+        findFirst: async () => fixture.friendMissing ? undefined : pair(),
+        findMany: async () => fixture.friendMissing ? [] : [pair()],
       },
       systemBlocks: {
         findFirst: async () => (fixture.blocked ? {} : null),
@@ -62,10 +75,21 @@ vi.mock('@/lib/db', () => {
       systems: { findFirst: async () => owner, findMany: async () => [owner] },
       systemFriendRequests: { findMany: async () => [] },
       systemFriendMemberShares: { findMany: async () => (fixture.hasShare ? [fixture.share] : []) },
-      members: { findMany: async () => [member], findFirst: async () => member },
+      members: { findMany: async () => [member], findFirst: async () => fixture.memberMissing ? undefined : member },
       frontEntries: { findFirst: async () => entry, findMany: async () => [entry] },
     },
     transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+    select: () => ({
+      from: () => ({ where: () => ({
+        for: async (mode: string) => {
+          fixture.lock(mode);
+          return fixture.friendMissing ? [] : [pair()];
+        },
+      }) }),
+    }),
+    update: () => ({
+      set: (fields: unknown) => ({ where: () => fixture.writeDefault(fields) }),
+    }),
     delete: () => ({ where: fixture.remove }),
     insert: () => ({
       values: (value: unknown) => {
@@ -91,7 +115,89 @@ describe('temporary member sharing', () => {
     fixture.archived = false;
     fixture.hasShare = true;
     fixture.friendshipId = 'legacy-pair';
+    fixture.defaultA = null;
+    fixture.defaultB = null;
+    fixture.friendMissing = false;
+    fixture.memberMissing = false;
     fixture.share.visibility = 'profile';
+  });
+  it('reports a permanent full default and marks only missing rows as inherited', async () => {
+    fixture.user = 'owner';
+    fixture.hasShare = false;
+    const view = (await (await sharing(req(), params('friend')))!.json()).data;
+    expect(view.defaultShare).toMatchObject({ visibility: 'full', fieldVisibility: { notes: false, role: true } });
+    expect(view.members[0]).toMatchObject({ visibility: 'full', inherited: true });
+    expect(view.frontIds).toEqual(['m']);
+  });
+  it.each(['private', 'essential', 'profile', 'full'])('saves %s as a permanent directional default without touching exceptions', async preset => {
+    fixture.user = 'owner';
+    const response = await PUT(req({ scope: 'default', preset }), params('friend'));
+    expect(response.status).toBe(200);
+    expect(fixture.lock).toHaveBeenCalledWith('update');
+    expect(fixture.writeDefault).toHaveBeenCalledExactlyOnceWith({ defaultShareA: expect.any(String) });
+    fixture.defaultA = fixture.writeDefault.mock.calls[0][0].defaultShareA;
+    const view = (await (await sharing(req(), params('friend')))!.json()).data;
+    const expected = preset === 'private' ? 'hidden' : preset === 'essential' ? 'profile' : preset;
+    expect(view.defaultShare.visibility).toBe(expected);
+    expect(view.defaultShare.fieldVisibility.description).toBe(preset === 'profile' || preset === 'full');
+    expect(view.members[0]).toMatchObject({ inherited: false, visibility: 'hidden' });
+    expect(view.preview).toEqual([]);
+    expect(view.frontIds).toEqual([]);
+    expect(fixture.remove).not.toHaveBeenCalled();
+    expect(fixture.save).not.toHaveBeenCalled();
+  });
+  it('saves custom fields for the opposite direction and previews them on inherited members', async () => {
+    const response = await PUT(req({ scope: 'default', visibility: 'profile', fieldVisibility: { pronouns: true }, durationHours: null }), params('owner'));
+    expect(response.status).toBe(200);
+    expect(fixture.writeDefault).toHaveBeenCalledExactlyOnceWith({ defaultShareB: expect.any(String) });
+    fixture.defaultB = fixture.writeDefault.mock.calls[0][0].defaultShareB;
+    fixture.hasShare = false;
+    const view = (await (await sharing(req(), params('owner')))!.json()).data;
+    expect(view.members[0]).toMatchObject({ inherited: true, visibility: 'profile', expiresAt: null });
+    expect(view.preview[0]).toMatchObject({ pronouns: 'ela', description: null });
+    expect(view.defaultShare.fieldVisibility).toMatchObject({ pronouns: true, role: false, notes: false });
+  });
+  it('keeps explicit hidden and expired exceptions until that member is reset', async () => {
+    fixture.user = 'owner';
+    fixture.share.visibility = 'hidden';
+    fixture.share.fieldVisibility = JSON.stringify({ pronouns: false });
+    const view = (await (await sharing(req(), params('friend')))!.json()).data;
+    expect(view.members[0]).toMatchObject({ inherited: false, visibility: 'hidden' });
+    const result = await PUT(req({ memberId: 'm', inherit: true }), params('friend'));
+    expect(result.status).toBe(200);
+    expect((await result.json()).data).toMatchObject({ inherited: true, visibility: 'full' });
+    expect(fixture.remove).toHaveBeenCalledOnce();
+    expect(fixture.writeDefault).not.toHaveBeenCalled();
+    expect(fixture.save).not.toHaveBeenCalled();
+  });
+  it('never lets a reset delete another owner’s exception or access a blocked or absent friendship', async () => {
+    fixture.user = 'owner';
+    fixture.memberMissing = true;
+    expect((await PUT(req({ memberId: 'foreign', inherit: true }), params('friend'))).status).toBe(404);
+    fixture.blocked = true;
+    expect((await PUT(req({ scope: 'default', preset: 'full' }), params('friend'))).status).toBe(403);
+    fixture.blocked = false;
+    fixture.friendMissing = true;
+    expect((await PUT(req({ scope: 'default', preset: 'full' }), params('friend'))).status).toBe(404);
+    expect(fixture.remove).not.toHaveBeenCalled();
+    expect(fixture.writeDefault).not.toHaveBeenCalled();
+  });
+  it('rejects ambiguous defaults and resets, including scopes accidentally sent to the bulk endpoint', async () => {
+    fixture.user = 'owner';
+    for (const body of [
+      { scope: 'default', preset: 'full', durationHours: 24 },
+      { scope: 'default', preset: 'full', memberId: 'm' },
+      { scope: 'default', visibility: 'profile', fieldVisibility: { pronouns: true, tags: 'yes' } },
+      { scope: 'default', visibility: 'profile', fieldVisibility: { pronouns: true, expiresAt: 'soon' } },
+      { scope: 'default', preset: 'unknown' },
+      { scope: 'bad', memberId: 'm', preset: 'full' },
+      { memberId: 'm', inherit: true, preset: 'full' },
+      { memberId: 'm', inherit: false, preset: 'full' },
+    ]) expect((await PUT(req(body), params('friend'))).status).toBe(400);
+    expect((await PATCH(req({ scope: 'default', preset: 'full' }), params('friend'))).status).toBe(400);
+    expect(fixture.remove).not.toHaveBeenCalled();
+    expect(fixture.writeDefault).not.toHaveBeenCalled();
+    expect(fixture.save).not.toHaveBeenCalled();
   });
   it('defaults to the full public profile for new friendships and aligns the list, detail and owner preview', async () => {
     fixture.hasShare = false;
@@ -234,7 +340,7 @@ describe('temporary member sharing', () => {
       req({ memberId: 'm', visibility: 'profile', fieldVisibility: { pronouns: true } }),
       params('friend'),
     );
-    const stored = JSON.parse(fixture.save.mock.calls[0][0].fieldVisibility);
+    const stored = JSON.parse([fixture.save.mock.calls[0][0]].flat()[0].fieldVisibility);
     expect(stored).toMatchObject({
       pronouns: true,
       avatarUrl: false,

@@ -1,4 +1,4 @@
-import { isShareActive, shareForConfirmedFriend } from '@/lib/friend-visibility';
+import { defaultShareForOwner, isShareActive, shareForConfirmedFriend } from '@/lib/friend-visibility';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
@@ -62,7 +62,7 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
   // as the notification row is retained.
   const [friendship, block] = await Promise.all([
     db.query.systemFriendships.findFirst({
-      columns: { id: true },
+      columns: { id: true, systemAId: true, systemBId: true, defaultShareA: true, defaultShareB: true },
       where: or(
         and(eq(systemFriendships.systemAId, ownerSystemId), eq(systemFriendships.systemBId, recipientSystemId)),
         and(eq(systemFriendships.systemAId, recipientSystemId), eq(systemFriendships.systemBId, ownerSystemId)),
@@ -122,10 +122,11 @@ export async function loadLiveFront(recipientSystemId: string, ownerSystemId: st
     }),
   ]);
 
+  const defaultShare = defaultShareForOwner(friendship, ownerSystemId);
   const byMember = new Map(visibleShares.map((share) => [share.memberId, share]));
   const visibleMemberIds = new Set(memberRows
     .map((member) => member.id)
-    .filter((id) => isShareActive(shareForConfirmedFriend(id, byMember.get(id), friendship.id))),
+    .filter((id) => isShareActive(shareForConfirmedFriend(id, byMember.get(id), friendship.id, defaultShare))),
   );
   const nameById = new Map(memberRows.map((member) => [member.id, member.name]));
   return liveFrontFromParts({ ownerName, activeEntryMemberIds: memberIds, visibleMemberIds, nameById });

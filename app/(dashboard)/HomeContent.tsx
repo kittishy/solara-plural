@@ -4,7 +4,7 @@ import { TabPage } from "@/components/layout/TabPage";
 import { useListPosition } from "@/components/navigation/useListPosition";
 
 import { LocalizedLink as Link } from "@/components/navigation/LocalizedLink";
-import { ArrowRight, BookOpen, FileText, Layers, Pencil, UserPlus, X } from "lucide-react";
+import { ArrowRight, BookOpen, FileText, Layers, Pencil, UserPlus, Users, X } from "lucide-react";
 import useSWR, { mutate } from "swr";
 import { useState, useEffect, useMemo } from "react";
 import { FrontNotePreview } from "@/components/front/FrontNotePreview";
@@ -110,7 +110,7 @@ export function HomeContent({
   renderedAt,
 }: Props) {
   const { t, language } = useLanguage();
-  useListPosition("home", true);
+  const { rememberPosition } = useListPosition("home", true);
   const { showToast } = useToast();
   const {
     selection,
@@ -295,7 +295,7 @@ export function HomeContent({
   }
 
   return (
-    <TabPage className="solara-tab-page mx-auto w-full max-w-5xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-6 sm:pt-14 lg:px-10">
+    <TabPage onClickCapture={rememberPosition} className="solara-tab-page mx-auto w-full max-w-5xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-6 sm:pt-14 lg:px-10">
       <header className="mb-7 flex items-center justify-between gap-2 sm:mb-9">
         <LargeTitle className="min-w-0 text-balance px-0 py-0 [overflow-wrap:anywhere]">
           {t("home.greeting", { name: systemName ?? t("home.defaultName") })}
@@ -393,6 +393,7 @@ export function HomeContent({
           <h2 className="pb-1 text-xl font-bold md:min-h-14 md:border-b md:border-border">{t("dashboard.quickActions")}</h2>
           <QuickActionItem icon={BookOpen} label={t("dashboard.continuity")} href="/continuity" />
           <QuickActionItem icon={Layers} label={t("nav.front")} href="/front" />
+          <QuickActionItem icon={Users} label={t("nav.friends")} href="/friends" />
           <QuickActionItem icon={FileText} label={t("nav.notes")} href="/notes" />
           <QuickActionItem icon={UserPlus} label={t("members.addMember")} href="/members/new" />
         </nav>

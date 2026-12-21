@@ -37,10 +37,20 @@ describe.each(SUPPORTED_LANGUAGES)("shared member detail in %s", (language) => {
     expect(html).toContain(translations[language].front.currentlyFronting);
     expect(html.match(/<details/g)).toHaveLength(1);
     expect(html).toContain("she/her");
+    expect(html).toContain('id="member-m"');
+    expect(html).toContain(language === "en" ? "View profile" : "Ver perfil");
     expect(html).toContain("roleText");
     expect(html).toContain("music");
     expect(html).toContain("Desc");
     expect(html).not.toContain("never show me");
+  });
+  it("uses the current front sequence without exposing unrelated profiles", () => {
+    const html = view(
+      [base, { ...base, id: "m2", name: "Zeta" }],
+      ["m2", "m", "hidden"],
+    );
+    expect(html.indexOf("Zeta")).toBeLessThan(html.indexOf("Maya"));
+    expect(html).not.toContain("member-hidden");
   });
   it("removes expired profiles and never fills absent fields from front data", () => {
     const html = view(

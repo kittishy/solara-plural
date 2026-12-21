@@ -214,19 +214,67 @@ export type FriendShareRow = {
   fieldVisibility: string | null;
 };
 
-// Only call with a confirmed, unblocked friendship and an owner in system
-// mode. Neither an incoming request nor an arbitrary member ID proves access.
-// Only absence defaults to full. Explicit rows still pass through the
-// normal allowlist, expiry and corruption checks, including stored 'hidden'.
+type DirectionalShares = {
+  systemAId: string;
+  systemBId: string;
+  defaultShareA: string | null;
+  defaultShareB: string | null;
+};
+
+// Only an actual NULL means no preference. Wrong owners, malformed data
+// and missing projections must never fall back to a wider grant.
+export function defaultShareForOwner(pair: DirectionalShares, ownerSystemId: string): string | null {
+  if (!ownerSystemId || pair.systemAId === pair.systemBId) return '';
+  if (pair.systemAId === ownerSystemId) return pair.defaultShareA;
+  if (pair.systemBId === ownerSystemId) return pair.defaultShareB;
+  return '';
+}
+
+export function serializeFriendDefault(
+  visibility: FriendMemberVisibility,
+  fields: FriendMemberFieldVisibility,
+): string {
+  const fieldVisibility = visibility === 'hidden'
+    ? defaultFieldVisibilityForLevel('hidden')
+    : { ...fields, notes: false };
+  return JSON.stringify({ visibility, fieldVisibility });
+}
+
+function parseFriendDefault(value: string | null): Pick<FriendShareRow, 'visibility' | 'fieldVisibility'> {
+  if (value === null) return { visibility: 'full', fieldVisibility: null };
+  const hidden = { visibility: 'hidden', fieldVisibility: null };
+  try {
+    const raw: unknown = JSON.parse(value);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length !== 2) return hidden;
+    const data = raw as Record<string, unknown>;
+    const visibility = parseFriendMemberVisibility(data.visibility);
+    const fields = data.fieldVisibility;
+    if (!visibility || !fields || typeof fields !== 'object' || Array.isArray(fields)) return hidden;
+    const flags = fields as Record<string, unknown>;
+    if (flags.notes !== false || Object.keys(flags).length !== friendShareFieldKeys.length ||
+        friendShareFieldKeys.some((key) => typeof flags[key] !== 'boolean')) return hidden;
+    return { visibility, fieldVisibility: JSON.stringify(flags) };
+  } catch {
+    return hidden;
+  }
+}
+
+export function resolveFriendDefault(value: string | null): ResolvedShare {
+  return resolveShare(parseFriendDefault(value));
+}
+
+// Only call for an unblocked friendship with a system owner. Explicit rows
+// always take precedence, including hidden, corrupt and expired grants.
 export function shareForConfirmedFriend(
   memberId: string,
   row: FriendShareRow | undefined,
   friendshipId: string,
+  defaultShare: string | null,
 ): FriendShareRow {
   const hidden: FriendShareRow = { memberId, visibility: 'hidden', fieldVisibility: null };
   if (!friendshipId?.trim() || !memberId?.trim()) return hidden;
   if (row !== undefined) return row?.memberId === memberId ? row : hidden;
-  return { memberId, visibility: 'full', fieldVisibility: null };
+  return { memberId, ...parseFriendDefault(defaultShare) };
 }
 
 export type VisibleFriendMember = {

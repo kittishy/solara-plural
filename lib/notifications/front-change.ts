@@ -1,4 +1,4 @@
-import { resolveShare, shareForConfirmedFriend, type FriendShareRow } from '@/lib/friend-visibility';
+import { defaultShareForOwner, resolveShare, shareForConfirmedFriend, type FriendShareRow } from '@/lib/friend-visibility';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import {
@@ -27,7 +27,7 @@ export async function notifyFriendsAboutFrontChange(input: {
 
   const friendshipByFriend = new Map(friendships.map((friendship) => [
     friendship.systemAId === input.systemId ? friendship.systemBId : friendship.systemAId,
-    friendship.id,
+    { id: friendship.id, defaultShare: defaultShareForOwner(friendship, input.systemId) },
   ]));
   const friendIds = Array.from(friendshipByFriend.keys());
 
@@ -87,14 +87,14 @@ export async function notifyFriendsAboutFrontChange(input: {
   }
 
   await Promise.all(friendIds.map(async (friendSystemId) => {
-    const friendshipId = friendshipByFriend.get(friendSystemId);
-    if (!friendshipId || blocked.has(friendSystemId)) return;
+    const pair = friendshipByFriend.get(friendSystemId);
+    if (!pair?.id || blocked.has(friendSystemId)) return;
     const shares = byFriend.get(friendSystemId);
     const visibleMemberIds = new Set<string>();
     let temporaryName = false;
     for (const memberId of input.memberIds) {
       if (!memberNameById.has(memberId)) continue;
-      const grant = resolveShare(shareForConfirmedFriend(memberId, shares?.get(memberId), friendshipId));
+      const grant = resolveShare(shareForConfirmedFriend(memberId, shares?.get(memberId), pair.id, pair.defaultShare));
       if (grant.effectiveVisibility === 'hidden') continue;
       visibleMemberIds.add(memberId);
       if (grant.expiresAt) temporaryName = true;

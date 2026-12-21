@@ -12,7 +12,7 @@ import {
 } from '@/lib/db/schema';
 import { err, ok, requireAuth } from '@/lib/api/helpers';
 import { canonicalFriendPair } from '@/lib/friends';
-import { shareForConfirmedFriend, visibleMemberFromShare } from '@/lib/friend-visibility';
+import { defaultShareForOwner, shareForConfirmedFriend, visibleMemberFromShare } from '@/lib/friend-visibility';
 
 type Params = { params: Promise<{ friendSystemId: string }> };
 
@@ -87,9 +87,10 @@ export async function GET(_request: Request, { params }: Params) {
     }),
   ]);
 
+  const defaultShare = defaultShareForOwner(friendship, friendSystemId);
   const shareByMemberId = new Map(shareRows.map((row) => [row.memberId, row]));
   const sharedMembers = friendMembers.flatMap((member) => {
-    const grant = shareForConfirmedFriend(member.id, shareByMemberId.get(member.id), friendship.id);
+    const grant = shareForConfirmedFriend(member.id, shareByMemberId.get(member.id), friendship.id, defaultShare);
     const visible = visibleMemberFromShare(member, grant);
     return visible ? [visible] : [];
   });

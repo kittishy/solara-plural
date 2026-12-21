@@ -49,6 +49,9 @@ describe.each(SUPPORTED_LANGUAGES)("dashboard in %s", (language) => {
     expect(home).toContain('href="/' + language + '/continuity"');
     expect(home).toContain(copy.front.removeNamedMember.replace("{name}", "Lua"));
     expect(home).toContain(copy.dashboard.quickActions);
+    for (const route of ["/friends", "/front", "/notes", "/members/new"]) {
+      expect(home).toContain('href="/' + language + route + '"');
+    }
   });
 
   it("names the member on removal and retains list navigation without low-contrast controls", () => {

@@ -3,28 +3,28 @@
 import { TabPage } from "@/components/layout/TabPage";
 
 import useSWR, { mutate } from "swr";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FriendRow,
   SystemAvatar,
   type Friend,
   type SystemSummary,
 } from "@/components/friends/FriendRow";
-import { friendCopy, profileFields } from "@/components/friends/copy";
+import { listCopy } from "@/components/friends/list-copy";
+import { friendCopy } from "@/components/friends/copy";
 import {
-  defaultFieldVisibilityForLevel,
-  type FriendMemberFieldVisibility,
-} from "@/lib/friends";
+  SharingEditor,
+  type sharingRequest,
+  type ShareSettings,
+  type SharingMember,
+} from "@/components/friends/SharingEditor";
 import {
   useAccountType,
   useDashboardSystemId,
 } from "@/components/providers/AccountTypeProvider";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { useShareExpiry } from "@/lib/use-share-expiry";
-import type {
-  FriendSharePresetId,
-  VisibleFriendMember,
-} from "@/lib/friend-visibility";
+import type { VisibleFriendMember } from "@/lib/friend-visibility";
 import {
   UserPlus,
   Check,
@@ -40,7 +40,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { BottomSheet } from "@/components/glass/BottomSheet";
 import { apiFetcher, swrKeys } from "@/lib/swr";
 import DynamicAvatarImage from "@/components/ui/DynamicAvatarImage";
@@ -75,11 +74,14 @@ type FriendsPayload = {
   };
 };
 
+type FriendTab = "friends" | "received" | "sent" | "blocked";
+
 export default function FriendsPage() {
   const systemId = useDashboardSystemId();
   const accountType = useAccountType();
   const { t, language } = useLanguage();
   const text = friendCopy(language);
+  const copy = listCopy[language];
   const { showToast } = useToast();
   const { success, selection } = useHaptics();
   const {
@@ -101,9 +103,12 @@ export default function FriendsPage() {
     accountType === "system" && data?.account?.accountType === "system";
   const { rememberPosition } = useListPosition("friends", Boolean(data));
 
-  const [tab, setTab] = useState<"friends" | "received" | "sent" | "blocked">(
-    "friends",
+  const [tab, setTab] = useState<FriendTab>("friends");
+  const filters = useRef<Partial<Record<FriendTab, HTMLButtonElement | null>>>(
+    {},
   );
+  const emailField = useRef<HTMLInputElement>(null);
+  const [unblocking, setUnblocking] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteMessage, setInviteMessage] = useState("");
@@ -123,11 +128,48 @@ export default function FriendsPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("tab") === "received") setTab("received");
+    const selected = params.get("tab");
+    if (
+      selected === "received" ||
+      selected === "sent" ||
+      selected === "blocked"
+    )
+      setTab(selected);
     if (params.get("invite") === "1") setShowInvite(true);
   }, []);
+
+  useEffect(() => {
+    if (!showInvite) return;
+    const frame = requestAnimationFrame(() => emailField.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [showInvite]);
+
+  function openInvite() {
+    setInviteError("");
+    setShowInvite(true);
+  }
+
+  function chooseTab(next: FriendTab) {
+    if (next !== tab) selection();
+    setTab(next);
+    filters.current[next]?.focus();
+  }
+
+  function restoreListFocus() {
+    // The disabled action may have lost focus while the request was in flight.
+    // Respect any navigation that happened before the response arrived.
+    const filter = filters.current[tab];
+    if (
+      document.activeElement === document.body &&
+      filter?.getAttribute("aria-pressed") === "true"
+    ) {
+      filter.focus();
+    }
+  }
+
   async function sendRequest(e: React.FormEvent) {
     e.preventDefault();
+    if (sending) return;
     setInviteError("");
     setSending(true);
     try {
@@ -145,12 +187,23 @@ export default function FriendsPage() {
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setInviteError(t("friends.sendError"));
+        setInviteError(
+          res.status === 409
+            ? copy.duplicate
+            : res.status === 429
+              ? copy.retryLater
+              : t("friends.sendError"),
+        );
         return;
       }
       setInviteEmail("");
       setInviteMessage("");
       setShowInvite(false);
+      const accepted = json.data?.autoAccepted === true;
+      const destination = accepted ? "friends" : "sent";
+      setTab(destination);
+      requestAnimationFrame(() => filters.current[destination]?.focus());
+      showToast(accepted ? copy.connected : copy.sentNotice, "success");
       success();
       void mutate(swrKeys.friends);
     } catch {
@@ -169,9 +222,7 @@ export default function FriendsPage() {
     // the UI should not offer contradictory actions mid-flight either.
     if (respondingId) return;
     setRespondingId(id);
-    // Accepting a friend is a happy commit; declining is a lighter tick.
-    if (action === "accept") success();
-    else selection();
+    if (action !== "accept") selection();
     try {
       const res = await fetch(`/api/friends/requests/${id}`, {
         method: "POST",
@@ -182,15 +233,30 @@ export default function FriendsPage() {
         },
         body: JSON.stringify({ action }),
       });
-      if (!res.ok) showToast(t("common.error"));
+      if (!res.ok) {
+        showToast(t("common.error"), "error");
+      } else {
+        if (action === "accept") success();
+        showToast(
+          action === "accept"
+            ? copy.connected
+            : action === "cancel"
+              ? copy.canceled
+              : copy.declined,
+          "success",
+        );
+        restoreListFocus();
+      }
     } catch {
-      showToast(t("common.error"));
+      showToast(t("common.error"), "error");
     }
     void mutate(swrKeys.friends);
     setRespondingId(null);
   }
 
   async function unblock(blockedId: string) {
+    if (unblocking) return;
+    setUnblocking(true);
     selection();
     try {
       const res = await fetch(`/api/friends/blocks/${blockedId}`, {
@@ -198,9 +264,15 @@ export default function FriendsPage() {
         headers: mutationHeaders(systemId),
         credentials: "same-origin",
       });
-      if (!res.ok) showToast(t("common.error"));
+      if (!res.ok) showToast(t("common.error"), "error");
+      else {
+        showToast(copy.unblocked, "success");
+        restoreListFocus();
+      }
     } catch {
-      showToast(t("common.error"));
+      showToast(t("common.error"), "error");
+    } finally {
+      setUnblocking(false);
     }
     void mutate(swrKeys.friends);
   }
@@ -223,6 +295,7 @@ export default function FriendsPage() {
         // A firmer tick to confirm a connection was undone.
         selection();
         setRemovingFriend(null);
+        requestAnimationFrame(() => filters.current.friends?.focus());
         void mutate("/api/friends/" + friendSystemId, undefined, {
           revalidate: false,
         });
@@ -252,6 +325,19 @@ export default function FriendsPage() {
     { id: "sent", label: t("friends.sent"), count: outgoing.length },
     { id: "blocked", label: t("friends.blocked"), count: blockedByMe.length },
   ] as const;
+  const hasCounts = tabs.some((item) => item.count > 0);
+  const noResults = {
+    friends: [t("friends.noFriends"), t("friends.emptyDescription")],
+    received: [t("friends.noReceived"), copy.noReceived],
+    sent: [t("friends.noSent"), copy.noSent],
+    blocked: [t("friends.noBlocked"), copy.noBlocked],
+  }[tab];
+  const showRequests = tab === "friends" && incoming.length > 0;
+  const emptyAction = showRequests
+    ? { label: copy.viewRequests, run: () => chooseTab("received") }
+    : tab === "blocked"
+      ? { label: copy.viewFriends, run: () => chooseTab("friends") }
+      : { label: t("friends.inviteTitle"), run: openInvite };
 
   return (
     <TabPage
@@ -259,67 +345,93 @@ export default function FriendsPage() {
       className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]"
       onClickCapture={rememberPosition}
     >
-      <div className="px-4 pt-14 pb-2 flex items-end justify-between">
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 pb-3 pt-[max(3rem,var(--safe-top))]">
         <LargeTitle className="px-0">{t("friends.title")}</LargeTitle>
         <Button
-          size="icon"
-          className="mb-1 size-12"
-          onClick={() => setShowInvite(true)}
-          aria-label={t("friends.inviteTitle")}
+          size="sm"
+          className="min-h-12 max-w-full whitespace-normal bg-[color:color-mix(in_srgb,hsl(var(--primary))_92%,black)]"
+          onClick={openInvite}
+          aria-haspopup="dialog"
         >
-          <UserPlus size={20} />
+          <UserPlus size={18} aria-hidden />
+          {t("friends.addFriend")}
         </Button>
-      </div>
+      </header>
 
       <div
         role="group"
-        aria-label={t("friends.title")}
-        className="mx-4 mb-4 flex flex-wrap justify-between gap-x-2 border-b border-[var(--separator)] max-[359px]:grid max-[359px]:grid-cols-2"
+        aria-label={copy.filters}
+        className="mx-4 mb-4 grid grid-cols-4 border-b border-[var(--separator)] max-[374px]:grid-cols-2"
+        onKeyDown={(event) => {
+          const index = tabs.findIndex(
+            (item) => filters.current[item.id] === event.target,
+          );
+          if (index === -1 || event.altKey || event.ctrlKey || event.metaKey)
+            return;
+          const next = {
+            ArrowRight: (index + 1) % tabs.length,
+            ArrowLeft: (index + tabs.length - 1) % tabs.length,
+            Home: 0,
+            End: tabs.length - 1,
+          }[event.key];
+          if (typeof next !== "number") return;
+          event.preventDefault();
+          chooseTab(tabs[next].id);
+        }}
       >
-        {tabs.map((tabItem) => (
+        {tabs.map((item) => (
           <button
-            key={tabItem.id}
+            key={item.id}
             type="button"
-            aria-pressed={tab === tabItem.id}
-            onClick={() => {
-              if (tab !== tabItem.id) selection();
-              setTab(tabItem.id);
+            id={"friend-tab-" + item.id}
+            ref={(button) => {
+              filters.current[item.id] = button;
             }}
+            aria-pressed={tab === item.id}
+            aria-controls="friends-list"
+            aria-label={
+              (item.id === "friends" ? item.label : copy[item.id]) +
+              (item.count ? " (" + item.count + ")" : "")
+            }
+            onClick={() => chooseTab(item.id)}
             className={cn(
-              "flex min-h-12 grow items-stretch justify-center text-[0.875rem] sm:text-subheadline",
-              tab === tabItem.id
+              "flex min-h-12 min-w-0 justify-center text-sm focus-visible:outline-offset-[-2px] sm:text-subheadline",
+              tab === item.id
                 ? "font-bold text-foreground"
                 : "font-medium text-muted-foreground hover:text-foreground",
             )}
           >
             <span
               className={cn(
-                "relative flex items-center justify-center border-b-2 py-1 sm:gap-1.5",
-                tab === tabItem.id ? "border-ios-blue" : "border-transparent",
+                "flex max-w-full flex-col items-center justify-center border-b-2 py-1 [overflow-wrap:anywhere] sm:flex-row sm:flex-wrap sm:gap-x-1.5",
+                tab === item.id ? "border-ios-blue" : "border-transparent",
               )}
             >
-              {tabItem.label}
-              {tabItem.count > 0 && (
-                <span className="sr-only text-xs tabular-nums sm:not-sr-only">
-                  {tabItem.count}
-                </span>
-              )}
-              {tabItem.id === "received" && tabItem.count > 0 && (
+              {item.label}
+              {hasCounts && (
                 <span
-                  aria-hidden
-                  className="absolute top-1 size-1.5 rounded-full bg-ios-blue sm:hidden"
-                />
+                  className={cn(
+                    "min-h-4 text-xs tabular-nums",
+                    !item.count && "sm:hidden",
+                    item.id === "received" && "solara-link font-bold",
+                  )}
+                >
+                  {item.count || null}
+                </span>
               )}
             </span>
           </button>
         ))}
       </div>
 
-      {/* Content */}
-      <div className="px-4">
+      <section
+        id="friends-list"
+        aria-labelledby={"friend-tab-" + tab}
+        className="px-4"
+      >
         {canShare && tab === "friends" && friends.length > 0 && (
           <p className="mb-2 text-footnote text-muted-foreground">
-            {text("manage")}
+            {copy.manage}
           </p>
         )}
         {tab === "received" &&
@@ -335,7 +447,7 @@ export default function FriendsPage() {
               {text(canShare ? "defaultNotice" : "singletNotice")}
             </p>
           )}
-        {error ? (
+        {error || (!isLoading && !data) ? (
           <ErrorState onRetry={() => refresh()} />
         ) : isLoading ? (
           <div className="p-4 flex flex-col gap-3">
@@ -346,73 +458,67 @@ export default function FriendsPage() {
               </div>
             ))}
           </div>
-        ) : tab === "friends" ? (
-          friends.length === 0 ? (
-            <EmptyState
-              icon={UsersIcon}
-              title={t("friends.noFriends")}
-              description={t("friends.emptyDescription")}
-              action={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowInvite(true)}
-                >
-                  <UserPlus size={16} />
-                  {t("friends.addFriend")}
-                </Button>
+        ) : !tabs.find((item) => item.id === tab)?.count ? (
+          <div className="py-6 sm:py-10">
+            <h2 className="text-headline font-semibold">{noResults[0]}</h2>
+            {!showRequests && (
+              <p className="mt-1 text-subheadline text-muted-foreground">
+                {noResults[1]}
+              </p>
+            )}
+            <button
+              type="button"
+              className="solara-link mt-2 min-h-12 text-left font-semibold"
+              onClick={emptyAction.run}
+              aria-haspopup={
+                emptyAction.run === openInvite ? "dialog" : undefined
               }
+            >
+              {emptyAction.label}
+            </button>
+          </div>
+        ) : tab === "friends" ? (
+          friends.map((f) => (
+            <FriendRow
+              key={f.friendshipId}
+              friend={f}
+              canShare={canShare}
+              onShare={() => setSharingFriend({ id: f.id, name: f.name })}
+              onRemove={() => {
+                setRemoveError("");
+                setRemovingFriend({ id: f.id, name: f.name });
+              }}
             />
-          ) : (
-            friends.map((f) => (
-              <FriendRow
-                key={f.friendshipId}
-                friend={f}
-                canShare={canShare}
-                onShare={() => setSharingFriend({ id: f.id, name: f.name })}
-                onRemove={() => {
-                  setRemoveError("");
-                  setRemovingFriend({ id: f.id, name: f.name });
-                }}
-              />
-            ))
-          )
+          ))
         ) : tab === "received" ? (
-          incoming.length === 0 ? (
-            <EmptyState
-              icon={Mail}
-              title={t("friends.noReceived")}
-              tint="var(--ios-green)"
-            />
-          ) : (
-            incoming.map((r) => (
-              <div
-                key={r.requestId}
-                className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
-              >
-                <SystemAvatar system={r.from} />
-                <div className="flex-1 min-w-0">
-                  <p className="text-body font-semibold text-foreground truncate">
-                    {r.from.name}
+          incoming.map((r) => (
+            <div
+              key={r.requestId}
+              className="flex flex-wrap items-center gap-x-3 border-b border-border py-3 last:border-0"
+            >
+              <SystemAvatar system={r.from} />
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <p className="text-body font-semibold">{r.from.name}</p>
+                {r.message && (
+                  <p className="mt-1 whitespace-pre-wrap text-subheadline text-muted-foreground">
+                    {r.message}
                   </p>
-                  {r.message && (
-                    <p className="text-caption-1 text-muted-foreground truncate">
-                      “{r.message}”
-                    </p>
-                  )}
-                </div>
+                )}
+              </div>
+              <div className="mt-2 flex w-full flex-wrap justify-end gap-x-5 gap-y-1 sm:mt-0 sm:w-auto">
                 <button
                   onClick={() => respondRequest(r.requestId, "decline")}
                   disabled={respondingId !== null}
-                  className="w-12 h-12 shrink-0 rounded-full bg-secondary flex items-center justify-center ios-press disabled:opacity-50"
+                  className="inline-flex min-h-12 items-center gap-1.5 text-subheadline font-semibold disabled:opacity-50"
                   aria-label={t("friends.reject") + " · " + r.from.name}
                 >
-                  <X size={16} />
+                  <X size={16} aria-hidden />
+                  {t("friends.reject")}
                 </button>
                 <button
                   onClick={() => respondRequest(r.requestId, "accept")}
                   disabled={respondingId !== null}
-                  className="w-12 h-12 shrink-0 rounded-full bg-ios-blue text-white flex items-center justify-center ios-press disabled:opacity-50"
+                  className="solara-link inline-flex min-h-12 items-center gap-1.5 text-subheadline font-bold disabled:opacity-50"
                   aria-label={t("friends.accept") + " · " + r.from.name}
                   aria-describedby={
                     canShare || r.from.accountType === "system"
@@ -420,76 +526,68 @@ export default function FriendsPage() {
                       : undefined
                   }
                 >
-                  <Check size={16} strokeWidth={3} />
+                  <Check size={17} strokeWidth={2.5} aria-hidden />
+                  {t("friends.accept")}
                 </button>
               </div>
-            ))
-          )
+            </div>
+          ))
         ) : tab === "sent" ? (
-          outgoing.length === 0 ? (
-            <EmptyState
-              icon={UserPlus}
-              title={t("friends.noSent")}
-              tint="var(--ios-orange)"
-            />
-          ) : (
-            outgoing.map((r) => (
-              <div
-                key={r.requestId}
-                className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
-              >
-                <SystemAvatar system={r.to} />
-                <div className="flex-1 min-w-0">
-                  <p className="text-body font-semibold text-foreground truncate">
-                    {r.to.name}
-                  </p>
-                  <p className="text-caption-1 text-muted-foreground">
-                    {t("friends.waitingReply")}
-                  </p>
-                </div>
-                <button
-                  onClick={() => respondRequest(r.requestId, "cancel")}
-                  disabled={respondingId !== null}
-                  className="min-h-12 text-subheadline text-ios-red ios-press disabled:opacity-50"
-                >
-                  {t("friends.cancel")}
-                </button>
+          outgoing.map((r) => (
+            <div
+              key={r.requestId}
+              className="flex items-center gap-3 border-b border-border py-3 last:border-0"
+            >
+              <SystemAvatar system={r.to} />
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <p className="text-body font-semibold">{r.to.name}</p>
+                <p className="text-footnote text-muted-foreground">
+                  {t("friends.waitingReply")}
+                </p>
               </div>
-            ))
-          )
-        ) : blockedByMe.length === 0 ? (
-          <EmptyState
-            icon={Ban}
-            title={t("friends.noBlocked")}
-            tint="var(--ios-gray)"
-          />
+              <button
+                onClick={() => respondRequest(r.requestId, "cancel")}
+                disabled={respondingId !== null}
+                aria-label={t("friends.cancel") + " · " + r.to.name}
+                className="solara-danger min-h-12 text-subheadline font-semibold disabled:opacity-50"
+              >
+                {t("friends.cancel")}
+              </button>
+            </div>
+          ))
         ) : (
           blockedByMe.map((b) => (
             <div
               key={b.system.id}
-              className="flex items-center gap-3 px-4 py-3 border-b border-border/50 last:border-0"
+              className="flex items-center gap-3 border-b border-border py-3 last:border-0"
             >
-              <Ban size={20} className="text-ios-red flex-shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-body font-semibold text-foreground truncate">
-                  {b.system.name}
-                </p>
-              </div>
+              <Ban
+                size={20}
+                className="shrink-0 text-muted-foreground"
+                aria-hidden
+              />
+              <p className="min-w-0 flex-1 text-body font-semibold [overflow-wrap:anywhere]">
+                {b.system.name}
+              </p>
               <button
                 onClick={() => unblock(b.system.id)}
-                className="min-h-12 text-subheadline text-ios-blue ios-press"
+                disabled={unblocking}
+                aria-label={t("friends.unblock") + " · " + b.system.name}
+                className="solara-link min-h-12 text-subheadline font-semibold disabled:opacity-50"
               >
                 {t("friends.unblock")}
               </button>
             </div>
           ))
         )}
-      </div>
+      </section>
 
       {/* Invite sheet */}
       <BottomSheet
         open={showInvite}
-        onClose={() => setShowInvite(false)}
+        onClose={() => {
+          if (!sending) setShowInvite(false);
+        }}
         title={t("friends.inviteTitle")}
       >
         <form onSubmit={sendRequest} className="flex flex-col gap-4">
@@ -502,6 +600,9 @@ export default function FriendsPage() {
               />
               <Input
                 id="invite-email"
+                ref={emailField}
+                autoComplete="off"
+                aria-describedby={inviteError ? "invite-error" : undefined}
                 type="email"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
@@ -531,7 +632,11 @@ export default function FriendsPage() {
             </p>
           )}
           {inviteError && (
-            <p className="text-subheadline text-ios-red text-center">
+            <p
+              id="invite-error"
+              role="alert"
+              className="solara-danger text-subheadline"
+            >
               {inviteError}
             </p>
           )}
@@ -572,7 +677,10 @@ export default function FriendsPage() {
             })}
           </p>
           {removeError && (
-            <p className="text-subheadline text-ios-red text-center">
+            <p
+              role="alert"
+              className="solara-danger text-subheadline text-center"
+            >
               {removeError}
             </p>
           )}
@@ -607,16 +715,8 @@ export default function FriendsPage() {
 
 // ─── Sharing settings sheet ───────────────────────────────────────────────────
 
-type SharingMember = {
-  id: string;
-  name: string;
-  isArchived: boolean;
-  fieldVisibility: FriendMemberFieldVisibility;
-  expiresAt: string | null;
-  visibility: "hidden" | "profile" | "full";
-};
-
 type SharingPayload = {
+  defaultShare: ShareSettings;
   ownerId: string;
   friend: { id: string; name: string };
   members: SharingMember[];
@@ -647,89 +747,56 @@ function SharingSheet({
     revalidateOnMount: true,
   });
   const [saving, setSaving] = useState(false);
-  const [memberId, setMemberId] = useState("*");
-  const [fields, setFields] = useState(() =>
-    defaultFieldVisibilityForLevel("hidden"),
-  );
-  const [duration, setDuration] = useState("");
-  const [preset, setPreset] = useState<FriendSharePresetId | "custom" | null>(
-    null,
-  );
-  const active = (data?.members ?? []).filter((m) => !m.isArchived);
   const currentShare = useShareExpiry(data?.preview ?? []);
   const preview = (data?.preview ?? []).filter(currentShare);
 
-  const bulk = memberId === "*";
-  const member = active.find((m) => m.id === memberId);
-  const valid = !!preset && (bulk ? active.length > 0 : !!member);
-  async function save() {
-    if (!valid || saving) return;
+  async function save({ method, body }: ReturnType<typeof sharingRequest>) {
+    if (saving) return false;
     setSaving(true);
     try {
       const response = await fetch(endpoint, {
-        method: bulk ? "PATCH" : "PUT",
+        method,
         credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
           ...mutationHeaders(systemId),
         },
-        body: JSON.stringify({
-          ...(preset === "custom"
-            ? { visibility: "profile", fieldVisibility: fields }
-            : { preset }),
-          memberId: bulk ? undefined : memberId,
-          durationHours:
-            preset === "private" || !duration ? null : Number(duration),
-        }),
+        body: JSON.stringify(body),
       });
       if (!response.ok) throw new Error();
       await reload();
-      setMemberId("*");
-      setDuration("");
-      setFields(defaultFieldVisibilityForLevel("hidden"));
-      setPreset(null);
       showToast(text("saved"));
       void mutate(swrKeys.friends);
+      return true;
     } catch {
       showToast(t("common.saveError"));
+      return false;
     } finally {
       setSaving(false);
     }
   }
-
-  const choices = [
-    ["private", t("sharing.hidden"), t("sharing.hiddenDesc")],
-    ["essential", t("sharing.essential"), t("sharing.essentialDesc")],
-    ["profile", t("sharing.profile"), t("sharing.profileDesc")],
-    ["full", text("defaultFull"), t("sharing.fullDesc")],
-  ] as const;
-  const selectClass =
-    "w-full rounded-ios-lg min-h-12 bg-secondary px-3 text-body text-foreground";
 
   return (
     <BottomSheet open onClose={onClose} title={t("sharing.title")}>
       {isLoading ? (
         <Skeleton className="h-16 rounded-ios-lg" />
       ) : error ||
-        !data ||
+        !data?.defaultShare ||
         data.ownerId !== systemId ||
         data.friend.id !== friend.id ? (
         <Button onClick={() => void reload()}>{t("common.retry")}</Button>
       ) : (
         <div className="flex flex-col gap-4">
-          <section
-            aria-live="polite"
-            className="border-b border-[var(--separator)] pb-3"
-          >
-            <h3 className="font-semibold text-body">
-              {t("sharing.preview", { name: friend.name })}
-            </h3>
+          <details className="border-b border-[var(--separator)]">
+            <summary className="min-h-12 cursor-pointer py-3 font-semibold text-subheadline">
+              {t("sharing.preview", { name: friend.name })} · {preview.length}
+            </summary>
             {!preview.length && (
-              <p className="text-muted-foreground text-footnote">
+              <p className="pb-3 text-muted-foreground text-footnote">
                 {t("sharing.empty")}
               </p>
             )}
-            <ul className="max-h-32 overflow-auto divide-y divide-border/50">
+            <ul className="max-h-48 overflow-auto divide-y divide-border/50">
               {preview.map((m) => (
                 <li
                   key={m.id}
@@ -766,131 +833,13 @@ function SharingSheet({
                 </li>
               ))}
             </ul>
-          </section>
-          <fieldset disabled={saving} className="flex flex-col gap-3 min-w-0">
-            <label className="flex flex-col gap-1 text-footnote font-semibold">
-              {t("sharing.scope")}
-              <select
-                className={selectClass}
-                value={memberId}
-                onChange={(e) => {
-                  setMemberId(e.target.value);
-                  setDuration("");
-                  setPreset(null);
-                  const m = active.find((row) => row.id === e.target.value);
-                  setFields(
-                    m && currentShare(m)
-                      ? { ...m.fieldVisibility, notes: false }
-                      : defaultFieldVisibilityForLevel("hidden"),
-                  );
-                }}
-              >
-                <option value="*">
-                  {t("sharing.all")} ({active.length})
-                </option>
-                {active.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="text-footnote text-muted-foreground">
-              {text("future")}
-            </p>
-            {(member || bulk) && (
-              <fieldset className="divide-y divide-[var(--separator)]">
-                <legend className="text-footnote font-semibold">
-                  {text("permissions")}
-                </legend>
-                {choices.map(([id, label, description]) => (
-                  <label
-                    key={id}
-                    className="flex min-h-12 cursor-pointer items-center gap-3 py-2"
-                  >
-                    <input
-                      type="radio"
-                      name="permissions"
-                      className="size-5 shrink-0 accent-ios-blue"
-                      checked={preset === id}
-                      onChange={() => setPreset(id)}
-                    />
-                    <span>
-                      <span className="block text-body font-semibold">
-                        {label}
-                      </span>
-                      <span className="block text-footnote text-muted-foreground">
-                        {description}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-                <label className="flex min-h-12 cursor-pointer items-center gap-3">
-                  <input
-                    type="radio"
-                    name="permissions"
-                    className="size-5 accent-ios-blue"
-                    checked={preset === "custom"}
-                    onChange={() => setPreset("custom")}
-                  />
-                  {text("custom")}
-                </label>
-              </fieldset>
-            )}
-            {preset === "custom" && (
-              <div>
-                <p className="text-footnote text-muted-foreground">
-                  {text("customHelp")}
-                </p>
-                <div className="grid grid-cols-2">
-                  {profileFields.map((field) => (
-                    <label
-                      key={field}
-                      className="flex min-h-12 cursor-pointer items-center gap-2 text-subheadline"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={fields[field]}
-                        className="size-5 shrink-0 accent-ios-blue"
-                        onChange={(e) =>
-                          setFields({ ...fields, [field]: e.target.checked })
-                        }
-                      />
-                      {text(field)}
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {preset && preset !== "private" && (
-              <label className="flex flex-col gap-1 text-footnote font-semibold">
-                {t("sharing.duration")}
-                <select
-                  className={selectClass}
-                  value={duration}
-                  onChange={(e) => setDuration(e.target.value)}
-                >
-                  <option value="1">{t("sharing.hour")}</option>
-                  <option value="24">{t("sharing.day")}</option>
-                  <option value="168">{t("sharing.week")}</option>
-                  <option value="">{t("sharing.permanent")}</option>
-                </select>
-              </label>
-            )}
-            <p className="text-footnote text-muted-foreground">
-              {preset !== "custom" &&
-                preset !== "private" &&
-                text("frontAccess")}{" "}
-              {t("sharing.warning")}
-            </p>
-            {bulk && preset && (
-              <p className="text-footnote font-semibold">{text("bulk")}</p>
-            )}
-            <Button disabled={!valid || saving} onClick={save}>
-              {bulk ? text("applyAll") : t("common.save")}
-            </Button>
-          </fieldset>
+          </details>
+          <SharingEditor
+            members={data.members}
+            defaultShare={data.defaultShare}
+            saving={saving}
+            onSave={save}
+          />
         </div>
       )}
     </BottomSheet>

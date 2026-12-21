@@ -1,10 +1,13 @@
 import { visibleFrontMembers } from '@/lib/friend-front';
 import {
+  defaultShareForOwner,
   friendSharePresets,
   parseFriendSharePreset,
   parseShareDurationHours,
+  resolveFriendDefault,
   resolveShare,
   shareForConfirmedFriend,
+  serializeFriendDefault,
   serializeShareFieldVisibility,
   shareExpiryFromHours,
   visibleMemberFromShare,
@@ -12,7 +15,7 @@ import {
 import { createId } from '@paralleldrive/cuid2';
 import { and, desc, eq, or, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
-import { db } from '@/lib/db';
+import { db, type DB } from '@/lib/db';
 import {
   frontEntries,
   members,
@@ -25,23 +28,29 @@ import { err, ok, requireSystemAuth, parseJsonRecord } from '@/lib/api/helpers';
 import {
   canonicalFriendPair,
   defaultFieldVisibilityForLevel,
+  friendShareFieldKeys,
   parseFriendMemberFieldVisibility,
   parseFriendMemberVisibility,
 } from '@/lib/friends';
 
 type Params = { params: Promise<{ friendSystemId: string }> };
+type Transaction = Parameters<Parameters<DB['transaction']>[0]>[0];
 
-async function ensureActiveFriendship(ownerSystemId: string, friendSystemId: string) {
+async function ensureActiveFriendship(ownerSystemId: string, friendSystemId: string, tx?: Transaction) {
   const pair = canonicalFriendPair(ownerSystemId, friendSystemId);
+  const where = and(
+    eq(systemFriendships.systemAId, pair.systemAId),
+    eq(systemFriendships.systemBId, pair.systemBId),
+  );
+  // A write must finish before unfriend/block can delete this pair and
+  // its exceptions. Lock first, then recheck blocks inside the transaction.
+  const friendship = tx
+    ? (await tx.select().from(systemFriendships).where(where).for('update'))[0]
+    : await db.query.systemFriendships.findFirst({ where });
+  const connection = tx ?? db;
 
-  const [friendship, block, friendAccount] = await Promise.all([
-    db.query.systemFriendships.findFirst({
-      where: and(
-        eq(systemFriendships.systemAId, pair.systemAId),
-        eq(systemFriendships.systemBId, pair.systemBId),
-      ),
-    }),
-    db.query.systemBlocks.findFirst({
+  const [block, friendAccount] = await Promise.all([
+    connection.query.systemBlocks.findFirst({
       where: or(
         and(
           eq(systemBlocks.blockerSystemId, ownerSystemId),
@@ -53,7 +62,7 @@ async function ensureActiveFriendship(ownerSystemId: string, friendSystemId: str
         ),
       ),
     }),
-    db.query.systems.findFirst({
+    connection.query.systems.findFirst({
       columns: { id: true, name: true, accountType: true },
       where: eq(systems.id, friendSystemId),
     }),
@@ -71,7 +80,12 @@ async function ensureActiveFriendship(ownerSystemId: string, friendSystemId: str
     return { error: err('Active friendship required to configure sharing.', 404) } as const;
   }
 
-  return { friend: friendAccount, friendshipId: friendship.id } as const;
+  return { friend: friendAccount, friendship, defaultValue: defaultShareForOwner(friendship, ownerSystemId) } as const;
+}
+
+function describeDefault(value: string | null) {
+  const { effectiveVisibility, fieldVisibility } = resolveFriendDefault(value);
+  return { visibility: effectiveVisibility, fieldVisibility };
 }
 
 // GET /api/friends/sharing/[friendSystemId]
@@ -121,7 +135,7 @@ export async function GET(request: Request, { params }: Params) {
 
   const now = new Date();
   const grantFor = (memberId: string) =>
-    shareForConfirmedFriend(memberId, shareByMemberId.get(memberId), relationship.friendshipId);
+    shareForConfirmedFriend(memberId, shareByMemberId.get(memberId), relationship.friendship.id, relationship.defaultValue);
   const preview = ownedMembers.flatMap((member) => {
     const visible = visibleMemberFromShare(member, grantFor(member.id), now);
     return visible ? [visible] : [];
@@ -130,6 +144,7 @@ export async function GET(request: Request, { params }: Params) {
     {
       ownerId: auth.systemId,
       friend: relationship.friend,
+      defaultShare: describeDefault(relationship.defaultValue),
       preview,
       frontIds: activeFront ? visibleFrontMembers(activeFront.memberIds, preview).map((m) => m.id) : [],
       members: ownedMembers.map((member) => {
@@ -139,6 +154,7 @@ export async function GET(request: Request, { params }: Params) {
           id: member.id,
           name: member.name,
           isArchived: member.isArchived === 1,
+          inherited: !row,
           visibility: resolved.effectiveVisibility,
           fieldVisibility: resolved.fieldVisibility,
           expiresAt: resolved.expiresAt,
@@ -173,144 +189,145 @@ function sharingOptions(body: Record<string, unknown>) {
   };
 }
 
-// PATCH /api/friends/sharing/[friendSystemId]
-// Body: { preset, durationHours? } or { visibility, fieldVisibility?, durationHours? }
-// Sets ALL non-archived members to the given visibility level atomically.
-export async function PATCH(request: Request, { params }: Params) {
-  const auth = await requireSystemAuth(request);
-  if (auth.error) return auth.error;
+type Options = NonNullable<ReturnType<typeof sharingOptions>>;
+type Change =
+  | { kind: 'default'; options: Options }
+  | { kind: 'bulk'; options: Options }
+  | { kind: 'inherit'; memberId: string }
+  | { kind: 'individual'; memberId: string; options: Options };
 
-  const { friendSystemId } = await params;
-  if (!friendSystemId) return err('Friend account is required.', 400);
-  if (friendSystemId === auth.systemId) return err('Self sharing is not supported.', 400);
-
-  const relationship = await ensureActiveFriendship(auth.systemId, friendSystemId);
-  if ('error' in relationship) return relationship.error;
-
-  const parsed = await parseJsonRecord(request);
-  if (parsed.error) return parsed.error;
-  const body = parsed.data;
-
-  const options = sharingOptions(body);
-  if (!options) return err('Invalid sharing settings.', 400);
-  const { visibility, stored, expiresAt } = options;
-
-  const ownedMembers = await db.query.members.findMany({
-    columns: { id: true },
-    where: and(eq(members.systemId, auth.systemId), eq(members.isArchived, 0)),
-  });
-
-  // A revocation is a durable permission, never the absence of one. Updating
-  // current members in place also preserves archived members’ prior choices.
-  if (ownedMembers.length) {
-    const now = new Date();
-    await db
-      .insert(systemFriendMemberShares)
-      .values(
-        ownedMembers.map(({ id }) => ({
-          id: createId(),
-          ownerSystemId: auth.systemId,
-          friendSystemId,
-          memberId: id,
-          visibility,
-          fieldVisibility: stored,
-          createdAt: now,
-          updatedAt: now,
-        })),
-      )
-      .onConflictDoUpdate({
-        target: [
-          systemFriendMemberShares.ownerSystemId,
-          systemFriendMemberShares.friendSystemId,
-          systemFriendMemberShares.memberId,
-        ],
-        set: { visibility, fieldVisibility: stored, updatedAt: now },
-      });
+function parseChange(body: Record<string, unknown>, bulk: boolean): Change | null {
+  if ('inherit' in body) {
+    const memberId = typeof body.memberId === 'string' ? body.memberId.trim() : '';
+    if (bulk || !memberId || body.inherit !== true || Object.keys(body).length !== 2) return null;
+    return { kind: 'inherit', memberId };
   }
 
-  revalidatePath('/friends');
-
-  return ok({ visibility, expiresAt, count: ownedMembers.length });
+  const options = sharingOptions(body);
+  if (!options) return null;
+  if ('scope' in body) {
+    // A default has no expiry and must never be mistaken for "apply to all".
+    if (bulk || body.scope !== 'default' || body.durationHours != null) return null;
+    const allowed = 'preset' in body
+      ? ['scope', 'preset', 'durationHours']
+      : ['scope', 'visibility', 'fieldVisibility', 'durationHours'];
+    if (Object.keys(body).some(key => !allowed.includes(key))) return null;
+    if ('fieldVisibility' in body) {
+      const fields = body.fieldVisibility as Record<string, unknown>;
+      const keys: readonly string[] = friendShareFieldKeys;
+      if (Object.entries(fields).some(([key, flag]) => !keys.includes(key) || typeof flag !== 'boolean')) return null;
+    }
+    return { kind: 'default', options };
+  }
+  // Older bulk clients may also send memberId. PATCH has always targeted
+  // every active profile and never affects future members.
+  if (bulk) return { kind: 'bulk', options };
+  const memberId = typeof body.memberId === 'string' ? body.memberId.trim() : '';
+  return memberId ? { kind: 'individual', memberId, options } : null;
 }
 
-// PUT /api/friends/sharing/[friendSystemId]
-// Body: {
-//   memberId: string,
-//   visibility: "hidden" | "profile" | "full",
-//   fieldVisibility?: { pronouns?: boolean, description?: boolean, avatarUrl?: boolean, color?: boolean, role?: boolean, tags?: boolean, notes?: boolean }
-// }
-export async function PUT(request: Request, { params }: Params) {
-  const auth = await requireSystemAuth(request);
-  if (auth.error) return auth.error;
-
-  const { friendSystemId } = await params;
-  if (!friendSystemId) return err('Friend account is required.', 400);
-  if (friendSystemId === auth.systemId) return err('Self sharing is not supported.', 400);
-
-  const relationship = await ensureActiveFriendship(auth.systemId, friendSystemId);
-  if ('error' in relationship) return relationship.error;
-
-  const parsed = await parseJsonRecord(request);
-  if (parsed.error) return parsed.error;
-  const body = parsed.data;
-
-  const memberId = typeof body.memberId === 'string' ? body.memberId.trim() : '';
-  if (!memberId) return err('memberId is required.', 400);
-
-  const options = sharingOptions(body);
-  if (!options) return err('Invalid sharing settings.', 400);
-  const { visibility, fieldVisibility, expiresAt, stored } = options;
-
-  const ownedMember = await db.query.members.findFirst({
-    columns: { id: true, name: true },
-    where: and(
-      eq(members.id, memberId),
-      eq(members.systemId, auth.systemId),
-      ...(visibility === 'hidden' ? [] : [eq(members.isArchived, 0)]),
-    ),
-  });
-
-  if (!ownedMember) {
-    return err('Member not found for your system.', 404);
-  }
-
+async function saveExceptions(
+  tx: Transaction,
+  ownerSystemId: string,
+  friendSystemId: string,
+  profiles: { id: string }[],
+  { visibility, stored }: Options,
+) {
+  if (!profiles.length) return;
   const now = new Date();
-
-  await db
-    .insert(systemFriendMemberShares)
-    .values({
+  await tx.insert(systemFriendMemberShares)
+    .values(profiles.map(({ id }) => ({
       id: createId(),
-      ownerSystemId: auth.systemId,
+      ownerSystemId,
       friendSystemId,
-      memberId,
+      memberId: id,
       visibility,
       fieldVisibility: stored,
       createdAt: now,
       updatedAt: now,
-    })
+    })))
     .onConflictDoUpdate({
       target: [
         systemFriendMemberShares.ownerSystemId,
         systemFriendMemberShares.friendSystemId,
         systemFriendMemberShares.memberId,
       ],
-      set: {
-        visibility,
-        fieldVisibility: stored,
-        updatedAt: now,
-      },
+      set: { visibility, fieldVisibility: stored, updatedAt: now },
     });
+}
 
-  revalidatePath('/friends');
+async function changeSharing(request: Request, { params }: Params, bulk: boolean) {
+  const auth = await requireSystemAuth(request);
+  if (auth.error) return auth.error;
+  const ownerSystemId = auth.systemId;
+  const { friendSystemId } = await params;
+  if (!friendSystemId || friendSystemId === ownerSystemId) return err('Invalid friend account.', 400);
+  const parsed = await parseJsonRecord(request);
+  if (parsed.error) return parsed.error;
+  const change = parseChange(parsed.data, bulk);
+  if (!change) return err('Invalid sharing settings.', 400);
 
-  return ok({
-    friend: relationship.friend,
-    member: {
-      id: ownedMember.id,
-      name: ownedMember.name,
-    },
-    visibility,
-    fieldVisibility,
-    expiresAt,
+  const response = await db.transaction(async tx => {
+    const relationship = await ensureActiveFriendship(ownerSystemId, friendSystemId, tx);
+    if (relationship.error) return relationship.error;
+    const { friendship, friend, defaultValue } = relationship;
+
+    if (change.kind === 'default') {
+      const { visibility, fieldVisibility } = change.options;
+      const value = serializeFriendDefault(visibility, fieldVisibility);
+      const isA = friendship.systemAId === ownerSystemId;
+      if (!isA && friendship.systemBId !== ownerSystemId) return err('Invalid friendship.', 403);
+      await tx.update(systemFriendships)
+        .set(isA ? { defaultShareA: value } : { defaultShareB: value })
+        .where(eq(systemFriendships.id, friendship.id));
+      return ok({ defaultShare: describeDefault(value) });
+    }
+
+    if (change.kind === 'bulk') {
+      const profiles = await tx.query.members.findMany({
+        columns: { id: true },
+        where: and(eq(members.systemId, ownerSystemId), eq(members.isArchived, 0)),
+      });
+      await saveExceptions(tx, ownerSystemId, friendSystemId, profiles, change.options);
+      const { visibility, expiresAt } = change.options;
+      return ok({ visibility, expiresAt, count: profiles.length });
+    }
+
+    const revoke = change.kind === 'individual' && change.options.visibility === 'hidden';
+    const member = await tx.query.members.findFirst({
+      columns: { id: true, name: true },
+      where: and(
+        eq(members.systemId, ownerSystemId),
+        eq(members.id, change.memberId),
+        revoke ? undefined : eq(members.isArchived, 0),
+      ),
+    });
+    if (!member) return err('Member not found for your system.', 404);
+
+    if (change.kind === 'inherit') {
+      // An explicit reset is the only operation that removes an exception.
+      await tx.delete(systemFriendMemberShares).where(and(
+        eq(systemFriendMemberShares.ownerSystemId, ownerSystemId),
+        eq(systemFriendMemberShares.friendSystemId, friendSystemId),
+        eq(systemFriendMemberShares.memberId, member.id),
+      ));
+      return ok({ friend, member, inherited: true, ...describeDefault(defaultValue), expiresAt: null });
+    }
+    await saveExceptions(tx, ownerSystemId, friendSystemId, [member], change.options);
+    const { visibility, fieldVisibility, expiresAt } = change.options;
+    return ok({ friend, member, inherited: false, visibility, fieldVisibility, expiresAt });
   });
+
+  if (response.ok) revalidatePath('/friends');
+  return response;
+}
+
+// PATCH remains a one-time update to all currently active members.
+export async function PATCH(request: Request, context: Params) {
+  return changeSharing(request, context, true);
+}
+
+// PUT sets a permanent default, writes an individual exception, or explicitly restores inheritance.
+export async function PUT(request: Request, context: Params) {
+  return changeSharing(request, context, false);
 }

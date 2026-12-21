@@ -1,4 +1,4 @@
-import { shareForConfirmedFriend, visibleMemberFromShare, type VisibleFriendMember } from '@/lib/friend-visibility';
+import { defaultShareForOwner, shareForConfirmedFriend, visibleMemberFromShare, type VisibleFriendMember } from '@/lib/friend-visibility';
 import { indexLatestFronts, visibleFrontMembers } from '@/lib/friend-front';
 import { createId } from '@paralleldrive/cuid2';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
@@ -109,10 +109,12 @@ export async function GET() {
   const blockedIds = new Set(blocks.map((block) => (
     block.blockerSystemId === auth.systemId ? block.blockedSystemId : block.blockerSystemId
   )));
-  const confirmedPairs = new Map<string,string>();
+  const confirmedPairs = new Map<string, { id: string; defaultShare: string | null }>();
   for (const pair of friendships) {
-    const friendId = pair.systemAId===auth.systemId?pair.systemBId:pair.systemAId;
-    if(!blockedIds.has(friendId) && relatedById.get(friendId)?.accountType==='system') confirmedPairs.set(friendId,pair.id);
+    const friendId = pair.systemAId === auth.systemId ? pair.systemBId : pair.systemAId;
+    if (!blockedIds.has(friendId) && relatedById.get(friendId)?.accountType === 'system') {
+      confirmedPairs.set(friendId, { id: pair.id, defaultShare: defaultShareForOwner(pair, friendId) });
+    }
   }
   const friendIds = Array.from(confirmedPairs.keys());
 
@@ -162,15 +164,16 @@ export async function GET() {
       ])
     : [[], [], []];
 
-  const shareKey=(owner:string,member:string)=>JSON.stringify([owner,member]);
-  const shareByMemberId = new Map(incomingShareRows.map((row) => [shareKey(row.ownerSystemId,row.memberId), row]));
+  const shareKey = (owner: string, member: string) => JSON.stringify([owner, member]);
+  const shareByMemberId = new Map(incomingShareRows.map((row) => [shareKey(row.ownerSystemId, row.memberId), row]));
   const sharedMembersByFriendId = new Map<string, VisibleFriendMember[]>();
 
   for (const member of sharedMemberRows) {
-    const friendshipId=confirmedPairs.get(member.systemId);
-    if(!friendshipId) continue;
-    const row=shareByMemberId.get(shareKey(member.systemId,member.id));
-    const visibleMember = visibleMemberFromShare(member, shareForConfirmedFriend(member.id,row,friendshipId));
+    const pair = confirmedPairs.get(member.systemId);
+    if (!pair) continue;
+    const row = shareByMemberId.get(shareKey(member.systemId, member.id));
+    const grant = shareForConfirmedFriend(member.id, row, pair.id, pair.defaultShare);
+    const visibleMember = visibleMemberFromShare(member, grant);
     if (!visibleMember) continue;
 
     const existing = sharedMembersByFriendId.get(member.systemId) ?? [];

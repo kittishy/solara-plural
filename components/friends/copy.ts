@@ -32,25 +32,53 @@ const words = {
     "Once you accept, you can see the profiles this system shares with you.",
     "Al aceptar, podrás ver los perfiles que el sistema comparta contigo.",
   ],
-  manage: [
-    "Amigos veem os perfis completos e o front por padrão. Use o escudo de cada amizade para escolher o que compartilhar.",
-    "Friends see full profiles and who’s fronting by default. Use the shield beside a friend to choose what to share.",
-    "Tus amistades ven los perfiles completos y el front por defecto. Usa el escudo junto a cada amistad para elegir qué compartir.",
+  defaultScope: [
+    "Padrão desta amizade",
+    "Friendship default",
+    "Por defecto para esta amistad",
   ],
-  defaultFull: [
-    "Completo (padrão)",
-    "Full (default)",
-    "Completo (por defecto)",
+  defaultHelp: [
+    "Vale para membros atuais e novos, sem prazo. As exceções individuais e seus prazos ficam como estão.",
+    "Applies indefinitely to new members and current members without an override. Individual overrides and their time limits stay in place.",
+    "Se aplica a los miembros actuales y nuevos sin límite de tiempo. Se conservan las excepciones individuales y sus plazos.",
+  ],
+  chooseDuration: [
+    "Escolha um novo prazo",
+    "Choose a new duration",
+    "Elige un nuevo plazo",
+  ],
+  current: ["Atual", "Current", "Actual"],
+  exception: ["Exceção", "Override", "Excepción"],
+  exceptions: [
+    "Exceções mantidas",
+    "Overrides kept",
+    "Excepciones conservadas",
+  ],
+  inherit: [
+    "Usar o padrão da amizade",
+    "Use the friendship default",
+    "Usar la opción predeterminada",
+  ],
+  restore: [
+    "Voltar ao padrão",
+    "Restore default",
+    "Restablecer la opción predeterminada",
+  ],
+  inheritHelp: [
+    "Ao salvar, este membro seguirá o padrão da amizade, sem prazo individual.",
+    "Saving removes this member’s override and time limit. The friendship default will apply.",
+    "Al guardar se elimina la excepción y su plazo. Este miembro seguirá la configuración de la amistad.",
+  ],
+  saveDefault: ["Salvar padrão", "Save default", "Guardar como predeterminado"],
+  privateNotes: [
+    "As notas continuam privadas.",
+    "Notes stay private.",
+    "Las notas siguen siendo privadas.",
   ],
   applyAll: [
     "Aplicar a todos os membros atuais",
     "Apply to all current members",
     "Aplicar a todos los miembros actuales",
-  ],
-  future: [
-    "Membros adicionados depois terão o perfil completo visível por padrão.",
-    "Members added later will share full profiles by default.",
-    "Los miembros que añadas después compartirán su perfil completo por defecto.",
   ],
   permissions: ["O que compartilhar", "What to share", "Qué compartir"],
   saved: [
@@ -85,9 +113,9 @@ const words = {
     "Esta persona también puede ver cuándo un miembro compartido está en el front.",
   ],
   bulk: [
-    "Ao salvar, você substitui os campos e prazos individuais de todos os membros ativos para esta amizade.",
-    "Saving replaces individual fields and time limits for all active members for this friend.",
-    "Al guardar, reemplazas los campos y plazos individuales de todos los miembros activos para esta amistad.",
+    "Ao salvar, todos os membros ativos terão uma exceção com esta escolha. Ela substitui as permissões e os prazos atuais. Novos membros seguem o padrão da amizade.",
+    "Saving sets an individual override for each active member, replacing their current access and time limits. New members follow the friendship default.",
+    "Al guardar se establece una excepción para cada miembro activo y se reemplazan los permisos y plazos actuales. Los miembros nuevos siguen la configuración de la amistad.",
   ],
 } as const satisfies Record<string, readonly [string, string, string]>;
 export function friendCopy(language: Language) {

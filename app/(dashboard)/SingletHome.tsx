@@ -30,7 +30,7 @@ export function SingletHome({ name }: { name: string }) {
     revalidateOnMount: true,
     keepPreviousData: false,
   });
-  useListPosition("home", !isLoading);
+  const { rememberPosition } = useListPosition("home", !isLoading);
 
   // A tab can remain open through a sign-in or an account type change.
   const summary = !error && systemId && data?.account?.id === systemId && data.account.accountType === "singlet" ? data : null;
@@ -38,7 +38,7 @@ export function SingletHome({ name }: { name: string }) {
   const currentShare = useShareExpiry(friends.flatMap((friend) => friend.currentFront?.members ?? []));
   const pending = summary?.incomingRequests.length ?? 0;
   return (
-    <TabPage busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-8">
+    <TabPage onClickCapture={rememberPosition} busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl px-4 pb-4 pt-[max(3rem,var(--safe-top))] sm:px-8">
       <header className="mb-7 flex items-center justify-between gap-2 sm:mb-9">
         <LargeTitle className="min-w-0 text-balance px-0 py-0 [overflow-wrap:anywhere]">
           {t("home.greeting", { name })}
@@ -54,7 +54,13 @@ export function SingletHome({ name }: { name: string }) {
       <section aria-labelledby="singlet-friends">
         <header className="flex flex-wrap items-center justify-between gap-x-3 border-b border-border">
           <h2 id="singlet-friends" className="text-xl font-bold">{t("dashboard.yourFriends")}</h2>
-          <Link href="/friends" className="solara-link inline-flex min-h-12 items-center font-semibold">{t("common.seeAll")}</Link>
+          <Link
+            href="/friends"
+            aria-label={`${t("common.seeAll")} · ${t("nav.friends")}`}
+            className="solara-link inline-flex min-h-12 items-center font-semibold"
+          >
+            {t("common.seeAll")}
+          </Link>
         </header>
         {isLoading ? (
           <p className="py-4 text-muted-foreground" role="status">{t("common.loading")}</p>

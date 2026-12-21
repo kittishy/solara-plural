@@ -243,9 +243,10 @@ export default function MembersPage() {
 
   return (
     <TabPage busy={isLoading} className="solara-tab-page mx-auto w-full max-w-3xl sm:px-4 [overflow-anchor:none]" onClickCapture={rememberPosition}>
-      <div className="px-4 pt-[max(3rem,var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-x-3">
-        <LargeTitle className="px-0">{t("members.title")}</LargeTitle>
-        {!selecting && (
+      {/* Keep the title's footprint so long-press never moves the rows under the pointer. */}
+      <div className={selecting ? "sticky top-0 z-10 bg-background" : undefined}>
+        <div className={cn("px-4 pt-[calc(3rem+var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-x-3", selecting && "invisible")}>
+          <LargeTitle className="px-0">{t("members.title")}</LargeTitle>
           <div className="mb-1 flex items-center gap-4">
             <Button asChild size="icon" className="h-12 w-12">
               <Link href="/members/new" aria-label={t("members.addMember")}>
@@ -253,6 +254,17 @@ export default function MembersPage() {
               </Link>
             </Button>
           </div>
+        </div>
+        {selecting && (
+          <MemberSelection
+            key={systemId}
+            systemId={systemId}
+            selected={selected}
+            visibleCount={filtered.length}
+            onSelectVisible={() => setChecked(toggleVisible(checked, filtered))}
+            onCancel={() => setChecked(null)}
+            onRefresh={refreshAfterDeletion}
+          />
         )}
       </div>
 
@@ -271,18 +283,6 @@ export default function MembersPage() {
           className="pl-9 placeholder:text-muted-foreground"
         />
       </div>
-
-      {selecting && (
-        <MemberSelection
-          key={systemId}
-          systemId={systemId}
-          selected={selected}
-          visibleCount={filtered.length}
-          onSelectVisible={() => setChecked(toggleVisible(checked, filtered))}
-          onCancel={() => setChecked(null)}
-          onRefresh={refreshAfterDeletion}
-        />
-      )}
 
       {/* List */}
       <div className="px-4">
@@ -359,30 +359,33 @@ export default function MembersPage() {
                   )}
                 </>
               );
+              const rowClass = "flex items-center border-b border-border last:border-0 [content-visibility:auto] [contain-intrinsic-size:68px]";
               if (selecting) {
                 return (
-                  <label key={member.id} className="flex min-h-[68px] cursor-pointer items-center gap-3 border-b border-border py-3 last:border-0 hover:bg-muted/50">
-                    {identity}
-                    <input
-                      type="checkbox"
-                      className="mx-2 size-5 shrink-0 accent-[var(--ios-blue)]"
-                      checked={checked.has(member.id)}
-                      onChange={() => {
-                        selection();
-                        const next = new Set(checked);
-                        if (next.has(member.id)) next.delete(member.id);
-                        else next.add(member.id);
-                        setChecked(next);
-                      }}
-                    />
-                  </label>
+                  <div key={member.id} className={rowClass}>
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-3 hover:bg-muted/50">
+                      {identity}
+                      <input
+                        type="checkbox"
+                        className="mx-3.5 size-5 shrink-0 accent-[var(--ios-blue)]"
+                        checked={checked.has(member.id)}
+                        onChange={() => {
+                          selection();
+                          const next = new Set(checked);
+                          if (next.has(member.id)) next.delete(member.id);
+                          else next.add(member.id);
+                          setChecked(next);
+                        }}
+                      />
+                    </label>
+                  </div>
                 );
               }
               const isFronting = frontingSet.has(member.id);
               return (
                 <div
                   key={member.id}
-                  className="flex items-center border-b border-border last:border-0 [content-visibility:auto] [contain-intrinsic-size:68px]"
+                  className={rowClass}
                 >
                   <Link
                     href={`/members/${member.id}`}

@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect, vi } from "vitest";
+import { type Language, translations } from "@/lib/i18n";
 import { FriendRow } from "../FriendRow";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 vi.mock("next/navigation", () => ({
@@ -23,9 +24,9 @@ const friend = {
     ],
   },
 };
-function render(canShare: boolean, person = friend) {
+function render(canShare: boolean, person = friend, language: Language = "en") {
   const props = {
-    initialLanguage: "en",
+    initialLanguage: language,
     children: createElement(FriendRow, {
       friend: person,
       canShare,
@@ -48,3 +49,21 @@ it("never shows former members for a singlet, or sharing controls for a singlet 
   expect(html).not.toContain("Sunny");
   expect(html).not.toContain("Sharing settings");
 });
+
+it.each([
+  ["pt-BR", "Compartilhar", "Mais opções", "Ver perfil"],
+  ["en", "Share", "More options", "View profile"],
+  ["es", "Compartir", "Más opciones", "Ver perfil"],
+] as const)(
+  "names the main actions and keeps removal out of primary controls in %s",
+  (lang, share, more, profile) => {
+    const html = render(true, friend, lang);
+    expect(html).toContain(profile + " · </span>Rose");
+    expect(html).toContain(more + " · Rose");
+    expect(html).toContain(">" + share + "<");
+    expect(html).toContain(translations[lang].sharing.front);
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain(translations[lang].friends.removeFriend);
+    expect(render(false, friend, lang)).not.toContain(">" + share + "<");
+  },
+);

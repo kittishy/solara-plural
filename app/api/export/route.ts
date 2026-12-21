@@ -1,5 +1,6 @@
 import { eq, or } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
+import { defaultShareForOwner } from '@/lib/friend-visibility';
 import { requireAuth } from '@/lib/api/helpers';
 import { db } from '@/lib/db';
 import {
@@ -116,7 +117,13 @@ export async function GET() {
     },
     social: {
       friendRequests: allFriendRequests,
-      friendships: allFriendships,
+      friendships: allFriendships.map((pair) => ({
+        id: pair.id,
+        systemAId: pair.systemAId,
+        systemBId: pair.systemBId,
+        createdAt: pair.createdAt,
+        defaultShare: defaultShareForOwner(pair, auth.systemId),
+      })),
       blocks: allBlocks,
       memberSharing: allMemberShares,
     },
