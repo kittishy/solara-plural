@@ -1,3 +1,4 @@
+import { OfflineAccess } from "@/components/providers/OfflineAccess";
 import { AccountTypeProvider } from "@/components/providers/AccountTypeProvider";
 import { MemberThemeRuntime } from "@/components/providers/MemberThemeRuntime";
 import { redirect } from "next/navigation";
@@ -32,6 +33,7 @@ export default async function DashboardLayout({
           <main className="pb-[calc(env(safe-area-inset-bottom,0px)+128px)]">{children}</main>
         </TabPositionProvider>
         <TabBar />
+        {accountType === "system" && <OfflineAccess systemId={systemId} />}
         <LegacyHistory />
         <NotificationRuntime />
         <NotificationToast />

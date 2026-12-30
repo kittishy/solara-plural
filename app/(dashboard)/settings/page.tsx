@@ -157,6 +157,15 @@ export default function SettingsPage() {
           </SettingsSection>
         )}
 
+        {currentType === "system" && (
+          <SettingsSection title={language === "en" ? "Storage and sync" : language === "es" ? "Almacenamiento y sincronización" : "Armazenamento e sincronização"}>
+            <a href="/offline.html" className={rowStyle}>
+              <Download className={iconStyle} size={20} />
+              <span className="flex-1">{language === "en" ? "Prepare offline copy" : language === "es" ? "Preparar copia sin conexión" : "Preparar cópia offline"}</span>
+              <ChevronRight className={iconStyle} size={18} />
+            </a>
+          </SettingsSection>
+        )}
         <SettingsSection title={t("settings.appearance")}>
           <SettingsLink href="/settings/theme" icon={Palette} label={t("settings.themeColors")} value={themeLabel} />
           <div className="flex min-h-[52px] items-center gap-3 text-body">

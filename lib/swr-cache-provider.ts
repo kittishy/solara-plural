@@ -1,3 +1,4 @@
+import { forgetCopy } from "@/public/offline-store";
 // Persistent, user-scoped SWR cache backed by localStorage.
 //
 // Why: the dashboard's client pages fetch via SWR. With the default in-memory
@@ -50,6 +51,7 @@ export function clearPersistentSwrCache(): void {
   currentPersist = null;
   if (typeof window === 'undefined') return;
   try {
+    void forgetCopy().catch(() => {});
     const toRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);

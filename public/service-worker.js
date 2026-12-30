@@ -14,7 +14,7 @@
 // `controllerchange` and revalidates SWR. Net effect: no F5, no close/open,
 // no clearing cache. New deploys land seamlessly.
 
-const VERSION = 'solara-v12';
+const VERSION = 'solara-v13';
 const STATIC_CACHE = `${VERSION}-static`;
 
 const PRECACHE_URLS = [
@@ -22,6 +22,8 @@ const PRECACHE_URLS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/offline.html',
+  '/offline-store.js',
+  '/offline-app.js',
 ];
 
 const CACHE_BUCKETS = [STATIC_CACHE];
@@ -30,7 +32,6 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE)
       .then((cache) => cache.addAll(PRECACHE_URLS))
-      .catch(() => undefined)
       .then(() => self.skipWaiting())
   );
 });
@@ -40,7 +41,7 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((key) => !CACHE_BUCKETS.includes(key))
+          .filter((key) => key.startsWith('solara-') && !CACHE_BUCKETS.includes(key))
           .map((key) => caches.delete(key))
       ))
       .then(() => self.clients.claim())
@@ -162,7 +163,15 @@ async function cacheFirst(request, cacheName) {
   const cached = await cache.match(request);
   if (cached) return cached;
   const response = await fetch(request);
-  if (response.ok) cache.put(request, response.clone());
+  if (response.ok) {
+    const copy = response.clone();
+    void cache.put(request, copy).then(async () => {
+      const keys = await cache.keys();
+      if (keys.length <= 165) return;
+      const chunks = keys.filter(key => new URL(key.url).pathname.startsWith('/_next/static/'));
+      await Promise.all(chunks.slice(0, Math.max(0, chunks.length - 150)).map(key => cache.delete(key)));
+    }).catch(() => {});
+  }
   return response;
 }
 
@@ -195,11 +204,17 @@ self.addEventListener('fetch', (event) => {
   // component data even though they are not normal HTML navigations.
   if (isNextFlightRequest(request, url)) return;
 
+  // Public offline assets must also work on a hard reload.
+  if (['/offline.html', '/offline-app.js', '/offline-store.js'].includes(url.pathname)) {
+    event.respondWith(cacheFirst(url.pathname, STATIC_CACHE));
+    return;
+  }
+
   // Native APK fetches critical API data with `cache: "no-store"` so the
   // WebView can't paint stale records while the user expects app-like live
   // behavior. Let those requests bypass the service worker cache entirely.
   const cacheControl = request.headers.get('cache-control') || '';
-  if (request.cache === 'no-store' || cacheControl.includes('no-cache')) return;
+  if (!isNavigationRequest(request) && (request.cache === 'no-store' || cacheControl.includes('no-cache'))) return;
 
   // Hashed Next.js static assets — cache-first, they're immutable.
   if (isStaticAsset(url)) {

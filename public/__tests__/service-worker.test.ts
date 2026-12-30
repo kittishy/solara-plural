@@ -22,6 +22,22 @@ describe('service worker privacy and offline policy', () => {
     expect(source).toContain("caches.match('/offline.html')");
     expect(
       readFileSync(resolve(process.cwd(), 'public/offline.html'), 'utf8')
-    ).toContain('Seus dados privados não ficam salvos nesta tela.');
+    ).toContain('id="gate" hidden');
+  });
+});
+
+describe('protected offline copy', () => {
+  it('installs both scripts together with the shell before replacing the worker', () => {
+    for (const path of ['/offline-app.js', '/offline-store.js']) {
+      expect(source.split('const CACHE_BUCKETS')[0]).toContain(path);
+    }
+    expect(source.indexOf('cacheFirst(url.pathname')).toBeLessThan(source.indexOf("request.cache === 'no-store'"));
+  });
+
+  it('does not store a password or plaintext in the public shell', () => {
+    const html = readFileSync(resolve(process.cwd(), 'public/offline.html'), 'utf8');
+    expect(html).toContain('id="workspace" hidden');
+    expect(html).toContain('type="password"');
+    expect(html).not.toContain('value=');
   });
 });
