@@ -28,7 +28,6 @@ import QuickNote from "./QuickNote";
 import Today from "./Today";
 import Privacy from "./Privacy";
 import Care from "./Care";
-import Worlds from "./Worlds";
 import Messages from "./Messages";
 import Organize from "./Organize";
 import styles from "./Continuity.module.css";
@@ -50,7 +49,6 @@ function Workspace({ systemId }: { systemId: string }) {
     { name: c.messages, view: Messages },
     { name: c.organize, view: Organize },
     { name: c.care, view: Care },
-    { name: c.worlds, view: Worlds },
     { name: c.privacy, view: Privacy },
   ];
   const [selected, select] = useState(0);

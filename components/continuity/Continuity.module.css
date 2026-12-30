@@ -84,7 +84,7 @@
 
 .navigation {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 0.5rem 0 1.5rem;
   border-bottom: 1px solid var(--separator);
 }
@@ -121,11 +121,15 @@
   }
 }
 @media (max-width: 44rem) {
+  .navigation button:nth-last-child(-n + 2) {
+    grid-column: span 3;
+  }
   .navigation {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     margin: 0.25rem 0 1rem;
   }
   .navigation button {
+    grid-column: span 2;
     font-size: 0.9rem;
   }
 }
